@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/Nezhinskiy/local-ci-pool/internal/github"
@@ -31,7 +32,14 @@ type Marker struct {
 	// <identity>-docker, each in a throwaway Linux VM with its own Docker
 	// daemon. Nil when the marker has no "docker" block.
 	Docker *DockerVM
+	// Machines is the "machines" list: heartbeat machine names in the order
+	// the repository prefers them. Nil when the marker has none.
+	Machines []string
 }
+
+// Order is the repository's machine order, nil when the marker sets none.
+// Machines it does not list come after the listed ones, by name.
+func (m Marker) Order() []string { return m.Machines }
 
 // DockerVM is the marker's "docker" block. Planned, nothing acts on it yet:
 // the pool builds the class's base VM from the default branch only, running
@@ -49,6 +57,7 @@ type rawMarker struct {
 	Dockerfile *string      `json:"dockerfile"`
 	Inputs     *[]string    `json:"inputs"`
 	Docker     *rawDockerVM `json:"docker"`
+	Machines   *[]string    `json:"machines"`
 }
 
 type rawDockerVM struct {
@@ -56,7 +65,30 @@ type rawDockerVM struct {
 	Inputs    *[]string `json:"inputs"`
 }
 
-var imageRE = regexp.MustCompile(`^[^\s@]+@sha256:[0-9a-f]{64}$`)
+var (
+	imageRE   = regexp.MustCompile(`^[^\s@]+@sha256:[0-9a-f]{64}$`)
+	machineRE = regexp.MustCompile(`^[A-Z0-9]{1,12}$`)
+)
+
+// parseMachines validates the optional machine order: at least one name, each
+// a heartbeat machine name, none twice.
+func parseMachines(raw *[]string) ([]string, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	if len(*raw) == 0 {
+		return nil, errors.New("marker machines must name at least one machine")
+	}
+	for i, m := range *raw {
+		if !machineRE.MatchString(m) {
+			return nil, fmt.Errorf("marker machine %q must be 1 to 12 of A-Z and 0-9", m)
+		}
+		if slices.Contains((*raw)[:i], m) {
+			return nil, fmt.Errorf("marker machine %q is listed twice", m)
+		}
+	}
+	return *raw, nil
+}
 
 // ParseMarker validates a marker. Unknown fields, both forms at once, an image
 // without a digest, bad input paths and a Dockerfile outside the inputs are
@@ -77,6 +109,10 @@ func ParseMarker(b []byte) (Marker, error) {
 	if err != nil {
 		return Marker{}, err
 	}
+	machines, err := parseMachines(raw.Machines)
+	if err != nil {
+		return Marker{}, err
+	}
 	imageForm := raw.Image != nil
 	dockerForm := raw.Dockerfile != nil || raw.Inputs != nil
 	switch {
@@ -89,7 +125,7 @@ func ParseMarker(b []byte) (Marker, error) {
 			}
 			return Marker{}, fmt.Errorf("marker image %q must be pinned by digest as name@sha256:<64 hex>", *raw.Image)
 		}
-		return Marker{Image: *raw.Image, Docker: docker}, nil
+		return Marker{Image: *raw.Image, Docker: docker, Machines: machines}, nil
 	}
 
 	if raw.Dockerfile == nil || raw.Inputs == nil || len(*raw.Inputs) == 0 {
@@ -106,7 +142,7 @@ func ParseMarker(b []byte) (Marker, error) {
 	if !inside(dockerfile, inputs) {
 		return Marker{}, fmt.Errorf("marker dockerfile %q does not lie inside any of its inputs", dockerfile)
 	}
-	return Marker{Dockerfile: dockerfile, Inputs: inputs, Docker: docker}, nil
+	return Marker{Dockerfile: dockerfile, Inputs: inputs, Docker: docker, Machines: machines}, nil
 }
 
 // parseDockerVM validates the optional docker block: a provision script and a

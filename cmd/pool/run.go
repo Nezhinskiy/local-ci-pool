@@ -49,6 +49,7 @@ type pool interface {
 	Run(ctx context.Context) error
 	Snapshot() supervisor.Snapshot
 	FailOnLoginLoss(err error) bool
+	Wake() <-chan struct{}
 }
 
 // varWriter writes the heartbeat variables. *github.Client satisfies it.
@@ -217,6 +218,7 @@ func cmdRun(ctx context.Context, args []string, stderr io.Writer, svc services) 
 		heartbeat.Run(hbCtx, heartbeat.Config{
 			Every:    heartbeat.Every,
 			Snapshot: p.Snapshot,
+			Wake:     p.Wake(),
 			Vars:     vars,
 			Fatal:    p.FailOnLoginLoss,
 			Log:      log,

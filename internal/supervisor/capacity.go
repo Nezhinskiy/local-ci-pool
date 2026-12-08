@@ -23,14 +23,30 @@ func (s *Supervisor) requestCapacity() {
 	}
 }
 
+// Wake receives once the free container slots have crossed 0, either way, so
+// the heartbeat tells the other Macs soon (heartbeat.Config.Wake).
+func (s *Supervisor) Wake() <-chan struct{} { return s.wake }
+
 // capacities advertises every project's capacity on each request, until life
-// ends.
+// ends. Every slot taken or given back requests it, so it also sees the free
+// slots cross 0.
 func (s *Supervisor) capacities(life context.Context) {
+	s.mu.Lock()
+	slots := s.slots
+	s.mu.Unlock()
+	free := slots.Free() > 0
 	for {
 		select {
 		case <-life.Done():
 			return
 		case <-s.capacity:
+		}
+		if now := slots.Free() > 0; now != free {
+			free = now
+			select {
+			case s.wake <- struct{}{}:
+			default:
+			}
 		}
 		s.mu.Lock()
 		prs := s.projectList()

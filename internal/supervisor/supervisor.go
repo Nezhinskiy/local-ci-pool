@@ -292,6 +292,9 @@ type Snapshot struct {
 	Slots   int    `json:"slots"`
 	InUse   int    `json:"in_use"`
 	Busy    int    `json:"busy"`
+	// Free is the container slots a job could take now, within the cap on
+	// jobs: the heartbeat's third field. The health endpoint leaves it out.
+	Free int `json:"-"`
 	// VMSlots and VMInUse are the docker class's VM slots, after the cap on
 	// jobs, and those in use (docs/docker-class.md).
 	VMSlots int  `json:"vm_slots"`
@@ -353,6 +356,8 @@ type Supervisor struct {
 	reconcile chan struct{}
 	// capacity asks capacities to advertise every project's capacity again.
 	capacity chan struct{}
+	// wake tells the heartbeat that the free slots crossed 0 (Wake).
+	wake chan struct{}
 	// wg counts the project goroutines: runs, drains and image refreshes.
 	wg sync.WaitGroup
 
@@ -416,6 +421,7 @@ func New(cfg Config, deps Deps) *Supervisor {
 		fatal:     make(chan error, 1),
 		reconcile: make(chan struct{}, 1),
 		capacity:  make(chan struct{}, 1),
+		wake:      make(chan struct{}, 1),
 		projects:  map[string]*project{},
 		public:    map[string]ProjectHealth{},
 		survivors: map[string]*survivor{},
@@ -1046,7 +1052,7 @@ func (s *Supervisor) Snapshot() Snapshot {
 	}
 	s.mu.Unlock()
 	if slots != nil {
-		snap.Slots, snap.InUse, snap.Busy = slots.Cap(), slots.InUse(), slots.Busy()
+		snap.Slots, snap.Free, snap.InUse, snap.Busy = slots.Cap(), slots.Free(), slots.InUse(), slots.Busy()
 	}
 	if vmSlots != nil {
 		snap.VMSlots, snap.VMInUse = vmSlots.Cap(), vmSlots.InUse()

@@ -154,11 +154,8 @@ func TestHeartbeatWritesOnlyHealthy(t *testing.T) {
 		if w.name != "CI_POOL_HB_EXAMPLEMAC" {
 			t.Errorf("name = %q, want CI_POOL_HB_EXAMPLEMAC", w.name)
 		}
-		if !regexp.MustCompile(`^\d+ 2$`).MatchString(w.value) {
-			t.Errorf("value = %q, want <epoch> 2", w.value)
-		}
-		if w.value != "1800000000 2" {
-			t.Errorf("value = %q, want the clock's epoch and the slots", w.value)
+		if w.value != "1800000000 2 0" {
+			t.Errorf("value = %q, want the clock's epoch, the slots and the free slots", w.value)
 		}
 	}
 	if got := len(vars.all()); got < 1 {
@@ -258,7 +255,7 @@ func TestHeartbeatWritesOnlyWhatRoutingAccepts(t *testing.T) {
 				if !routeKey.MatchString(w.name) || !routeValue.MatchString(w.value) {
 					t.Errorf("(%q, %q) is rejected by the routing action", w.name, w.value)
 				}
-				if w.value != "1800000000 "+tc.want {
+				if w.value != "1800000000 "+tc.want+" 0" {
 					t.Errorf("value = %q, want slots %s", w.value, tc.want)
 				}
 			}
@@ -293,15 +290,111 @@ func TestVarNameValidatesLikeRouting(t *testing.T) {
 }
 
 func TestValueOutOfRangeEpochIsRefused(t *testing.T) {
-	if _, ok := value(-1, 2); ok {
+	if _, ok := value(-1, 2, 0); ok {
 		t.Error("a negative epoch was accepted")
 	}
-	if _, ok := value(1_000_000_000_000, 2); ok {
+	if _, ok := value(1_000_000_000_000, 2, 0); ok {
 		t.Error("a 13-digit epoch was accepted")
 	}
-	if v, ok := value(999_999_999_999, 8); !ok || !routeValue.MatchString(v) {
+	if v, ok := value(999_999_999_999, 8, 8); !ok || !routeValue.MatchString(v) {
 		t.Errorf("value = %q, %v", v, ok)
 	}
+}
+
+// The third field is the free slots, never more than the slots written.
+func TestValueHasThreeFields(t *testing.T) {
+	for _, tc := range []struct {
+		slots, free int
+		want        string
+	}{
+		{4, 2, "100 4 2"}, {2, 0, "100 2 0"}, {2, 5, "100 2 2"}, {9, 9, "100 8 8"}, {2, -1, "100 2 0"},
+	} {
+		if v, ok := value(100, tc.slots, tc.free); !ok || v != tc.want || !routeValue.MatchString(v) {
+			t.Errorf("value(100, %d, %d) = %q, %v; want %q", tc.slots, tc.free, v, ok, tc.want)
+		}
+	}
+}
+
+// fakeClock is a clock the test moves: an After fires once the clock reaches
+// its time.
+type fakeClock struct {
+	mu     sync.Mutex
+	now    time.Time
+	timers []fakeTimer
+}
+
+type fakeTimer struct {
+	at time.Time
+	ch chan time.Time
+}
+
+func (c *fakeClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *fakeClock) After(d time.Duration) <-chan time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ch := make(chan time.Time, 1)
+	c.timers = append(c.timers, fakeTimer{c.now.Add(d), ch})
+	c.fireLocked()
+	return ch
+}
+
+func (c *fakeClock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+	c.fireLocked()
+}
+
+func (c *fakeClock) fireLocked() {
+	left := c.timers[:0]
+	for _, t := range c.timers {
+		if t.at.After(c.now) {
+			left = append(left, t)
+		} else {
+			t.ch <- c.now
+		}
+	}
+	c.timers = left
+}
+
+func (c *fakeClock) pending() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.timers)
+}
+
+// A wake 5 s after a beat brings the next one forward to 15 s; without a wake
+// the next comes 120 s after the last.
+func TestHeartbeatOnFreeChange(t *testing.T) {
+	clock := &fakeClock{now: time.Unix(1_800_000_000, 0)}
+	snap := &fakeSnap{snap: snapshot(2, project("example/alpha", true))}
+	vars := &fakeVars{}
+	wake := make(chan struct{}, 1)
+	start(t, Config{Every: Every, Snapshot: snap.get, Vars: vars, Wake: wake, Now: clock.Now, After: clock.After})
+	waitFor(t, "the first beat", func() bool { return len(vars.all()) == 1 && clock.pending() == 1 })
+	clock.advance(5 * time.Second)
+	wake <- struct{}{}
+	waitFor(t, "the wake to be heard", func() bool { return clock.pending() == 2 })
+	clock.advance(9 * time.Second)
+	if n := len(vars.all()); n != 1 {
+		t.Fatalf("%d writes 14 s after the first beat, want 1", n)
+	}
+	clock.advance(time.Second)
+	waitFor(t, "a beat 15 s after the first", func() bool { return len(vars.all()) == 2 && clock.pending() == 1 })
+	if w := vars.all()[1]; w.value != "1800000015 2 0" {
+		t.Fatalf("value = %q, want the beat at 15 s", w.value)
+	}
+	clock.advance(104 * time.Second)
+	if n := len(vars.all()); n != 2 {
+		t.Fatalf("%d writes at 119 s without a wake, want 2", n)
+	}
+	clock.advance(time.Second)
+	waitFor(t, "the periodic beat at 120 s", func() bool { return len(vars.all()) == 3 })
 }
 
 func TestHeartbeatKeepsGoingAfterATransientError(t *testing.T) {
