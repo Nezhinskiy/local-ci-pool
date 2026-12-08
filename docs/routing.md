@@ -72,8 +72,9 @@ gh api "repos/Nezhinskiy/local-ci-pool/commits/$(gh release view --repo Nezhinsk
 no Mac is fresh.
 
 A heartbeat is the variable `CI_POOL_HB_<MACHINE>` with the value `"<unix epoch> <slots>"`, or
-`"<unix epoch> <slots> <free>"` as the pool writes it, where `<free>` (0 to 8) is the slots that Mac
-would fill now; the routing counts the slots alone. It is fresh when it is at most 300 seconds old and at most 30 seconds in the future. Keys and values
+`"<unix epoch> <slots> <free>"`, where `<free>` (0 to 8) is the slots that Mac would fill now; the
+routing counts the slots alone. The pool writes the third field only to a repository whose marker
+lists `machines`. It is fresh when it is at most 300 seconds old and at most 30 seconds in the future. Keys and values
 that do not match that shape are ignored.
 
 ## Use the routing with another runner

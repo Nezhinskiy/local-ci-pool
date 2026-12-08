@@ -154,8 +154,8 @@ func TestHeartbeatWritesOnlyHealthy(t *testing.T) {
 		if w.name != "CI_POOL_HB_EXAMPLEMAC" {
 			t.Errorf("name = %q, want CI_POOL_HB_EXAMPLEMAC", w.name)
 		}
-		if w.value != "1800000000 2 0" {
-			t.Errorf("value = %q, want the clock's epoch, the slots and the free slots", w.value)
+		if w.value != "1800000000 2" {
+			t.Errorf("value = %q, want the clock's epoch and the slots", w.value)
 		}
 	}
 	if got := len(vars.all()); got < 1 {
@@ -255,7 +255,7 @@ func TestHeartbeatWritesOnlyWhatRoutingAccepts(t *testing.T) {
 				if !routeKey.MatchString(w.name) || !routeValue.MatchString(w.value) {
 					t.Errorf("(%q, %q) is rejected by the routing action", w.name, w.value)
 				}
-				if w.value != "1800000000 "+tc.want+" 0" {
+				if w.value != "1800000000 "+tc.want {
 					t.Errorf("value = %q, want slots %s", w.value, tc.want)
 				}
 			}
@@ -312,6 +312,23 @@ func TestValueHasThreeFields(t *testing.T) {
 		if v, ok := value(100, tc.slots, tc.free); !ok || v != tc.want || !routeValue.MatchString(v) {
 			t.Errorf("value(100, %d, %d) = %q, %v; want %q", tc.slots, tc.free, v, ok, tc.want)
 		}
+	}
+}
+
+// Only a repository whose marker orders the machines gets the free slots: a
+// route action older than the three-field form accepts the others' values.
+func TestHeartbeatFreeOnlyWhereOrdered(t *testing.T) {
+	ordered := project("example/alpha", true)
+	ordered.Ordered = true
+	s := snapshot(2, ordered, project("example/beta", true))
+	s.Free = 1
+	vars := &fakeVars{}
+	stop := start(t, Config{Every: time.Hour, Snapshot: (&fakeSnap{snap: s}).get, Vars: vars})
+	waitFor(t, "the first beat", func() bool { return len(vars.all()) >= 2 })
+	stop()
+	old := regexp.MustCompile(`\A[0-9]{1,12} [1-8]\z`)
+	if w := vars.all(); w[0].value != "1800000000 2 1" || w[1].value != "1800000000 2" || !old.MatchString(w[1].value) {
+		t.Fatalf("writes = %+v, want alpha's with the free slots and beta's as an older route action accepts it", w)
 	}
 }
 
@@ -372,7 +389,9 @@ func (c *fakeClock) pending() int {
 // the next comes 120 s after the last.
 func TestHeartbeatOnFreeChange(t *testing.T) {
 	clock := &fakeClock{now: time.Unix(1_800_000_000, 0)}
-	snap := &fakeSnap{snap: snapshot(2, project("example/alpha", true))}
+	ordered := project("example/alpha", true)
+	ordered.Ordered = true
+	snap := &fakeSnap{snap: snapshot(2, ordered)}
 	vars := &fakeVars{}
 	wake := make(chan struct{}, 1)
 	start(t, Config{Every: Every, Snapshot: snap.get, Vars: vars, Wake: wake, Now: clock.Now, After: clock.After})

@@ -170,7 +170,7 @@ func TestHeartbeatLoginLossExitsZeroAsTerminal(t *testing.T) {
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if len(v.writes) != 1 || v.writes[0].name != "CI_POOL_HB_EXAMPLEMAC" || !strings.HasSuffix(v.writes[0].value, " 2 0") {
+	if len(v.writes) != 1 || v.writes[0].name != "CI_POOL_HB_EXAMPLEMAC" || !strings.HasSuffix(v.writes[0].value, " 2") {
 		t.Fatalf("writes = %+v", v.writes)
 	}
 }

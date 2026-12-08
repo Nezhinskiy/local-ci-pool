@@ -339,7 +339,8 @@ by name. Each Mac reads the repository's variables every 30 seconds and takes no
 Mac earlier in the order has a fresh heartbeat with a free slot, so jobs go to the first Mac with room
 and spill over to the next. A Mac that goes to sleep keeps a fresh heartbeat for up to 5 minutes, so
 the Macs after it may wait about 6 minutes before they take its jobs. Without `machines` every fresh Mac
-takes jobs as it can, and the docker class is never held back.
+takes jobs as it can, and the docker class is never held back. Spillover needs the `route` action from
+this release or later, so bump the `route` pin before you add `machines`.
 
 ### When it falls back
 

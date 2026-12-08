@@ -1,9 +1,11 @@
 // Package heartbeat tells GitHub that this Mac can take jobs. For every
 // project that is healthy it keeps one repository variable,
-// CI_POOL_HB_<MACHINE>, at "<unix epoch> <slots> <free>"; the routing action
-// in a workflow treats a fresh value as "a Mac is available", and the pools of
-// the other Macs read <free>, the slots this Mac would fill now, to wait while
-// a Mac earlier in the repository's machine order has room. Nothing is written
+// CI_POOL_HB_<MACHINE>, at "<unix epoch> <slots>"; the routing action in a
+// workflow treats a fresh value as "a Mac is available". Where the marker
+// orders the machines, a third field, <free>, is the slots this Mac would fill
+// now, which the pools of the other Macs read to wait while a Mac earlier in
+// that order has room; elsewhere it is left out, because a route action older
+// than the three-field form rejects the value. Nothing is written
 // for a project that is not healthy, so its value ages out and the workflow
 // falls back to hosted runners.
 //
@@ -164,7 +166,11 @@ func beat(ctx context.Context, cfg Config, now func() time.Time, log *slog.Logge
 		if ctx.Err() != nil {
 			return false
 		}
-		err := cfg.Vars.SetVariable(ctx, p.Repo, name, v)
+		pv := v
+		if !p.Ordered {
+			pv = v[:strings.LastIndexByte(v, ' ')] // "<epoch> <slots>"
+		}
+		err := cfg.Vars.SetVariable(ctx, p.Repo, name, pv)
 		if err == nil {
 			continue
 		}

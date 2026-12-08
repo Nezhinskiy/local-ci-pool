@@ -105,6 +105,9 @@ func TestSpillHoldsTheCapacity(t *testing.T) {
 	}
 	h.start()
 	h.eventually("alpha healthy, holding", func() bool { return h.healthy(alphaRepo) && h.actions.Capacity(alphaSet) == "0" })
+	if p, _ := h.health(alphaRepo); !p.Ordered {
+		t.Fatal("alpha's marker orders the machines, but its heartbeat would carry no free slots")
+	}
 	for polls := h.actions.Polls(alphaSet); h.actions.Polls(alphaSet) < polls+5; time.Sleep(fakeactions.DefaultPoll / 4) {
 		if c := h.actions.Capacity(alphaSet); c != "0" {
 			t.Fatalf("a poll advertised %s while ALPHA has room", c)
