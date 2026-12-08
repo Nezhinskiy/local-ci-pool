@@ -351,7 +351,10 @@ The jobs still run, on the hosted label. With the workflow of step 3, the three 
   [CI went hosted](docs/runbook.md#ci-went-hosted).
 - The second warning: the newest heartbeat is more than 30 seconds ahead of the runner's clock.
 
-`mode: hosted` forces the hosted label and prints no annotation.
+`mode: hosted` forces the hosted label and prints no annotation. The `fallback` input changes what
+`auto` does when no Mac is fresh: `wait` keeps the local label, so the jobs wait for a Mac, and `skip`
+sets the output `skip` to `true` for the workflow to skip the jobs; each prints a notice instead of the
+lines above ([docs/routing.md](docs/routing.md)).
 
 ### Use the routing with another runner
 

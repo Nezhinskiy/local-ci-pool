@@ -2,7 +2,7 @@
 # Routing decision for local-ci-pool (shared-label mode).
 #
 # Reads the repository variables as JSON, finds the fresh machine heartbeats
-# and writes exactly three lines to $GITHUB_OUTPUT: label, shards and local.
+# and writes exactly four lines to $GITHUB_OUTPUT: label, shards, local and skip.
 #
 # Inputs, all through the environment:
 #   VARS_JSON      toJSON(vars)
@@ -12,6 +12,7 @@
 #                  (optional; defaults to <IDENTITY>-local)
 #   HOSTED_SHARDS  shard count to use when no machine is fresh
 #   MODE           auto | hosted
+#   FALLBACK       hosted | wait | skip: what auto does when no machine is fresh
 #   ROUTE_TEST_NOW unix time override (tests only; defaults to the clock). Not named NOW
 #                  so that a caller workflow's own NOW cannot skew freshness.
 set -euo pipefail
@@ -30,6 +31,7 @@ hosted_label="${HOSTED_LABEL-}"
 hosted_shards="${HOSTED_SHARDS-}"
 local_label="${LOCAL_LABEL:-${identity}-local}"
 mode="${MODE-auto}"
+fallback="${FALLBACK-hosted}"
 now="${ROUTE_TEST_NOW-}"
 if [[ -z "$now" ]]; then
   now="$(date +%s)"
@@ -40,6 +42,7 @@ fi
 [[ "$local_label" =~ ^[a-z0-9.-]{1,64}$ ]] || die "local-label must match [a-z0-9.-]{1,64}"
 [[ "$hosted_shards" =~ ^[1-9][0-9]?$ ]] || die "hosted-shards must be a positive integer below 100"
 [[ "$mode" == "auto" || "$mode" == "hosted" ]] || die "mode must be auto or hosted"
+[[ "$fallback" =~ ^(hosted|wait|skip)$ ]] || die "fallback must be hosted, wait or skip"
 [[ "$now" =~ ^[0-9]{1,12}$ ]] || die "ROUTE_TEST_NOW must be a unix time in seconds"
 [[ -n "${GITHUB_OUTPUT-}" ]] || die "GITHUB_OUTPUT is not set"
 
@@ -70,16 +73,15 @@ if [[ "$mode" == "auto" ]]; then
       to_entries[]
       | select(.key | test("\\ACI_POOL_HB_[A-Z0-9]{1,12}\\z"))
       | select(.value | type == "string")
-      | select(.value | test("\\A[0-9]{1,12} [1-8]\\z"))
+      | select(.value | test("\\A[0-9]{1,12} [1-8]( [0-8])?\\z"))
       | "\(.key) \(.value)"' 2> /dev/null)"; then
     echo "route: vars-json is not a valid JSON object; treating it as no machines" >&2
     entries=""
   fi
 
   if [[ -n "$entries" ]]; then
-    while read -r key value; do
-      epoch="${value% *}"
-      slots="${value#* }"
+    # A pool's value has a third field, its free slots; the routing needs only the first two.
+    while read -r key epoch slots _; do
       age=$((10#$now - 10#$epoch))
       if ((10#$epoch > newest_epoch)); then
         newest_epoch=$((10#$epoch))
@@ -94,21 +96,34 @@ if [[ "$mode" == "auto" ]]; then
   fi
 fi
 
+skip=false
 if ((fresh > 0)); then
   label="$local_label"
   shards=$((total < 4 ? total : 4))
+  is_local=true
+elif [[ "$mode" == "auto" && "$fallback" == "wait" ]]; then
+  # The jobs queue for the local label until a machine takes them.
+  label="$local_label"
+  shards=1
   is_local=true
 else
   label="$hosted_label"
   shards="$hosted_shards"
   is_local=false
+  if [[ "$mode" == "auto" && "$fallback" == "skip" ]]; then
+    skip=true
+  fi
 fi
 
 # Annotations only when auto mode had to fall back. Every interpolated value is
 # validated above (the key by the jq filter, the label by its input pattern),
 # so no %, : or newline can reach a workflow command.
-if [[ "$mode" == "auto" && "$is_local" == "false" ]]; then
-  if [[ -z "$newest_key" ]]; then
+if [[ "$mode" == "auto" && "$fresh" -eq 0 ]]; then
+  if [[ "$fallback" == "wait" ]]; then
+    printf '::notice title=local-ci-pool::no fresh Mac; jobs wait for one on %s\n' "$label"
+  elif [[ "$fallback" == "skip" ]]; then
+    printf '::notice title=local-ci-pool::no fresh Mac; skip is true\n'
+  elif [[ -z "$newest_key" ]]; then
     printf '::notice title=local-ci-pool::no Mac heartbeat found; running on %s\n' "$label"
   else
     newest_age=$((10#$now - newest_epoch))
@@ -121,5 +136,5 @@ if [[ "$mode" == "auto" && "$is_local" == "false" ]]; then
   fi
 fi
 
-printf 'label=%s\nshards=%s\nlocal=%s\n' "$label" "$shards" "$is_local" >> "$GITHUB_OUTPUT"
-echo "selected: label=$label shards=$shards local=$is_local"
+printf 'label=%s\nshards=%s\nlocal=%s\nskip=%s\n' "$label" "$shards" "$is_local" "$skip" >> "$GITHUB_OUTPUT"
+echo "selected: label=$label shards=$shards local=$is_local skip=$skip"

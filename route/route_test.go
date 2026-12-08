@@ -18,7 +18,7 @@ const (
 	hostedLabel   = "ubuntu-24.04"
 	hostedShards  = "4"
 	localLabel    = "alpha-local"
-	outputLinePat = `^(label|shards|local)=[a-z0-9.-]+$`
+	outputLinePat = `^(label|shards|local|skip)=[a-z0-9.-]+$`
 )
 
 var outputLine = regexp.MustCompile(outputLinePat)
@@ -109,16 +109,16 @@ func fixture(t *testing.T, name string) string {
 	return string(b)
 }
 
-// parseOutputs checks the GITHUB_OUTPUT contract (exactly three lines, in
+// parseOutputs checks the GITHUB_OUTPUT contract (exactly four lines, in
 // order, each matching the safe pattern) and returns them as a map.
 func parseOutputs(t *testing.T, r result) map[string]string {
 	t.Helper()
 	lines := strings.Split(strings.TrimSuffix(r.output, "\n"), "\n")
-	if len(lines) != 3 {
-		t.Fatalf("want exactly 3 output lines, got %d: %q", len(lines), r.output)
+	if len(lines) != 4 {
+		t.Fatalf("want exactly 4 output lines, got %d: %q", len(lines), r.output)
 	}
 	got := map[string]string{}
-	for i, key := range []string{"label", "shards", "local"} {
+	for i, key := range []string{"label", "shards", "local", "skip"} {
 		if !outputLine.MatchString(lines[i]) {
 			t.Fatalf("output line %q does not match %s", lines[i], outputLinePat)
 		}
@@ -277,6 +277,8 @@ func TestRouteRejectsBadInputs(t *testing.T) {
 		"local_label_underscore": {"LOCAL_LABEL": "Bad_Label"},
 		"local_label_65_chars":   {"LOCAL_LABEL": strings.Repeat("a", 65)},
 		"local_label_newline":    {"LOCAL_LABEL": "mac\nlocal=true"},
+		"fallback_unknown":       {"FALLBACK": "queue"},
+		"fallback_newline":       {"FALLBACK": "wait\nskip=true"},
 	}
 	for name, env := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -293,6 +295,9 @@ func TestRouteRejectsBadInputs(t *testing.T) {
 			}
 			if strings.HasPrefix(name, "local_label") && !strings.Contains(r.stderr, "route: local-label must match [a-z0-9.-]{1,64}") {
 				t.Errorf("want the local-label message on stderr, got %q", r.stderr)
+			}
+			if strings.HasPrefix(name, "fallback") && !strings.Contains(r.stderr, "route: fallback must be hosted, wait or skip") {
+				t.Errorf("want the fallback message on stderr, got %q", r.stderr)
 			}
 			if strings.HasPrefix(name, "local_label") && r.exit != 1 {
 				t.Errorf("want exit 1, got %d", r.exit)
@@ -332,6 +337,7 @@ func TestActionWiring(t *testing.T) {
 		"HOSTED_LABEL":  "inputs.hosted-label",
 		"HOSTED_SHARDS": "inputs.hosted-shards",
 		"MODE":          "inputs.mode",
+		"FALLBACK":      "inputs.fallback",
 		"LOCAL_LABEL":   "inputs.local-label",
 		"ACTION_PATH":   "github.action_path",
 	}
@@ -359,7 +365,7 @@ func TestActionWiring(t *testing.T) {
 		t.Errorf("run: does not call route.sh through ACTION_PATH: %q", runs[0][1])
 	}
 
-	for _, name := range []string{"label", "shards", "local"} {
+	for _, name := range []string{"label", "shards", "local", "skip"} {
 		want := "value: ${{ steps.route.outputs." + name + " }}"
 		if !strings.Contains(text, want) {
 			t.Errorf("output %s is not wired to the step output (%s)", name, want)
@@ -370,6 +376,9 @@ func TestActionWiring(t *testing.T) {
 	}
 	if !regexp.MustCompile(`(?s)mode:.*?default: auto`).MatchString(text) {
 		t.Error("input mode does not default to auto")
+	}
+	if !regexp.MustCompile(`(?s)fallback:.*?default: hosted`).MatchString(text) {
+		t.Error("input fallback does not default to hosted")
 	}
 	if strings.Contains(text, "fromJSON") {
 		t.Error("the action must not require fromJSON")
@@ -499,6 +508,54 @@ func TestRouteLocalLabelDefault(t *testing.T) {
 			}
 			if got := parseOutputs(t, r); got["label"] != localLabel || got["local"] != "true" {
 				t.Errorf("got %v, want label=%s local=true", got, localLabel)
+			}
+		})
+	}
+}
+
+// The pool writes "<epoch> <slots> <free>", a plain heartbeat.sh "<epoch>
+// <slots>": both count, and only the slots add up. A fourth field or a free
+// count above 8 is no heartbeat.
+func TestRouteAcceptsTwoAndThreeFields(t *testing.T) {
+	for vars, want := range map[string]string{
+		`{"CI_POOL_HB_ALPHA":"1000000 1 1","CI_POOL_HB_BETA":"1000000 2"}`: "3",
+		`{"CI_POOL_HB_ALPHA":"1000000 2 3 4"}`:                             "",
+		`{"CI_POOL_HB_ALPHA":"1000000 2 9"}`:                               "",
+	} {
+		r := runRoute(t, map[string]string{"VARS_JSON": vars})
+		got := parseOutputs(t, r)
+		if want == "" {
+			wantOneAnnotation(t, r, "::notice title=local-ci-pool::no Mac heartbeat found; running on ubuntu-24.04")
+			if got["local"] != "false" {
+				t.Errorf("%s: got %v, want the hosted label", vars, got)
+			}
+			continue
+		}
+		if got["label"] != localLabel || got["shards"] != want || got["local"] != "true" {
+			t.Errorf("%s: got %v, want label=%s shards=%s local=true", vars, got, localLabel, want)
+		}
+	}
+}
+
+// fallback decides what auto does when no Mac is fresh, and nothing else.
+func TestRouteFallbackModes(t *testing.T) {
+	for _, c := range []struct {
+		fallback, label, shards, local, skip, note string
+	}{
+		{"hosted", hostedLabel, hostedShards, "false", "false", "no Mac heartbeat found; running on ubuntu-24.04"},
+		{"wait", localLabel, "1", "true", "false", "no fresh Mac; jobs wait for one on alpha-local"},
+		{"skip", hostedLabel, hostedShards, "false", "true", "no fresh Mac; skip is true"},
+	} {
+		t.Run(c.fallback, func(t *testing.T) {
+			r := runRoute(t, map[string]string{"FALLBACK": c.fallback})
+			wantOneAnnotation(t, r, "::notice title=local-ci-pool::"+c.note)
+			got := parseOutputs(t, r)
+			if got["label"] != c.label || got["shards"] != c.shards || got["local"] != c.local || got["skip"] != c.skip {
+				t.Errorf("no fresh Mac: got %v, want label=%s shards=%s local=%s skip=%s", got, c.label, c.shards, c.local, c.skip)
+			}
+			r = runRoute(t, map[string]string{"FALLBACK": c.fallback, "VARS_JSON": `{"CI_POOL_HB_ALPHA":"1000000 2 0"}`})
+			if got := parseOutputs(t, r); got["label"] != localLabel || got["shards"] != "2" || got["skip"] != "false" || len(annotations(r.stdout)) != 0 {
+				t.Errorf("a fresh Mac: got %v and %q, want the local label, skip=false and no annotation", got, r.stdout)
 			}
 		})
 	}

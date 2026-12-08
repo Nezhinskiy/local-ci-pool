@@ -59,15 +59,21 @@ gh api "repos/Nezhinskiy/local-ci-pool/commits/$(gh release view --repo Nezhinsk
 | `hosted-shards` | the shard count to use when no Mac is fresh: 1 to 99 |
 | `local-label` | the label to use when a Mac is fresh, 1 to 64 of `[a-z0-9.-]`; default `<identity>-local` (see [below](#use-the-routing-with-another-runner)) |
 | `mode` | `auto` (default), or `hosted` to force the hosted label |
+| `fallback` | what `auto` does when no Mac is fresh: `hosted` (default) emits the hosted label; `wait` emits the local label with `shards` 1, so the jobs wait for a Mac; `skip` emits the hosted label and `skip: true`. Each says so in a notice |
 
 | Output | Meaning |
 |---|---|
 | `label` | use it directly in `runs-on`, without `fromJSON` |
 | `shards` | how many parallel shards to run: the sum of the fresh machines' slots, at most 4, or `hosted-shards` (1 to 99) when no Mac is fresh |
-| `local` | `true` when a Mac was selected, `false` otherwise |
+| `local` | `true` when the local label was emitted (a fresh Mac, or `fallback: wait`), `false` otherwise |
+| `skip` | `true` only when no Mac is fresh and `fallback` is `skip`; gate the jobs on it with `if:` |
 
-A heartbeat is the variable `CI_POOL_HB_<MACHINE>` with the value `"<unix epoch> <slots>"`. It is
-fresh when it is at most 300 seconds old and at most 30 seconds in the future. Keys and values
+`mode` forces a route whatever the heartbeats say; `fallback` applies only in `auto`, and only when
+no Mac is fresh.
+
+A heartbeat is the variable `CI_POOL_HB_<MACHINE>` with the value `"<unix epoch> <slots>"`, or
+`"<unix epoch> <slots> <free>"` as the pool writes it, where `<free>` (0 to 8) is the slots that Mac
+would fill now; the routing counts the slots alone. It is fresh when it is at most 300 seconds old and at most 30 seconds in the future. Keys and values
 that do not match that shape are ignored.
 
 ## Use the routing with another runner
