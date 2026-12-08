@@ -80,6 +80,29 @@ func TestListPrivateOwnedReposFollowsLinkNext(t *testing.T) {
 	}
 }
 
+func TestVariablesReadsEveryPage(t *testing.T) {
+	var srvURL string
+	c, _, srv := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/o/alpha/actions/variables" || r.URL.Query().Get("per_page") != "30" {
+			t.Errorf("request = %s", r.URL)
+		}
+		if r.URL.Query().Get("page") == "" {
+			w.Header().Set("Link", fmt.Sprintf(`<%s/repos/o/alpha/actions/variables?per_page=30&page=2>; rel="next"`, srvURL))
+			_, _ = io.WriteString(w, `{"total_count":2,"variables":[{"name":"CI_POOL_HB_ALPHA","value":"1000 2 1"}]}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"total_count":2,"variables":[{"name":"OTHER","value":"x"}]}`)
+	})
+	srvURL = srv.URL
+	got, err := c.Variables(context.Background(), "o/alpha")
+	if err != nil || len(got) != 2 || got["CI_POOL_HB_ALPHA"] != "1000 2 1" || got["OTHER"] != "x" {
+		t.Fatalf("Variables = %v, %v", got, err)
+	}
+	if _, err := c.Variables(context.Background(), "o/../x"); err == nil {
+		t.Fatal("a bad repository name was accepted")
+	}
+}
+
 func TestPaginationRefusesForeignHost(t *testing.T) {
 	var foreignHit bool
 	foreign := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

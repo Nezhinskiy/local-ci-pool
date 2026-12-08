@@ -60,9 +60,13 @@ func (s *Supervisor) capacities(life context.Context) {
 // capacity is the slots pr could use now: the free slots of its class, within
 // the cap on jobs, plus its runners and survivors, at most every slot. A
 // docker project whose base builds can use no free slot: no clone of it
-// starts until the build ends. It takes the supervisor's and the scaler's
-// locks: never call it under pr.mu.
+// starts until the build ends. A project a Mac earlier in its machine order
+// holds back can use none (spill.go). It takes the supervisor's and the
+// scaler's locks: never call it under pr.mu.
 func (pr *project) capacity() int {
+	if pr.spillHeld.Load() {
+		return 0
+	}
 	own := 0
 	if !pr.docker {
 		own = pr.s.survivorsOf(pr.identity)

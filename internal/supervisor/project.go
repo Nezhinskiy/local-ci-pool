@@ -51,6 +51,9 @@ type project struct {
 	// no runner could take before GitHub revokes it.
 	base     sync.RWMutex
 	building atomic.Bool
+	// spillHeld: a Mac earlier in the marker's machine order has room, so
+	// the container class advertises no capacity (spill.go).
+	spillHeld atomic.Bool
 
 	mu     sync.Mutex
 	p      discovery.Project

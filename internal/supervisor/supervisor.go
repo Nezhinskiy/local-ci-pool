@@ -149,6 +149,9 @@ type GitHub interface {
 	// QueuedJobs lists the queued jobs of a repository's newest runs, for
 	// the queued-job watch (queued.go).
 	QueuedJobs(ctx context.Context, full string) ([]github.QueuedJob, error)
+	// Variables reads a repository's Actions variables, for the spillover
+	// gate (spill.go).
+	Variables(ctx context.Context, full string) (map[string]string, error)
 }
 
 // Session is an open message session of one scale set.
@@ -890,6 +893,7 @@ func (s *Supervisor) startLocked(life context.Context, p discovery.Project, dock
 	s.projects[pr.key] = pr
 	pr.log.Info("serving the project")
 	s.goLocked(pr.run, true)
+	s.goLocked(pr.spill, !docker)
 }
 
 func (s *Supervisor) drainLocked(life context.Context, pr *project, deadline time.Time) {

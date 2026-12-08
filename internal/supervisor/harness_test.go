@@ -410,6 +410,30 @@ type fakeGitHub struct {
 	// repoCalls counts the Repo calls: discovery's, the session's recheck and
 	// the visibility checks.
 	repoCalls int
+	// variables answers Variables (spill.go), nil answers none; varReads
+	// counts the calls by repository.
+	variables func(full string) (map[string]string, error)
+	varReads  map[string]int
+}
+
+func (g *fakeGitHub) Variables(_ context.Context, full string) (map[string]string, error) {
+	g.mu.Lock()
+	if g.varReads == nil {
+		g.varReads = map[string]int{}
+	}
+	g.varReads[full]++
+	f := g.variables
+	g.mu.Unlock()
+	if f == nil {
+		return nil, nil
+	}
+	return f(full)
+}
+
+func (g *fakeGitHub) reads(full string) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.varReads[full]
 }
 
 func (g *fakeGitHub) QueuedJobs(_ context.Context, full string) ([]github.QueuedJob, error) {

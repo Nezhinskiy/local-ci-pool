@@ -333,6 +333,14 @@ and the hosted label you pass otherwise. The workflow of [step 3](#3-route-a-wor
 form; [docs/routing.md](docs/routing.md) has the sharded form, every input and output, and the
 heartbeat format.
 
+With several Macs, the marker can order them: `"machines": ["ALPHA", "BETA"]` lists heartbeat machine
+names (1 to 12 of `A-Z` and `0-9`, each once), and a Mac it does not list comes after the listed ones,
+by name. Each Mac reads the repository's variables every 30 seconds and takes none of its jobs while a
+Mac earlier in the order has a fresh heartbeat with a free slot, so jobs go to the first Mac with room
+and spill over to the next. A Mac that goes to sleep keeps a fresh heartbeat for up to 5 minutes, so
+the Macs after it may wait about 6 minutes before they take its jobs. Without `machines` every fresh Mac
+takes jobs as it can, and the docker class is never held back.
+
 ### When it falls back
 
 When `route` falls back in `auto` mode, it says so in the run, as an annotation on the `route` job.
