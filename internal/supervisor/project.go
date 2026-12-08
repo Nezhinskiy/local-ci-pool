@@ -51,6 +51,9 @@ type project struct {
 	// no runner could take before GitHub revokes it.
 	base     sync.RWMutex
 	building atomic.Bool
+	// spillHeld: a Mac earlier in the marker's machine order has room, so
+	// the container class advertises no capacity (spill.go).
+	spillHeld atomic.Bool
 
 	mu     sync.Mutex
 	p      discovery.Project
@@ -986,7 +989,7 @@ func (pr *project) health() ProjectHealth {
 	if leak != nil {
 		pr.launchErr = "docker vm: " + leak.Error()
 	}
-	h := ProjectHealth{Repo: pr.repo, Identity: pr.identity, Image: pr.img.Ref, DockerClass: pr.docker}
+	h := ProjectHealth{Repo: pr.repo, Identity: pr.identity, Image: pr.img.Ref, DockerClass: pr.docker, Ordered: pr.p.Marker.Order() != nil}
 	switch {
 	case pr.public:
 		h.Reason = notPrivate

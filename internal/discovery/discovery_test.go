@@ -51,6 +51,10 @@ func TestParseMarkerForms(t *testing.T) {
 			`{"image":"x@` + digest + `","docker":{"provision":"provision.sh","inputs":["provision.sh","sandbox"]}}`,
 			Marker{Image: "x@" + digest, Docker: &DockerVM{Provision: "provision.sh", Inputs: []string{"provision.sh", "sandbox"}}},
 		},
+		"machine order": {
+			`{"image":"x@` + digest + `","machines":["ALPHA","BETA"]}`,
+			Marker{Image: "x@" + digest, Machines: []string{"ALPHA", "BETA"}},
+		},
 		"docker block with the image form, paths cleaned": {
 			`{"image":"x@` + digest + `","docker":{"provision":"./ci/vm/provision.sh","inputs":["./ci/vm"]}}`,
 			Marker{Image: "x@" + digest, Docker: &DockerVM{Provision: "ci/vm/provision.sh", Inputs: []string{"ci/vm"}}},
@@ -64,6 +68,9 @@ func TestParseMarkerForms(t *testing.T) {
 			}
 			if got.Image != tc.want.Image || got.Dockerfile != tc.want.Dockerfile || strings.Join(got.Inputs, ",") != strings.Join(tc.want.Inputs, ",") {
 				t.Fatalf("got %+v, want %+v", got, tc.want)
+			}
+			if strings.Join(got.Order(), ",") != strings.Join(tc.want.Machines, ",") || (got.Order() == nil) != (tc.want.Machines == nil) {
+				t.Fatalf("order: got %q, want %q", got.Order(), tc.want.Machines)
 			}
 			if (got.Docker == nil) != (tc.want.Docker == nil) {
 				t.Fatalf("docker block: got %+v, want %+v", got.Docker, tc.want.Docker)
@@ -119,6 +126,11 @@ func TestParseMarkerForms(t *testing.T) {
 		"docker unknown field":           {`{"image":"x@` + digest + `","docker":{"provision":"ci/vm/p.sh","inputs":["ci/vm"],"root":true}}`, "root"},
 		"docker block not an object":     {`{"image":"x@` + digest + `","docker":true}`, ""},
 		"docker block alone":             {`{"docker":{"provision":"ci/vm/p.sh","inputs":["ci/vm"]}}`, "exactly one"},
+		"lower-case machine":             {`{"image":"x@` + digest + `","machines":["alpha"]}`, "A-Z"},
+		"13-character machine":           {`{"image":"x@` + digest + `","machines":["ABCDEFGHIJKLM"]}`, "A-Z"},
+		"machine listed twice":           {`{"image":"x@` + digest + `","machines":["ALPHA","BETA","ALPHA"]}`, "twice"},
+		"machines not an array":          {`{"image":"x@` + digest + `","machines":"ALPHA"}`, ""},
+		"no machines":                    {`{"image":"x@` + digest + `","machines":[]}`, "at least one"},
 	}
 	for name, tc := range bad {
 		t.Run("reject/"+name, func(t *testing.T) {

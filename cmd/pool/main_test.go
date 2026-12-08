@@ -50,6 +50,8 @@ func (p *fakePool) Snapshot() supervisor.Snapshot {
 	return p.snap
 }
 
+func (p *fakePool) Wake() <-chan struct{} { return nil }
+
 func (p *fakePool) FailOnLoginLoss(err error) bool {
 	if !errors.Is(err, github.ErrUnauthorized) {
 		return false
@@ -168,7 +170,7 @@ func TestHeartbeatLoginLossExitsZeroAsTerminal(t *testing.T) {
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if len(v.writes) != 1 || v.writes[0].name != "CI_POOL_HB_EXAMPLEMAC" || v.writes[0].value[len(v.writes[0].value)-2:] != " 2" {
+	if len(v.writes) != 1 || v.writes[0].name != "CI_POOL_HB_EXAMPLEMAC" || !strings.HasSuffix(v.writes[0].value, " 2") {
 		t.Fatalf("writes = %+v", v.writes)
 	}
 }

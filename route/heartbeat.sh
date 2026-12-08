@@ -5,7 +5,8 @@
 #   heartbeat.sh --repo OWNER/NAME --machine NAME --slots N [--check CMD]
 #
 # It sets the repository variable CI_POOL_HB_<MACHINE> to "<unix epoch> <slots>",
-# the value route.sh accepts as a fresh heartbeat for five minutes. Run it every
+# the value route.sh accepts as a fresh heartbeat for five minutes (the pool adds a
+# third field, its free slots; route.sh accepts both). Run it every
 # two minutes; when the machine goes quiet the routing falls back to the hosted
 # label by itself. Pair it with the route action's `local-label` input, set to
 # the label your runner registers with.

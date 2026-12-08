@@ -24,6 +24,10 @@ inputs:
     description: "auto, or hosted to force the hosted label."
     required: false
     default: auto
+  fallback:
+    description: "What auto does when no machine has a fresh heartbeat: hosted (the hosted label), wait (the local label, so the jobs wait for a Mac) or skip (the hosted label and skip true)."
+    required: false
+    default: hosted
 
 outputs:
   label:
@@ -35,6 +39,9 @@ outputs:
   local:
     description: "true when a local machine was selected, false otherwise."
     value: ${{ steps.route.outputs.local }}
+  skip:
+    description: "true when no machine is fresh and fallback is skip, false otherwise."
+    value: ${{ steps.route.outputs.skip }}
 
 runs:
   using: composite
@@ -48,5 +55,6 @@ runs:
         HOSTED_SHARDS: ${{ inputs.hosted-shards }}
         LOCAL_LABEL: ${{ inputs.local-label }}
         MODE: ${{ inputs.mode }}
+        FALLBACK: ${{ inputs.fallback }}
         ACTION_PATH: ${{ github.action_path }}
       run: bash "$ACTION_PATH/route.sh"

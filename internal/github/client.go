@@ -227,41 +227,74 @@ var linkNext = regexp.MustCompile(`<([^>]+)>\s*;\s*rel="next"`)
 // ListPrivateOwnedRepos lists the private repositories the token's account
 // owns, following Link rel="next" until the last page.
 func (c *Client) ListPrivateOwnedRepos(ctx context.Context) ([]Repo, error) {
-	base, err := url.Parse(c.base)
-	if err != nil {
-		return nil, fmt.Errorf("github: bad base URL: %w", err)
-	}
-	next := c.base + "/user/repos?visibility=private&affiliation=owner&per_page=100"
 	var out []Repo
-	for page := 0; next != ""; page++ {
-		if page >= maxPages {
-			return nil, fmt.Errorf("github: listing repositories: more than %d pages", maxPages)
-		}
-		res, err := c.get(ctx, next, "")
-		if err != nil {
-			return nil, err
-		}
+	err := c.pages(ctx, c.base+"/user/repos?visibility=private&affiliation=owner&per_page=100", "repositories", func(body []byte) error {
 		var rs []repoJSON
-		if err := json.Unmarshal(res.body, &rs); err != nil {
-			return nil, fmt.Errorf("github: decoding the repository list: %w", err)
+		if err := json.Unmarshal(body, &rs); err != nil {
+			return fmt.Errorf("github: decoding the repository list: %w", err)
 		}
 		for _, r := range rs {
 			out = append(out, Repo(r))
+		}
+		return nil
+	})
+	return out, err
+}
+
+// Variables reads a repository's Actions variables, by name, every page.
+func (c *Client) Variables(ctx context.Context, full string) (map[string]string, error) {
+	if err := checkFull(full); err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	err := c.pages(ctx, c.base+"/repos/"+full+"/actions/variables?per_page=30", "variables", func(body []byte) error {
+		var page struct {
+			Variables []struct{ Name, Value string } `json:"variables"`
+		}
+		if err := json.Unmarshal(body, &page); err != nil {
+			return fmt.Errorf("github: decoding the variables of %s: %w", full, err)
+		}
+		for _, v := range page.Variables {
+			out[v.Name] = v.Value
+		}
+		return nil
+	})
+	return out, err
+}
+
+// pages GETs first and every page its Link rel="next" names, at most
+// maxPages, handing each body to each.
+func (c *Client) pages(ctx context.Context, first, what string, each func(body []byte) error) error {
+	base, err := url.Parse(c.base)
+	if err != nil {
+		return fmt.Errorf("github: bad base URL: %w", err)
+	}
+	next := first
+	for page := 0; next != ""; page++ {
+		if page >= maxPages {
+			return fmt.Errorf("github: listing %s: more than %d pages", what, maxPages)
+		}
+		res, err := c.get(ctx, next, "")
+		if err != nil {
+			return err
+		}
+		if err := each(res.body); err != nil {
+			return err
 		}
 		next = ""
 		if m := linkNext.FindStringSubmatch(strings.Join(res.header.Values("Link"), ",")); m != nil {
 			u, err := url.Parse(m[1])
 			if err != nil {
-				return nil, fmt.Errorf("github: bad Link header: %w", err)
+				return fmt.Errorf("github: bad Link header: %w", err)
 			}
 			if u.Scheme != base.Scheme || u.Host != base.Host {
 				// The token goes with every request: never to another host.
-				return nil, fmt.Errorf("github: refusing to follow a Link to the foreign host %q", u.Host)
+				return fmt.Errorf("github: refusing to follow a Link to the foreign host %q", u.Host)
 			}
 			next = u.String()
 		}
 	}
-	return out, nil
+	return nil
 }
 
 var fullNameRE = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
