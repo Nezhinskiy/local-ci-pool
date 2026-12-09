@@ -701,8 +701,9 @@ wait_new_pool() {
       code="${body##*$'\n'}"
       got="$(printf '%s' "$body" | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')"
     fi
-    # The pool binds the port before it reads Docker and answers 503 until
-    # then, so only a 200 says it got past the checks that stop it with exit 0.
+    # The pool binds the port first and answers 503 until it has read Docker,
+    # got a token from gh and built the runner image, so only a 200 says it got
+    # past the checks that stop it with exit 0.
     if [ "$got" = "$want" ] && [ "$code" = 200 ]; then
       say "the pool $want answers on http://$addr/healthz"
       return 0
@@ -731,7 +732,11 @@ wait_new_pool() {
     fi
     sleep "$HEALTH_POLL"
   done
-  warn "the pool does not answer on http://$addr/healthz yet${got:+ (HTTP $code: run pool status)}; read $logs"
+  if [ "$got" = "$want" ]; then
+    warn "the pool $want runs and is still getting ready (Docker, the gh login, the runner image; http://$addr/healthz answers HTTP $code): $BIN status shows its progress, and $logs the details"
+  else
+    warn "the pool does not answer on http://$addr/healthz yet; read $logs"
+  fi
 }
 
 # settings_in_use prints the settings file the installed pool reads,

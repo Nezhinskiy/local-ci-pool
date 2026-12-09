@@ -100,8 +100,8 @@ Run `./install.sh --dry-run` first if you want to see what it would do. The inst
    just installed. If an older version answers, or the new pool logged `terminal:` (for example
    `already running`), it prints a `WARNING`, restarts the agent once with
    `launchctl kickstart -k gui/$UID/com.local-ci-pool.pool`, and fails if that did not help. A first
-   start downloads the runner and builds images, so a pool that has not answered within a minute is
-   only reported, not treated as a failure.
+   start downloads the runner and builds images, so a pool that is not ready within a minute (it
+   answers HTTP 503 until then) is only reported, not treated as a failure.
 
 The pool writes no configuration, and neither does the installer: `config.toml` is yours (see
 [Limiting concurrent jobs](#limiting-concurrent-jobs)).
