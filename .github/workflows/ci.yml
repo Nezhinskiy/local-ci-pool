@@ -44,7 +44,7 @@ jobs:
       - name: govulncheck
         run: govulncheck ./...
       - name: shellcheck
-        run: shellcheck install.sh route/route.sh route/heartbeat.sh runner/entrypoint.sh scripts/bench-report.sh scripts/deny-list.sh
+        run: shellcheck install.sh route/route.sh route/heartbeat.sh runner/entrypoint.sh scripts/bench-report.sh scripts/deny-list.sh scripts/real-docker-tests.sh
       - name: go test
         run: go test -race ./...
       - name: actionlint
@@ -54,6 +54,39 @@ jobs:
           distribution: goreleaser
           version: v2.18.2
           args: check
+
+  docker-linux:
+    # The real-Docker tests (build tag docker) against the hosted image's
+    # Docker Engine. gh reads public actions/runner releases with the job's
+    # own token, which reaches no other repository.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: stable
+      - name: Docker
+        run: |
+          docker version
+          docker info --format '{{.CgroupVersion}} {{.SecurityOptions}}'
+      - name: Pull every image the real tests name
+        shell: bash
+        run: |
+          grep -ho '"[^" ]*@sha256:[0-9a-f]\{64\}"' internal/*/*_real_test.go | tr -d '"' | sort -u |
+            while read -r ref; do docker pull -q "$ref"; done
+      - name: Build the runner tree once, before the packages run in parallel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: go test -tags docker -count=1 -run '^TestRealMount$' ./internal/runnermount/
+      - name: Real-Docker tests; a skip fails the job
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/real-docker-tests.sh
 
   deny-list:
     # Secrets are not exposed to fork pull requests, so a fork PR skips this

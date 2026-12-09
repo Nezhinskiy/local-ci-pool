@@ -8,9 +8,11 @@ import (
 	"time"
 
 	"github.com/moby/moby/api/types/events"
-	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
 
+	"github.com/Nezhinskiy/local-ci-pool/internal/ghauth"
+	"github.com/Nezhinskiy/local-ci-pool/internal/github"
+	"github.com/Nezhinskiy/local-ci-pool/internal/machine"
 	"github.com/Nezhinskiy/local-ci-pool/internal/runner"
 	"github.com/Nezhinskiy/local-ci-pool/internal/runnermount"
 )
@@ -21,7 +23,8 @@ const bareUbuntu = "ubuntu@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9
 
 // TestRealRunnerExitReachesWatchExits starts a runner container with a JIT
 // configuration the runner cannot use, against the real daemon and the real
-// runner tree, and checks that its exit comes back through WatchExits under its
+// runner tree (the latest release's, as the pool builds it; CI builds it in a
+// step before the tests, so no two packages build it at once), and checks that its exit comes back through WatchExits under its
 // runner name although the container removes itself, and that the entrypoint
 // got the configuration from stdin (it exits 2 when stdin is empty).
 func TestRealRunnerExitReachesWatchExits(t *testing.T) {
@@ -32,9 +35,17 @@ func TestRealRunnerExitReachesWatchExits(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
-	ref := runnermount.Ref("2.338.0")
-	if _, err := cli.ImageInspect(ctx, ref); err != nil {
-		t.Skipf("runner tree %s is not built here: %v", ref, err)
+	info, err := cli.Info(ctx, client.InfoOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	arch, err := machine.RunnerArch(info.Info.Architecture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := runnermount.Ensure(ctx, cli, github.New(ghauth.NewSource(nil), ""), arch)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if _, err := cli.ImageInspect(ctx, bareUbuntu); err != nil {
 		t.Skipf("%s is not pulled here: %v", bareUbuntu, err)
@@ -73,7 +84,7 @@ func TestRealRunnerExitReachesWatchExits(t *testing.T) {
 		Name:     name,
 		Instance: instance,
 		Project:  "alpha",
-		Mount:    mount.Mount{Type: mount.TypeImage, Source: ref, Target: runnermount.Target, ReadOnly: true},
+		Mount:    tree.Spec,
 		JIT:      "not-a-jit-configuration",
 	})
 	if err != nil {
