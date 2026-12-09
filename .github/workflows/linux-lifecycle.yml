@@ -1,0 +1,145 @@
+# The service lifecycle on bare Linux: this checkout's install.sh installs a
+# release's archive for real (download, attestation, sudo systemctl), then the
+# job checks the unit's restart contract and uninstalls. It runs on a pull
+# request that touches the installer or the unit, and by hand for a version.
+#
+# Controls, with their adversary and anchor:
+# - permissions: contents: read. A step or an action that misbehaves cannot
+#   write to the repository; the anchor is the token GitHub mints for the job.
+# - Actions pinned by SHA. A moved tag of a third-party action cannot change
+#   what runs; the anchor is the commit this file names, which only a merged
+#   pull request changes.
+# - The pull_request trigger. A fork's pull request runs this with a read-only
+#   token and no secrets, and the job is never a required check, so it cannot
+#   block a merge.
+#
+# The job's token lists no repository of the account: discovery gets a 403,
+# which the pool logs as a failed pass and retries, so the pool serves nothing.
+name: linux-lifecycle
+
+on:
+  pull_request:
+    paths: [install.sh, 'systemd/**', .github/workflows/linux-lifecycle.yml]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: release to install, such as v0.9.0
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-lifecycle-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  lifecycle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Helpers
+        run: |
+          cat > "$RUNNER_TEMP/lib.sh" <<'EOF'
+          # grep without -q: an early exit would fail the pipe under pipefail.
+          health() { curl -sS --max-time 2 http://127.0.0.1:8737/healthz 2> /dev/null | grep '"version"' > /dev/null; }
+          prop() { systemctl show local-ci-pool -p "$1" --value; }
+          inactive() { [ "$(systemctl is-active local-ci-pool)" = inactive ]; }
+          logs_has() { sudo journalctl -q -u local-ci-pool -o cat --since "@$1" | grep "$2" > /dev/null; }
+          wait_for() {
+            local secs="$1"; shift
+            for _ in $(seq 1 "$secs"); do "$@" && return 0; sleep 1; done
+            echo "::error::not true after ${secs}s: $*"; return 1
+          }
+          record() { echo "$*" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          EOF
+      - name: Log gh in with the job's token, as the service reads it
+        env:
+          LOGIN_TOKEN: ${{ github.token }}
+        run: printf '%s' "$LOGIN_TOKEN" | env -u GH_TOKEN -u GITHUB_TOKEN gh auth login --with-token --insecure-storage
+      - name: Host
+        run: |
+          . "$RUNNER_TEMP/lib.sh"
+          record "docker: $(docker version --format '{{.Server.Platform.Name}} {{.Server.Version}}')"
+          record "kernel: $(uname -r)"
+      - name: Install
+        env:
+          VERSION_INPUT: ${{ inputs.version }}
+        run: |
+          . "$RUNNER_TEMP/lib.sh"
+          version="${VERSION_INPUT:-$(gh release list --limit 1 --json tagName -q '.[0].tagName')}"
+          record "installed: $version"
+          ./install.sh --version "$version"
+      - name: The unit and the pool
+        run: |
+          . "$RUNNER_TEMP/lib.sh"
+          got="$(systemctl show local-ci-pool -p Restart,RestartUSec,KillMode,TimeoutStopUSec,User,Type | sort)"
+          want="$(printf '%s\n' KillMode=mixed Restart=on-failure RestartUSec=30s TimeoutStopUSec=45min Type=exec "User=$(id -un)" | sort)"
+          [ "$got" = "$want" ] || { echo "::error::the unit is not the spec's:"; echo "$got"; exit 1; }
+          wait_for 300 health
+          rc=0; ~/.local/share/local-ci-pool/bin/pool status || rc=$?
+          [ "$rc" -le 1 ] || { echo "::error::pool status exited $rc"; exit 1; }
+      - name: A SIGKILL is restarted
+        run: |
+          . "$RUNNER_TEMP/lib.sh"
+          n="$(prop NRestarts)"
+          sudo systemctl kill -s KILL local-ci-pool
+          wait_for 90 sh -c "[ \"\$(systemctl show local-ci-pool -p NRestarts --value)\" -gt $n ]"
+          wait_for 90 health
+          record "after SIGKILL: NRestarts $(prop NRestarts)"
+      - name: An exit 1 (Docker stopped) is restarted
+        run: |
+          . "$RUNNER_TEMP/lib.sh"
+          t="$(date +%s)"; n="$(prop NRestarts)"
+          sudo systemctl stop docker.socket docker
+          wait_for 180 logs_has "$t" 'docker did not answer 3 pings'
+          wait_for 60 sh -c "[ \"\$(systemctl show local-ci-pool -p NRestarts --value)\" -gt $n ]"
+          sudo systemctl start docker
+          wait_for 180 health
+          record "after Docker stopped: NRestarts $(prop NRestarts)"
+      - name: A clean exit is not restarted
+        run: |
+          . "$RUNNER_TEMP/lib.sh"
+          sudo systemctl stop local-ci-pool
+          python3 -c 'import socket, time; s = socket.socket(); s.bind(("127.0.0.1", 8737)); s.listen(); time.sleep(900)' &
+          holder=$!
+          wait_for 10 sh -c "ss -ltn 'sport = :8737' | grep -q 8737"
+          t="$(date +%s)"
+          sudo systemctl start local-ci-pool
+          wait_for 60 inactive
+          [ "$(prop Result)" = success ] || { echo "::error::Result=$(prop Result)"; exit 1; }
+          logs_has "$t" 'already running'
+          n="$(prop NRestarts)"
+          sleep 90
+          inactive && [ "$(prop NRestarts)" = "$n" ] || { echo "::error::restarted after a clean exit: $(systemctl is-active local-ci-pool), NRestarts $(prop NRestarts)"; exit 1; }
+          record "after a clean exit: NRestarts $n, still $(systemctl is-active local-ci-pool) 90 s later"
+          kill "$holder"; wait "$holder" || true
+          sudo systemctl start local-ci-pool
+          wait_for 120 health
+      - name: A stop drains and stays stopped
+        run: |
+          . "$RUNNER_TEMP/lib.sh"
+          t="$(date +%s)"
+          sudo systemctl stop local-ci-pool
+          inactive
+          logs_has "$t" 'msg=drained'
+          sleep 60
+          inactive
+      - name: Record the shutdown cap and the journal without sudo
+        run: |
+          . "$RUNNER_TEMP/lib.sh"
+          record "$(systemctl show reboot.target poweroff.target -p Id,JobTimeoutUSec,JobTimeoutAction | paste -sd ' ')"
+          rc=0; out="$(journalctl -q -u local-ci-pool -o cat -n 5 2>&1)" || rc=$?
+          record "journalctl without sudo: exit $rc, $(printf '%s' "$out" | grep -c 'msg=' || true) pool lines; groups: $(id -Gn)"
+      - name: Uninstall
+        run: |
+          ./install.sh --uninstall
+          [ ! -e /etc/systemd/system/local-ci-pool.service ] && [ ! -e ~/.local/share/local-ci-pool/bin/pool ]
+      - name: The pool's journal
+        if: failure()
+        run: sudo journalctl -u local-ci-pool -o short-iso -n 200 --no-pager
