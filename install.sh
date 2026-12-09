@@ -179,7 +179,13 @@ parse_args() {
     case "$1" in
       --dry-run) DRY=1 ;;
       --uninstall) UNINSTALL=1 ;;
-      --replace-other-user) REPLACE_OTHER=1 ;;
+      --replace-other-user)
+        [ "$OS" = Linux ] || {
+          usage >&2
+          exit 2
+        }
+        REPLACE_OTHER=1
+        ;;
       --version)
         [ $# -ge 2 ] || die "--version needs a value such as v0.1.0"
         VERSION="$2"

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -2439,5 +2440,19 @@ func TestLinuxInstallRefusesAnArchiveWithoutTheUnit(t *testing.T) {
 	}
 	if exists(e.linuxBin()) || index(e.calls(), "sudo ") >= 0 {
 		t.Errorf("the installer went on: %v", e.calls())
+	}
+}
+
+// --replace-other-user is Linux's: on macOS it is an unknown flag, as on
+// main, which prints the usage and exits 2.
+func TestReplaceOtherUserIsLinuxOnly(t *testing.T) {
+	e := newEnv(t)
+	out, err := e.install("--dry-run", "--replace-other-user")
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != 2 || !strings.Contains(out, "usage: install.sh") {
+		t.Fatalf("want usage and exit 2, got %v\n%s", err, out)
+	}
+	if len(e.calls()) != 0 {
+		t.Errorf("tools ran: %v", e.calls())
 	}
 }
