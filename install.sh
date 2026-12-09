@@ -802,11 +802,15 @@ unit_escape() {
   printf '%s' "$1" | sed -e 's/%/%%/g' -e 's/[\\|&]/\\&/g'
 }
 
+# The refusal below has no adversary: the values are the installer's own (its
+# user, its home, the PATH it found gh in). It keeps systemd from reading them
+# as something else: whitespace splits ExecStart and Environment, a quote or a
+# backslash is unquoted, and ExecStart expands $VAR.
 stage_unit() {
   local v
   for v in "$ME" "$BIN" "$UNIT_PATH"; do
     case "$v" in
-      *[[:space:]\"\'\\]*) die "'$v' cannot be written in a systemd unit (it holds whitespace, a quote or a backslash); nothing was changed" ;;
+      *[[:space:]\"\'\\\$]*) die "'$v' cannot be written in a systemd unit (it holds whitespace, a quote, a backslash or a \$); nothing was changed" ;;
     esac
   done
   mkdir -p "$SUPPORT_DIR"

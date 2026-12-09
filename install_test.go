@@ -2215,8 +2215,9 @@ WantedBy=multi-user.target
 }
 
 // systemd reads % in a unit as a specifier, so a path's % is written %%; a
-// value with whitespace (a newline would start a line of its own) cannot be
-// written and is refused before anything is stopped or placed.
+// value with whitespace (a newline would start a line of its own) or a $
+// (ExecStart expands variables) cannot be written and is refused before
+// anything is stopped or placed.
 func TestLinuxUnitEscapesAndRefuses(t *testing.T) {
 	e := linuxEnv(t, false)
 	e.home = filepath.Join(filepath.Dir(e.home), "ho%me")
@@ -2226,7 +2227,7 @@ func TestLinuxUnitEscapesAndRefuses(t *testing.T) {
 	if got, _ := os.ReadFile(e.unitPath()); !strings.Contains(string(got), "ExecStart="+strings.ReplaceAll(e.linuxBin(), "%", "%%")+" run\n") {
 		t.Errorf("%% not doubled:\n%s", got)
 	}
-	for _, name := range []string{"ho\nme", "ho me"} {
+	for _, name := range []string{"ho\nme", "ho me", "ho$me"} {
 		e := linuxEnv(t, false)
 		e.home = filepath.Join(filepath.Dir(e.home), name)
 		out, err := e.install()
