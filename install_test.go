@@ -161,12 +161,17 @@ exit 0
 	// Before the agent is loaded, curl reaches the old pool for
 	// STUB_PORT_BUSY calls, then nothing listens (exit 7). Once it is loaded,
 	// /healthz reports STUB_NEW_VERSION, and STUB_KICKED_VERSION after a
-	// kickstart; "none" means nothing listens.
+	// kickstart, once STUB_KICKED_SLOW polls have found nothing listening;
+	// "none" means nothing listens.
 	"curl": `#!/bin/sh
 echo "curl $*" >> "$STUB_LOG"
 if [ -e "$STUB_LOG.loaded" ]; then
 	v="${STUB_NEW_VERSION:-v0.1.0}"
-	if [ -e "$STUB_LOG.kicked" ] && [ -n "${STUB_KICKED_VERSION:-}" ]; then v="$STUB_KICKED_VERSION"; fi
+	if [ -e "$STUB_LOG.kicked" ] && [ -n "${STUB_KICKED_VERSION:-}" ]; then
+		v="$STUB_KICKED_VERSION"
+		n=$(cat "$STUB_LOG.slow" 2>/dev/null || echo "${STUB_KICKED_SLOW:-0}")
+		if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$STUB_LOG.slow"; v=none; fi
+	fi
 	[ "$v" != none ] || exit 7
 	echo "{\"version\":\"$v\",\"commit\":\"abc1234\",\"machine\":\"examplemacbo\",\"slots\":4,\"projects\":[]}"
 	exit 0
@@ -203,7 +208,8 @@ export SUDO_USER
 `,
 	// is-active reports deactivating STUB_ACTIVE_POLLS times, then inactive;
 	// enable --now and restart start the new pool, as bootstrap and kickstart
-	// do for curl's stub.
+	// do for curl's stub; show names the pool's invocation, a new one after a
+	// restart.
 	"systemctl": `#!/bin/sh
 echo "systemctl $*" >> "$STUB_LOG"
 case "$1" in
@@ -217,17 +223,21 @@ is-active)
 	echo inactive; exit 3 ;;
 enable) touch "$STUB_LOG.loaded" ;;
 restart) touch "$STUB_LOG.kicked" ;;
+show) if [ -e "$STUB_LOG.kicked" ]; then echo inv2; else echo inv1; fi ;;
 esac
 exit 0
 `,
 	// With STUB_JOURNAL_DENY set, a read without sudo fails as journalctl -q
-	// fails when it can open no journal file.
+	// fails when it can open no journal file. STUB_JOURNAL is what the first
+	// pool logged; a restarted pool logs nothing. --since is ignored: a line
+	// from the second the restart happened in is still "since" it.
 	"journalctl": `#!/bin/sh
 echo "journalctl $*" >> "$STUB_LOG"
 if [ -n "${STUB_JOURNAL_DENY:-}" ] && [ -z "${SUDO_USER:-}" ]; then
 	echo "No journal files were opened due to insufficient permissions." >&2
 	exit 1
 fi
+case "$*" in *_SYSTEMD_INVOCATION_ID=*) case "$*" in *_SYSTEMD_INVOCATION_ID=inv1*) ;; *) exit 0 ;; esac ;; esac
 [ ! -e "$STUB_LOG.loaded" ] || [ -z "${STUB_JOURNAL:-}" ] || echo "$STUB_JOURNAL"
 `,
 	"sysctl": `#!/bin/sh
@@ -2318,13 +2328,29 @@ func TestLinuxRestartsOnceAndReadsTheJournal(t *testing.T) {
 			if !strings.Contains(calls, "sudo systemctl restart local-ci-pool") || !strings.Contains(out, "terminal: already running") {
 				t.Errorf("no restart on the journal's terminal line:\n%s\n%s", out, calls)
 			}
-			if got := strings.Contains(calls, "sudo journalctl -q -u local-ci-pool -o cat --since @"); got != (deny != "") {
+			if got := strings.Contains(calls, "sudo journalctl -q -o cat _SYSTEMD_INVOCATION_ID=inv1"); got != (deny != "") {
 				t.Errorf("sudo journalctl used %v, want %v:\n%s", got, deny, calls)
 			}
 			if n := strings.Count(calls, "journalctl -q -u local-ci-pool -o cat -n 0"); n != 1 {
 				t.Errorf("the journal's access was probed %d times, want once:\n%s", n, calls)
 			}
 		})
+	}
+}
+
+// After the restart, the installer reads only the restarted pool's lines: the
+// first pool's terminal line, logged in the same second, is not read as the
+// second pool stopping too. Mutation: read the journal by time (--since) and
+// this fails with "even after a restart".
+func TestLinuxRestartIgnoresTheFirstPoolsLines(t *testing.T) {
+	e := linuxEnv(t, false)
+	e.vars["STUB_NEW_VERSION"] = "none"
+	e.vars["STUB_KICKED_VERSION"] = "v0.1.0"
+	e.vars["STUB_KICKED_SLOW"] = "2"
+	e.vars["STUB_JOURNAL"] = `time=x level=ERROR msg="terminal: already running"`
+	out, err := e.install()
+	if err != nil || strings.Contains(out, "even after a restart") || !strings.Contains(out, "the pool v0.1.0 answers") {
+		t.Fatalf("the restarted pool was judged by the first pool's lines: %v\n%s", err, out)
 	}
 }
 
@@ -2361,7 +2387,7 @@ func TestLinuxUninstall(t *testing.T) {
 // first, and the help names systemd, not launchd. Mutation: run any sudo
 // command outside act, or drop it from act's text, and this fails.
 func TestLinuxDryRunListsEverySudo(t *testing.T) {
-	epoch := regexp.MustCompile(`@[0-9]+`)
+	id := regexp.MustCompile(`_SYSTEMD_INVOCATION_ID=[^ ]+`)
 	for name, args := range map[string][]string{"install": nil, "uninstall": {"--uninstall"}} {
 		t.Run(name, func(t *testing.T) {
 			e := linuxEnv(t, false)
@@ -2377,7 +2403,7 @@ func TestLinuxDryRunListsEverySudo(t *testing.T) {
 			for _, c := range e.calls() {
 				if strings.HasPrefix(c, "sudo ") {
 					c = strings.ReplaceAll(c, filepath.Dir(e.home), "<tmp>")
-					sudo = append(sudo, epoch.ReplaceAllString(c, "@<epoch>"))
+					sudo = append(sudo, id.ReplaceAllString(c, "_SYSTEMD_INVOCATION_ID=<id>"))
 				}
 			}
 			if len(sudo) < 4 {

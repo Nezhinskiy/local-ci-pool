@@ -671,7 +671,7 @@ log_size() {
 }
 
 # terminal_since prints the first "terminal:" line the pool logged after byte
-# offset $1, if any. The pool logs it as its message (msg="terminal: ..."); a
+# offset $1 (on Linux, in invocation $1), if any. The pool logs it as its message (msg="terminal: ..."); a
 # value such as a job's name that merely contains "terminal: " is not one.
 terminal_since() {
   if [ "$OS" = Linux ]; then
@@ -718,8 +718,8 @@ wait_new_pool() {
       fi
       warn "WARNING: $problem. Restarting the $what once: $kick"
       if [ "$OS" = Linux ]; then
-        mark="$(date +%s)"
         sudo systemctl restart "$SERVICE" || warn "systemctl restart failed"
+        mark="$(unit_invocation)"
       else
         mark="$(log_size)"
         launchctl kickstart -k "$DOMAIN/$LABEL" || warn "launchctl kickstart failed"
@@ -889,31 +889,41 @@ choose_journal() {
   fi
 }
 
-# log_since EPOCH prints the pool's journal lines since EPOCH.
+# unit_invocation prints the ID of the pool's current run. systemctl start and
+# restart return once the new run has begun, so read after them it names that
+# run, never the one before.
+unit_invocation() {
+  systemctl show -p InvocationID --value "$SERVICE" 2> /dev/null || true
+}
+
+# log_since ID prints the journal lines of the pool's run ID. A time mark
+# would not do: --since has one-second resolution, so a restart in the second
+# the first run logged its terminal line would read that line again.
 log_since() {
+  [ -n "$1" ] || return 0
   if [ "$JOURNAL_SUDO" = 1 ]; then
-    sudo journalctl -q -u "$SERVICE" -o cat --since "@$1" 2> /dev/null || true
+    sudo journalctl -q -o cat "_SYSTEMD_INVOCATION_ID=$1" 2> /dev/null || true
   else
-    journalctl -q -u "$SERVICE" -o cat --since "@$1" 2> /dev/null || true
+    journalctl -q -o cat "_SYSTEMD_INVOCATION_ID=$1" 2> /dev/null || true
   fi
 }
 
 install_unit() {
   local addr="$1" mark
   check_unit_values
-  say "the steps below run sudo for systemctl, install and, if the journal needs it, journalctl"
+  say "the steps below run sudo for systemctl, install, tee and, if the journal needs it, journalctl"
   if [ "$DRY" != 1 ]; then
     STOPPED=1
   fi
   act "stop a running pool, if any: sudo systemctl stop --no-block $SERVICE, then wait until systemctl is-active $SERVICE no longer says deactivating (it finishes its jobs first, up to $STOP_MINUTES minutes; gives up after $WAIT_LIMIT s and changes nothing)" unit_stop
   act "renew sudo's credentials, which a long drain can outlast: sudo -v" sudo -v
   act "replace $BIN with the staged binary and write the unit (User=$ME), rendered in memory: sudo install -m 0644 /dev/null $UNIT, then sudo tee $UNIT" commit_unit
-  mark="$(date +%s)"
   act "load and start the unit: sudo systemctl daemon-reload, then sudo systemctl enable --now $SERVICE" start_unit
   STOPPED=0
   if [ "$DRY" = 1 ]; then
-    say "would: wait for http://$addr/healthz to report $NEW_VERSION, reading journalctl -q -u $SERVICE -o cat --since @<epoch>, or sudo journalctl -q -u $SERVICE -o cat --since @<epoch> if that read is refused, and restart a pool that stops at once: sudo systemctl restart $SERVICE"
+    say "would: wait for http://$addr/healthz to report $NEW_VERSION, reading the lines of the pool's run (systemctl show -p InvocationID --value $SERVICE) with journalctl -q -o cat _SYSTEMD_INVOCATION_ID=<id>, or sudo journalctl -q -o cat _SYSTEMD_INVOCATION_ID=<id> if that read is refused, and restart a pool that stops at once: sudo systemctl restart $SERVICE"
   else
+    mark="$(unit_invocation)"
     choose_journal
     wait_new_pool "$addr" "$NEW_VERSION" "$mark"
   fi
