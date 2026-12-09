@@ -682,32 +682,35 @@ terminal_since() {
   tail -c +"$(($1 + 1))" "$LOG_DIR/pool.log" | grep -m 1 'msg="terminal: ' || true
 }
 
-# wait_new_pool waits until /healthz reports the version just installed. An
-# answer from another version means an old pool still holds the address; a
-# "terminal:" line in the log since the load means the new pool gave up (it
-# exits 0, so launchd does not restart it). Either way the installer says so
-# and restarts the agent once with launchctl kickstart -k. A first start
+# wait_new_pool waits until /healthz reports the version just installed, with
+# a 200. An answer from another version means an old pool still holds the
+# address; a "terminal:" line in the log since the load means the new pool gave
+# up (it exits 0, so launchd does not restart it). Either way the installer says
+# so and restarts the agent once with launchctl kickstart -k. A first start
 # downloads the runner and builds images, so a slow answer is not a failure.
 wait_new_pool() {
-  local addr="$1" want="$2" mark="$3" kicked=0 body got problem logs="$LOG_DIR/pool.log" kick="launchctl kickstart -k $DOMAIN/$LABEL" what=agent
+  local addr="$1" want="$2" mark="$3" kicked=0 body got code problem logs="$LOG_DIR/pool.log" kick="launchctl kickstart -k $DOMAIN/$LABEL" what=agent
   if [ "$OS" = Linux ]; then
     logs="journalctl -u $SERVICE"
     kick="sudo systemctl restart $SERVICE"
     what=pool
   fi
   for _ in $(seq 1 30); do
-    got=""
-    if body="$(curl -sS --max-time 2 "http://$addr/healthz" 2> /dev/null)"; then
+    got="" code=""
+    if body="$(curl -sS --max-time 2 -w '\n%{http_code}' "http://$addr/healthz" 2> /dev/null)"; then
+      code="${body##*$'\n'}"
       got="$(printf '%s' "$body" | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')"
     fi
-    if [ "$got" = "$want" ]; then
+    # The pool binds the port before it reads Docker and answers 503 until
+    # then, so only a 200 says it got past the checks that stop it with exit 0.
+    if [ "$got" = "$want" ] && [ "$code" = 200 ]; then
       say "the pool $want answers on http://$addr/healthz"
       return 0
     fi
     problem=""
-    if [ -n "$got" ]; then
+    if [ -n "$got" ] && [ "$got" != "$want" ]; then
       problem="http://$addr/healthz reports version $got, not $want: an old pool still answers there"
-    else
+    elif [ -z "$got" ]; then
       problem="$(terminal_since "$mark")"
       [ -z "$problem" ] || problem="the new pool stopped at once: $problem"
     fi
@@ -728,7 +731,7 @@ wait_new_pool() {
     fi
     sleep "$HEALTH_POLL"
   done
-  warn "the pool does not answer on http://$addr/healthz yet; read $logs"
+  warn "the pool does not answer on http://$addr/healthz yet${got:+ (HTTP $code: run pool status)}; read $logs"
 }
 
 # settings_in_use prints the settings file the installed pool reads,
