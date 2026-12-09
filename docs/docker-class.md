@@ -87,9 +87,9 @@ before a repository commits the block.**
   it elsewhere.
 - A docker VM parks for coreslot. Where a [coreslot](runbook.md#coreslot) new enough for it is installed,
   the VM is cloned and booted as soon as GitHub assigns the job, and its runner takes the job and waits
-  before the first step until coreslot admits the VM's memory less what the parked VM holds (`4864M` for 6 GiB), under the label
-  `<identity>:docker-vm`; the pool then wakes it with `limactl shell`. The room is given back when the
-  runner exits. Without coreslot, or with an older one, the VMs run at once, as before.
+  before the first step until coreslot admits the VM's memory less what the parked VM holds (`4864M`
+  for 6 GiB), under the label `<identity>:docker-vm`; the pool then wakes it with `limactl shell`. The
+  room is given back when the runner exits. Without coreslot, or with an older one, the VMs run at once, as before.
 - A docker runner has no container: the Docker die events, the reconcile and the start-up sweep of
   containers never release or remove it. Its clone's end is its exit; an idle one beyond the assigned
   jobs, or one left at the drain bound, is removed by deleting its clone.

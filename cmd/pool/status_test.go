@@ -344,9 +344,10 @@ func TestFetchHealthDoesNotFollowRedirects(t *testing.T) {
 
 // An entry with a coreslot gate gets one line under it: the runners parked
 // and held, and the runners running without the budget with the last reason;
-// a gate that is off says so, why in words, and the reason /healthz carries.
-// /healthz carries the gate as "coreslot" on those entries alone. Mutation:
-// the off line without the words (as before) turns the gamma and delta rows
+// a gate that is off says so, why in words for a known reason, and the
+// reason /healthz carries; an unknown reason is shown alone. /healthz
+// carries the gate as "coreslot" on those entries alone. Mutation: the off
+// line without the words (as before) turns the gamma, delta and epsilon rows
 // red.
 func TestStatusShowsCoreslot(t *testing.T) {
 	snap := statusFixture()
@@ -360,6 +361,8 @@ func TestStatusShowsCoreslot(t *testing.T) {
 			Coreslot: &admit.Health{State: "unbudgeted", Reason: "not-installed"}},
 		{Repo: "example/delta", Healthy: true,
 			Coreslot: &admit.Health{State: "unbudgeted", Reason: "coreslot-too-old"}},
+		{Repo: "example/epsilon", Healthy: true,
+			Coreslot: &admit.Health{State: "unbudgeted", Reason: "start"}},
 		{Repo: "example/omega", Healthy: true,
 			Coreslot: &admit.Health{State: "unbudgeted", Reason: "unknown"}},
 	}
@@ -370,6 +373,7 @@ func TestStatusShowsCoreslot(t *testing.T) {
 		"  example/beta (docker)   healthy\n    coreslot: parked 0, held 1, unbudgeted 1 (timeout)\n" +
 		"  example/gamma (docker)  healthy\n    coreslot: off, jobs run without the memory budget: no coreslot was found, or it could not be run (not-installed)\n" +
 		"  example/delta           healthy\n    coreslot: off, jobs run without the memory budget: the installed coreslot is too old for the budget (coreslot-too-old)\n" +
+		"  example/epsilon         healthy\n    coreslot: off, jobs run without the memory budget: coreslot could not be started (start)\n" +
 		"  example/omega           healthy\n    coreslot: off, jobs run without the memory budget (unknown)\n"
 	if !strings.Contains(stdout, want) {
 		t.Fatalf("stdout lacks\n%s\ngot:\n%s", want, stdout)

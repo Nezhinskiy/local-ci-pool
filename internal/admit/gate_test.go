@@ -227,9 +227,10 @@ func TestBindWaitsForAdmission(t *testing.T) {
 	got := r.bind(context.Background(), "r1")
 	p := r.coreslot.next(t)
 	stillWaiting(t, got)
-	if h := r.gate.Health(); h.State != "parked" || h.Parked != 1 {
-		t.Fatalf("health while parked = %+v", h)
-	}
+	eventually(t, "parked", func() bool {
+		h := r.gate.Health()
+		return h.State == "parked" && h.Parked == 1
+	})
 	p.admit(Grant{Hold: "h-1", DockerHost: "unix:///x/d.sock"})
 	if !answer(t, got) {
 		t.Fatal("Bind = false after the admission")
@@ -552,9 +553,11 @@ func TestHealthPrecedence(t *testing.T) {
 	}
 	waiting := r.bind(context.Background(), "r2")
 	w := r.coreslot.next(t)
-	if h := r.gate.Health(); h.State != "parked" || h.Held != 1 || h.Parked != 1 {
-		t.Fatalf("health = %+v, want one parked beside one held", h)
-	}
+	// Bind counts the runner parked just after its request started.
+	eventually(t, "one parked beside one held", func() bool {
+		h := r.gate.Health()
+		return h.State == "parked" && h.Held == 1 && h.Parked == 1
+	})
 	latched := r.bind(context.Background(), "r3")
 	r.coreslot.next(t).end(64)
 	answer(t, latched)
