@@ -196,6 +196,8 @@ exit "${STUB_PLUTIL_EXIT:-0}"
 	// sudo runs what it is given, after logging it; -v only logs.
 	"sudo": `#!/bin/sh
 echo "sudo $*" >> "$STUB_LOG"
+SUDO_USER=dev
+export SUDO_USER
 [ "$1" = -v ] || exec "$@"
 `,
 	// is-active reports deactivating STUB_ACTIVE_POLLS times, then inactive;
@@ -214,8 +216,14 @@ restart) touch "$STUB_LOG.kicked" ;;
 esac
 exit 0
 `,
+	// With STUB_JOURNAL_DENY set, a read without sudo is refused the way
+	// journalctl refuses a user who may not read the journal.
 	"journalctl": `#!/bin/sh
 echo "journalctl $*" >> "$STUB_LOG"
+if [ -n "${STUB_JOURNAL_DENY:-}" ] && [ -z "${SUDO_USER:-}" ]; then
+	echo "No journal files were opened due to insufficient permissions." >&2
+	exit 1
+fi
 [ ! -e "$STUB_LOG.loaded" ] || [ -z "${STUB_JOURNAL:-}" ] || echo "$STUB_JOURNAL"
 `,
 	"sysctl": `#!/bin/sh
@@ -2013,7 +2021,20 @@ func linuxEnv(t *testing.T, wsl bool) *env {
 	e.vars["STUB_ARCH"] = "x86_64"
 	e.vars["STUB_DOCKER_INFO"] = fmt.Sprintf("%d 12", int64(31)<<30)
 	e.vars["LOCAL_CI_INSTALL_ROOT"] = e.root
+	tmpl, err := os.ReadFile(filepath.Join("systemd", unitTemplate))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(e.archive, "systemd", unitTemplate), string(tmpl), 0o644)
 	return e
+}
+
+const unitTemplate = "local-ci-pool.service.tmpl"
+
+// placeLinux puts a stub pool and a unit where a previous install left them.
+func (e *env) placeLinux() {
+	write(e.t, e.linuxBin(), stubPool, 0o755)
+	write(e.t, e.unitPath(), "[Service]\nUser=dev\n", 0o644)
 }
 
 func (e *env) unitPath() string {
@@ -2136,6 +2157,9 @@ func TestLinuxInstallPlan(t *testing.T) {
 					t.Errorf("a dry run ran %q", c)
 				}
 			}
+			if strings.Contains(out, "instanceIdleTimeout=-1") != tc.wsl {
+				t.Errorf("the WSL lifetime note is printed %v, want %v:\n%s", !tc.wsl, tc.wsl, out)
+			}
 		})
 	}
 	// --replace-other-user replaces another user's pool, with a warning.
@@ -2144,5 +2168,259 @@ func TestLinuxInstallPlan(t *testing.T) {
 	out, err := e.install("--dry-run", "--replace-other-user")
 	if err != nil || !strings.Contains(out, "replacing the pool other installed") {
 		t.Errorf("--replace-other-user: %v\n%s", err, out)
+	}
+}
+
+// The rendered unit is spec §2's, line for line, with the installing user,
+// the binary and the PATH gh's token check used. Mutation: drop a line from
+// the template, or render @PATH@ from another PATH, and this fails.
+func TestLinuxUnitRendering(t *testing.T) {
+	e := linuxEnv(t, false)
+	out, err := e.install()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	i := index(e.calls(), "gh auth token clean-env PATH=")
+	if i < 0 {
+		t.Fatal("gh auth token was not checked")
+	}
+	path := strings.TrimPrefix(e.calls()[i], "gh auth token clean-env PATH=")
+	want := `[Unit]
+Description=local-ci-pool: ephemeral GitHub Actions runners in Docker
+After=network-online.target docker.service
+Wants=network-online.target
+# launchd never gives up on a failing agent; neither does this.
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=dev
+ExecStart=` + e.linuxBin() + ` run
+Environment=PATH=` + path + `
+Restart=on-failure
+RestartSec=30s
+KillMode=mixed
+TimeoutStopSec=45min
+
+[Install]
+WantedBy=multi-user.target
+`
+	if got, _ := os.ReadFile(e.unitPath()); string(got) != want {
+		t.Errorf("unit:\n%s\nwant:\n%s", got, want)
+	}
+	if fi, err := os.Stat(e.unitPath()); err != nil || fi.Mode().Perm() != 0o644 {
+		t.Errorf("unit mode %v, %v; want 0644", fi, err)
+	}
+}
+
+// systemd reads % in a unit as a specifier, so a path's % is written %%; a
+// value with whitespace (a newline would start a line of its own) cannot be
+// written and is refused before anything is stopped or placed.
+func TestLinuxUnitEscapesAndRefuses(t *testing.T) {
+	e := linuxEnv(t, false)
+	e.home = filepath.Join(filepath.Dir(e.home), "ho%me")
+	if out, err := e.install(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if got, _ := os.ReadFile(e.unitPath()); !strings.Contains(string(got), "ExecStart="+strings.ReplaceAll(e.linuxBin(), "%", "%%")+" run\n") {
+		t.Errorf("%% not doubled:\n%s", got)
+	}
+	for _, name := range []string{"ho\nme", "ho me"} {
+		e := linuxEnv(t, false)
+		e.home = filepath.Join(filepath.Dir(e.home), name)
+		out, err := e.install()
+		if err == nil || !strings.Contains(out, "cannot be written in a systemd unit") {
+			t.Errorf("home %q: want a refusal, got %v\n%s", name, err, out)
+		}
+		if exists(e.unitPath()) || index(e.calls(), "sudo ") >= 0 {
+			t.Errorf("home %q: the installer went on: %v", name, e.calls())
+		}
+	}
+}
+
+// An upgrade stops the old pool through systemd and waits for it, renews
+// sudo, and only then replaces the binary, installs the unit and starts it.
+func TestLinuxInstallOrder(t *testing.T) {
+	e := linuxEnv(t, false)
+	e.placeLinux()
+	e.vars["STUB_ACTIVE_POLLS"] = "2"
+	e.vars["LOCAL_CI_INSTALL_PROGRESS"] = "0"
+	out, err := e.install()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	calls := e.calls()
+	last := -1
+	for _, step := range []string{
+		"sudo systemctl stop --no-block local-ci-pool",
+		"systemctl is-active local-ci-pool",
+		"sudo -v",
+		"mv -f " + e.linuxBin() + ".new " + e.linuxBin(),
+		"sudo install -m 0644 ",
+		"sudo systemctl daemon-reload",
+		"sudo systemctl enable --now local-ci-pool",
+		"curl ",
+	} {
+		i := index(calls[last+1:], step)
+		if i < 0 {
+			t.Fatalf("%q missing or out of order; calls %v", step, calls)
+		}
+		last += i + 1
+	}
+	if n := strings.Count(strings.Join(calls, "\n"), "systemctl is-active"); n != 3 {
+		t.Errorf("%d is-active polls, want 3 (two deactivating, one inactive)", n)
+	}
+	if index(calls[:index(calls, "sudo -v")], "mv ") >= 0 {
+		t.Error("the binary was replaced before the old pool stopped")
+	}
+	if !strings.Contains(out, "still waiting for the pool to finish its jobs") || !strings.Contains(out, "the pool "+"v0.1.0 answers") {
+		t.Errorf("no progress or health line:\n%s", out)
+	}
+}
+
+// A drain longer than WAIT_LIMIT changes nothing, and the message says that
+// systemd keeps draining the pool.
+func TestLinuxStopGivesUpAndSaysSystemdDrains(t *testing.T) {
+	e := linuxEnv(t, false)
+	e.placeLinux()
+	e.vars["STUB_ACTIVE_POLLS"] = "1000000"
+	e.vars["LOCAL_CI_INSTALL_WAIT_LIMIT"] = "1"
+	out, err := e.install()
+	if err == nil || !strings.Contains(out, "systemd keeps draining it") {
+		t.Fatalf("want a refusal, got %v\n%s", err, out)
+	}
+	if index(e.calls(), "mv ") >= 0 || index(e.calls(), "sudo install ") >= 0 {
+		t.Errorf("files were replaced under a draining pool: %v", e.calls())
+	}
+}
+
+// A new pool that stops at once is restarted once with systemctl restart, as
+// it says in the journal. The journal is read without sudo, and with sudo only
+// when that read is refused; the choice is made once.
+func TestLinuxRestartsOnceAndReadsTheJournal(t *testing.T) {
+	for name, deny := range map[string]bool{"readable": false, "refused": true} {
+		t.Run(name, func(t *testing.T) {
+			e := linuxEnv(t, false)
+			e.vars["STUB_NEW_VERSION"] = "none"
+			e.vars["STUB_KICKED_VERSION"] = "v0.1.0"
+			e.vars["STUB_JOURNAL"] = `time=x level=ERROR msg="terminal: already running"`
+			if deny {
+				e.vars["STUB_JOURNAL_DENY"] = "1"
+			}
+			out, err := e.install()
+			if err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			calls := strings.Join(e.calls(), "\n")
+			if !strings.Contains(calls, "sudo systemctl restart local-ci-pool") || !strings.Contains(out, "terminal: already running") {
+				t.Errorf("no restart on the journal's terminal line:\n%s\n%s", out, calls)
+			}
+			if got := strings.Contains(calls, "sudo journalctl -q -u local-ci-pool -o cat --since @"); got != deny {
+				t.Errorf("sudo journalctl used %v, want %v:\n%s", got, deny, calls)
+			}
+			if n := strings.Count(calls, "journalctl -q -u local-ci-pool -o cat -n 0"); n != 1 {
+				t.Errorf("the journal's access was probed %d times, want once:\n%s", n, calls)
+			}
+		})
+	}
+}
+
+// An uninstall stops the pool through systemd, then disables and removes the
+// unit, forgets the heartbeats while the binary is there, then removes it.
+func TestLinuxUninstall(t *testing.T) {
+	e := linuxEnv(t, false)
+	e.placeLinux()
+	out, err := e.install("--uninstall")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	calls := e.calls()
+	last := -1
+	for _, step := range []string{
+		"sudo systemctl stop --no-block local-ci-pool", "systemctl is-active local-ci-pool",
+		"sudo systemctl disable local-ci-pool", "sudo rm -f " + e.unitPath(), "sudo systemctl daemon-reload", "pool forget",
+	} {
+		i := index(calls[last+1:], step)
+		if i < 0 {
+			t.Fatalf("%q missing or out of order; calls %v", step, calls)
+		}
+		last += i + 1
+	}
+	if exists(e.unitPath()) || exists(e.linuxBin()) {
+		t.Errorf("unit %v, binary %v left", exists(e.unitPath()), exists(e.linuxBin()))
+	}
+	if !strings.Contains(out, "left in place: the cache in "+e.home+"/.cache/local-ci-pool") || strings.Contains(out, "Library") {
+		t.Errorf("the uninstall names the wrong leftovers:\n%s", out)
+	}
+}
+
+// Every command the Linux installer runs with sudo is printed by --dry-run
+// first, and the help names systemd, not launchd. Mutation: run any sudo
+// command outside act, or drop it from act's text, and this fails.
+func TestLinuxDryRunListsEverySudo(t *testing.T) {
+	epoch := regexp.MustCompile(`@[0-9]+`)
+	for name, args := range map[string][]string{"install": nil, "uninstall": {"--uninstall"}} {
+		t.Run(name, func(t *testing.T) {
+			e := linuxEnv(t, false)
+			e.placeLinux()
+			e.vars["STUB_NEW_VERSION"] = "none"
+			e.vars["STUB_KICKED_VERSION"] = "v0.1.0"
+			e.vars["STUB_JOURNAL"] = `msg="terminal: x"`
+			e.vars["STUB_JOURNAL_DENY"] = "1"
+			if out, err := e.install(args...); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			var sudo []string
+			for _, c := range e.calls() {
+				if strings.HasPrefix(c, "sudo ") {
+					c = strings.ReplaceAll(c, filepath.Dir(e.home), "<tmp>")
+					sudo = append(sudo, epoch.ReplaceAllString(c, "@<epoch>"))
+				}
+			}
+			if len(sudo) < 4 {
+				t.Fatalf("only %d sudo calls: %v", len(sudo), sudo)
+			}
+			d := linuxEnv(t, false)
+			d.placeLinux()
+			dry, err := d.install(append(args, "--dry-run")...)
+			if err != nil {
+				t.Fatalf("%v\n%s", err, dry)
+			}
+			dry = strings.ReplaceAll(dry, filepath.Dir(d.home), "<tmp>")
+			for _, c := range sudo {
+				if !strings.Contains(dry, c) {
+					t.Errorf("the dry run does not list %q:\n%s", c, dry)
+				}
+			}
+		})
+	}
+	e := linuxEnv(t, false)
+	help, err := e.install("--help")
+	if err != nil || strings.Contains(help, "launchd") || strings.Contains(help, "Mac") || !strings.Contains(help, "sudo systemctl stop") {
+		t.Errorf("Linux help: %v\n%s", err, help)
+	}
+}
+
+// Interrupted while systemd drains the old pool, the installer says that the
+// drain goes on and that nothing restarts the pool.
+func TestLinuxInstallInterruptedSaysSystemdDrains(t *testing.T) {
+	e := linuxEnv(t, false)
+	e.placeLinux()
+	e.vars["STUB_ACTIVE_POLLS"] = "1000000"
+	e.vars["LOCAL_CI_INSTALL_WAIT_LIMIT"] = "100000"
+	cmd, out := e.startInstall()
+	deadline := time.Now().Add(20 * time.Second)
+	for index(e.calls(), "systemctl is-active") < 0 {
+		if time.Now().After(deadline) {
+			_ = cmd.Process.Kill()
+			t.Fatalf("the installer never reached the wait:\n%s", out.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := cmd.Process.Signal(os.Interrupt); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err == nil || !strings.Contains(out.String(), "systemd goes on draining the old pool") {
+		t.Errorf("exit %v, output:\n%s", err, out.String())
 	}
 }

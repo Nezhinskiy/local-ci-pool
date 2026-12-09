@@ -88,6 +88,8 @@ case "$OS" in
     SETTINGS_MAC=""
     SERVICE="local-ci-pool"
     UNIT="$ROOT/etc/systemd/system/$SERVICE.service"
+    UNIT_NEW="$SUPPORT_DIR/$SERVICE.service.new"
+    ME="$(id -un)"
     RESERVE_GIB=8
     SLOT_NEED="(on Linux one slot needs 12 GB of memory and 2 CPUs, since 8 GB stays with the host)"
     GH_INSTALL="install gh 2.68 or newer (cli.github.com/packages)"
@@ -98,6 +100,30 @@ case "$OS" in
 esac
 
 usage() {
+  if [ "$OS" = Linux ]; then
+    cat <<'EOF'
+usage: install.sh [--version vX.Y.Z] [--dry-run] [--replace-other-user]
+       install.sh --uninstall [--dry-run]
+
+  --version vX.Y.Z      install this release instead of the latest
+  --dry-run             verify the release, then print what would be placed or
+                        run, every sudo command included
+  --replace-other-user  replace the pool another user installed on this host
+                        (one pool runs per host)
+  --uninstall           stop the pool (sudo systemctl stop, which waits until it
+                        has finished its jobs and exited, up to 45 minutes),
+                        disable and remove its systemd unit, delete this
+                        machine's heartbeat variables (pool forget), then
+                        remove the binary
+
+The pool runs as a systemd system unit with User= set to you, so installing,
+upgrading and removing it run sudo for systemctl, journalctl (only when the
+journal is not readable without it) and the unit file. A long drain can outlast
+sudo's credential cache; the installer runs sudo -v after the wait, so a
+password prompt may come there.
+EOF
+    return
+  fi
   cat <<'EOF'
 usage: install.sh [--version vX.Y.Z] [--dry-run]
        install.sh --uninstall [--dry-run]
@@ -133,8 +159,10 @@ cleanup() {
   if [ -n "$TMP" ]; then
     rm -rf "$TMP"
   fi
-  rm -f "$BIN.new" "$PLIST.new"
-  if [ "$rc" -ne 0 ] && [ "$STOPPED" = 1 ]; then
+  rm -f "$BIN.new" "$PLIST.new" ${UNIT_NEW:+"$UNIT_NEW"}
+  if [ "$rc" -ne 0 ] && [ "$STOPPED" = 1 ] && [ "$OS" = Linux ]; then
+    warn "local-ci-pool: systemd goes on draining the old pool, nothing restarts it, and the new one is not installed; rerun install.sh (CI falls back to hosted runners meanwhile)"
+  elif [ "$rc" -ne 0 ] && [ "$STOPPED" = 1 ]; then
     warn "local-ci-pool: the old pool is stopped and the new one is not running; rerun install.sh (CI falls back to hosted runners meanwhile)"
   fi
 }
@@ -249,11 +277,10 @@ check_linux_host() {
 # there to agree; its anchor is the unit's User= line, which only root writes.
 # --replace-other-user is that agreement.
 check_unit_owner() {
-  local owner me
+  local owner
   [ -f "$UNIT" ] || return 0
   owner="$(sed -n 's/^User=//p' "$UNIT" | head -n 1)"
-  me="$(id -un)"
-  if [ -n "$owner" ] && [ "$owner" != "$me" ]; then
+  if [ -n "$owner" ] && [ "$owner" != "$ME" ]; then
     if [ "$REPLACE_OTHER" = 1 ]; then
       warn "replacing the pool $owner installed ($UNIT runs it as $owner)"
     else
@@ -378,7 +405,11 @@ fetch() {
   mkdir "$TMP/x"
   tar -xzf "$archive" -C "$TMP/x"
   [ -f "$TMP/x/pool" ] || die "the archive has no pool binary"
-  [ -f "$TMP/x/launchd/$LABEL.plist.tmpl" ] || die "the archive has no launchd template"
+  if [ "$OS" = Linux ]; then
+    [ -f "$TMP/x/systemd/$SERVICE.service.tmpl" ] || die "the archive has no systemd template"
+  else
+    [ -f "$TMP/x/launchd/$LABEL.plist.tmpl" ] || die "the archive has no launchd template"
+  fi
   chmod 0755 "$TMP/x/pool"
   local release
   release="$("$TMP/x/pool" version)"
@@ -636,6 +667,10 @@ log_size() {
 # offset $1, if any. The pool logs it as its message (msg="terminal: ..."); a
 # value such as a job's name that merely contains "terminal: " is not one.
 terminal_since() {
+  if [ "$OS" = Linux ]; then
+    log_since "$1" | grep -m 1 'msg="terminal: ' || true
+    return 0
+  fi
   [ -f "$LOG_DIR/pool.log" ] || return 0
   tail -c +"$(($1 + 1))" "$LOG_DIR/pool.log" | grep -m 1 'msg="terminal: ' || true
 }
@@ -647,7 +682,12 @@ terminal_since() {
 # and restarts the agent once with launchctl kickstart -k. A first start
 # downloads the runner and builds images, so a slow answer is not a failure.
 wait_new_pool() {
-  local addr="$1" want="$2" mark="$3" kicked=0 body got problem
+  local addr="$1" want="$2" mark="$3" kicked=0 body got problem logs="$LOG_DIR/pool.log" kick="launchctl kickstart -k $DOMAIN/$LABEL" what=agent
+  if [ "$OS" = Linux ]; then
+    logs="journalctl -u $SERVICE"
+    kick="sudo systemctl restart $SERVICE"
+    what=pool
+  fi
   for _ in $(seq 1 30); do
     got=""
     if body="$(curl -sS --max-time 2 "http://$addr/healthz" 2> /dev/null)"; then
@@ -666,17 +706,22 @@ wait_new_pool() {
     fi
     if [ -n "$problem" ]; then
       if [ "$kicked" = 1 ]; then
-        warn "WARNING: $problem, even after a restart. The new pool is not serving; read $LOG_DIR/pool.log, stop whatever holds $addr, then run: launchctl kickstart -k $DOMAIN/$LABEL"
+        warn "WARNING: $problem, even after a restart. The new pool is not serving; read $logs, stop whatever holds $addr, then run: $kick"
         return 1
       fi
-      warn "WARNING: $problem. Restarting the agent once: launchctl kickstart -k $DOMAIN/$LABEL"
-      mark="$(log_size)"
-      launchctl kickstart -k "$DOMAIN/$LABEL" || warn "launchctl kickstart failed"
+      warn "WARNING: $problem. Restarting the $what once: $kick"
+      if [ "$OS" = Linux ]; then
+        mark="$(date +%s)"
+        sudo systemctl restart "$SERVICE" || warn "systemctl restart failed"
+      else
+        mark="$(log_size)"
+        launchctl kickstart -k "$DOMAIN/$LABEL" || warn "launchctl kickstart failed"
+      fi
       kicked=1
     fi
     sleep "$HEALTH_POLL"
   done
-  warn "the pool does not answer on http://$addr/healthz yet; read $LOG_DIR/pool.log"
+  warn "the pool does not answer on http://$addr/healthz yet; read $logs"
 }
 
 # settings_in_use prints the settings file the installed pool reads,
@@ -686,7 +731,7 @@ wait_new_pool() {
 settings_in_use() {
   if [ -e "$SETTINGS_XDG" ]; then
     printf '%s' "$SETTINGS_XDG"
-  elif [ -e "$SETTINGS_MAC" ]; then
+  elif [ -n "$SETTINGS_MAC" ] && [ -e "$SETTINGS_MAC" ]; then
     printf '%s' "$SETTINGS_MAC"
   fi
 }
@@ -718,6 +763,10 @@ install_pool() {
   # the new binary and the checked plist are staged beside the old files. After
   # the unload only two renames and the load remain.
   act "stage the binary as $BIN.new" stage_binary
+  if [ "$OS" = Linux ]; then
+    install_unit "$addr"
+    return
+  fi
   act "render the launchd agent as $PLIST.new (logs in $LOG_DIR) and check it with plutil" stage_plist
   if [ "$DRY" != 1 ]; then
     STOPPED=1
@@ -738,6 +787,125 @@ install_pool() {
   fi
 }
 
+# systemd: the unit, its stop and its start. systemd honours the unit's
+# TimeoutStopSec, so, unlike launchd, it is trusted with the drain.
+
+# unit_escape makes a value safe in a unit (systemd reads % as a specifier)
+# and as the replacement text of a sed s||| command.
+unit_escape() {
+  printf '%s' "$1" | sed -e 's/%/%%/g' -e 's/[\\|&]/\\&/g'
+}
+
+stage_unit() {
+  local v
+  for v in "$ME" "$BIN" "$UNIT_PATH"; do
+    case "$v" in
+      *[[:space:]\"\'\\]*) die "'$v' cannot be written in a systemd unit (it holds whitespace, a quote or a backslash); nothing was changed" ;;
+    esac
+  done
+  mkdir -p "$SUPPORT_DIR"
+  sed -e "s|@USER@|$(unit_escape "$ME")|g" -e "s|@BIN@|$(unit_escape "$BIN")|g" \
+    -e "s|@PATH@|$(unit_escape "$UNIT_PATH")|g" "$TMP/x/systemd/$SERVICE.service.tmpl" > "$UNIT_NEW"
+  chmod 0644 "$UNIT_NEW"
+}
+
+# unit_stop asks systemd to stop the pool and waits until it has, for at most
+# WAIT_LIMIT seconds, saying so every WAIT_PROGRESS seconds. The pool drains
+# first (up to STOP_MINUTES); systemd does not restart a unit it was told to
+# stop. --no-block keeps the wait, and its limit, here.
+unit_stop() {
+  local began="$SECONDS" next="$WAIT_PROGRESS" waited
+  if [ ! -f "$UNIT" ]; then
+    say "no pool is installed"
+    return 0
+  fi
+  sudo systemctl stop --no-block "$SERVICE"
+  while :; do
+    case "$(systemctl is-active "$SERVICE" 2> /dev/null || true)" in
+      active | activating | deactivating | reloading | refreshing) ;;
+      *) break ;;
+    esac
+    waited=$((SECONDS - began))
+    if [ "$waited" -ge "$WAIT_LIMIT" ]; then
+      STOPPED=0 # the message below says what runs
+      die "the pool is still finishing its jobs ${waited}s after it was asked to stop. Nothing was replaced or removed. systemd keeps draining it and does not restart it after (workflows fall back to hosted runners). Run this script again once 'systemctl is-active $SERVICE' no longer says deactivating"
+    fi
+    if [ "$waited" -ge "$next" ]; then
+      say "still waiting for the pool to finish its jobs and exit (${waited}s)"
+      next=$((next + WAIT_PROGRESS))
+    fi
+    sleep "$WAIT_POLL"
+  done
+  say "the pool has stopped"
+}
+
+commit_unit() {
+  mv -f "$BIN.new" "$BIN"
+  sudo install -m 0644 "$UNIT_NEW" "$UNIT"
+  rm -f "$UNIT_NEW"
+}
+
+start_unit() {
+  sudo systemctl daemon-reload
+  sudo systemctl enable --now "$SERVICE"
+}
+
+remove_unit() {
+  [ -f "$UNIT" ] || return 0
+  sudo systemctl disable "$SERVICE"
+  sudo rm -f "$UNIT"
+  sudo systemctl daemon-reload
+}
+
+# choose_journal decides once whether log_since reads the journal with sudo:
+# only when a read without it is refused (a non-zero exit or a permission
+# hint), never because it printed nothing. With journald's SplitMode=uid a user
+# may read the lines of a unit that runs as that user.
+JOURNAL_SUDO=0
+choose_journal() {
+  local err
+  if ! err="$(journalctl -q -u "$SERVICE" -o cat -n 0 2>&1 > /dev/null)"; then
+    JOURNAL_SUDO=1
+  fi
+  case "$err" in
+    *ermission*) JOURNAL_SUDO=1 ;;
+  esac
+}
+
+# log_since EPOCH prints the pool's journal lines since EPOCH.
+log_since() {
+  if [ "$JOURNAL_SUDO" = 1 ]; then
+    sudo journalctl -q -u "$SERVICE" -o cat --since "@$1" 2> /dev/null || true
+  else
+    journalctl -q -u "$SERVICE" -o cat --since "@$1" 2> /dev/null || true
+  fi
+}
+
+install_unit() {
+  local addr="$1" mark
+  act "render the systemd unit as $UNIT_NEW (User=$ME)" stage_unit
+  say "the steps below run sudo for systemctl, install and, if the journal needs it, journalctl"
+  if [ "$DRY" != 1 ]; then
+    STOPPED=1
+  fi
+  act "stop a running pool, if any: sudo systemctl stop --no-block $SERVICE, then wait until systemctl is-active $SERVICE no longer says deactivating (it finishes its jobs first, up to $STOP_MINUTES minutes; gives up after $WAIT_LIMIT s and changes nothing)" unit_stop
+  act "renew sudo's credentials, which a long drain can outlast: sudo -v" sudo -v
+  act "replace $BIN with the staged binary and install the unit: sudo install -m 0644 $UNIT_NEW $UNIT" commit_unit
+  mark="$(date +%s)"
+  act "load and start the unit: sudo systemctl daemon-reload, then sudo systemctl enable --now $SERVICE" start_unit
+  STOPPED=0
+  if [ "$DRY" = 1 ]; then
+    say "would: wait for http://$addr/healthz to report $NEW_VERSION, reading journalctl -q -u $SERVICE -o cat --since @<epoch>, or sudo journalctl -q -u $SERVICE -o cat --since @<epoch> if that read is refused, and restart a pool that stops at once: sudo systemctl restart $SERVICE"
+  else
+    choose_journal
+    wait_new_pool "$addr" "$NEW_VERSION" "$mark"
+  fi
+  if [ "$WSL" = 1 ]; then
+    say "WSL stops an idle distro after 15 s even while systemd services run. To keep the pool serving, set instanceIdleTimeout=-1 under [general] in %UserProfile%\\.wslconfig (it applies to every distro), and start the distro at Windows start-up, for example with a scheduled task running wsl.exe -d ${WSL_DISTRO_NAME:-<distro>} --exec /bin/true"
+    say "When Windows sleeps, the WSL VM stops with it: the heartbeat goes stale within 5 minutes and the route job falls back to the hosted label"
+  fi
+}
+
 forget_heartbeats() {
   if ! "$BIN" forget; then
     warn "could not delete the heartbeat variables; they go stale within five minutes and workflows then use hosted runners"
@@ -753,16 +921,29 @@ remove_files() {
 # and launchd has let go of it: the heartbeat dies with the process, so only
 # then does deleting the variables stick.
 uninstall_pool() {
+  if [ "$OS" = Linux ]; then
+    check_unit_owner
+    act "stop the pool, if it runs: sudo systemctl stop --no-block $SERVICE, then wait until systemctl is-active $SERVICE no longer says deactivating (it finishes its jobs first, up to $STOP_MINUTES minutes; gives up after $WAIT_LIMIT s and changes nothing)" unit_stop
+    act "disable and remove the unit: sudo systemctl disable $SERVICE, sudo rm -f $UNIT, sudo systemctl daemon-reload" remove_unit
+    uninstall_tail "this machine's" "$BIN" "the cache in $HOME/.cache/local-ci-pool and the pool's lines in the journal"
+    return
+  fi
   act "stop the pool, if it runs: kill -TERM <the pid launchctl print reports>, then wait until it has exited (it finishes its jobs first, up to $STOP_MINUTES minutes; gives up after $WAIT_LIMIT s and changes nothing)" stop_pool
   act "unload the agent: launchctl bootout $DOMAIN/$LABEL" bootout_agent
   act "wait until launchd no longer lists it (gives up after $WAIT_LIMIT s)" wait_gone
+  uninstall_tail "this Mac's" "$PLIST and $BIN" "logs in $LOG_DIR and the cache in $HOME/Library/Caches/local-ci-pool"
+}
+
+# uninstall_tail WHOSE REMOVED KEPT forgets the heartbeats while the binary is
+# there, removes the files, and names what it leaves.
+uninstall_tail() {
   if [ -x "$BIN" ]; then
-    act "delete this Mac's heartbeat variables ($BIN forget)" forget_heartbeats
+    act "delete $1 heartbeat variables ($BIN forget)" forget_heartbeats
   else
     warn "no binary at $BIN; skipping the heartbeat cleanup (the variables go stale within five minutes)"
   fi
-  act "remove $PLIST and $BIN" remove_files
-  say "left in place: logs in $LOG_DIR and the cache in $HOME/Library/Caches/local-ci-pool"
+  act "remove $2" remove_files
+  say "left in place: $3"
   local p
   p="$(settings_in_use)"
   if [ -n "$p" ]; then

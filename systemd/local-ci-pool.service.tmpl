@@ -1,0 +1,19 @@
+[Unit]
+Description=local-ci-pool: ephemeral GitHub Actions runners in Docker
+After=network-online.target docker.service
+Wants=network-online.target
+# launchd never gives up on a failing agent; neither does this.
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=@USER@
+ExecStart=@BIN@ run
+Environment=PATH=@PATH@
+Restart=on-failure
+RestartSec=30s
+KillMode=mixed
+TimeoutStopSec=45min
+
+[Install]
+WantedBy=multi-user.target
