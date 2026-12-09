@@ -118,7 +118,7 @@ usage: install.sh [--version vX.Y.Z] [--dry-run] [--replace-other-user]
 The pool runs as a systemd system unit with User= set to you, so installing,
 upgrading and removing it run sudo for systemctl, journalctl (only when the
 journal is not readable without it) and the unit file. A long drain can outlast
-sudo's credential cache; the installer runs sudo -v after the wait, so a
+sudo's credential cache; the installer runs sudo true after the wait, so a
 password prompt may come there.
 EOF
     return
@@ -924,7 +924,7 @@ install_unit() {
     STOPPED=1
   fi
   act "stop a running pool, if any: sudo systemctl stop --no-block $SERVICE, then wait until systemctl is-active $SERVICE no longer says deactivating (it finishes its jobs first, up to $STOP_MINUTES minutes; gives up after $WAIT_LIMIT s and changes nothing)" unit_stop
-  act "renew sudo's credentials, which a long drain can outlast: sudo -v" sudo -v
+  act "renew sudo's credentials, which a long drain can outlast: sudo true" sudo true
   act "replace $BIN with the staged binary and write the unit (User=$ME), rendered in memory: sudo install -m 0644 /dev/null $UNIT, then sudo tee $UNIT" commit_unit
   act "load and start the unit: sudo systemctl daemon-reload, then sudo systemctl enable --now $SERVICE" start_unit
   STOPPED=0

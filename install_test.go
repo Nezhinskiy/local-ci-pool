@@ -209,12 +209,15 @@ exec /bin/mv "$@"
 echo "plutil $*" >> "$STUB_LOG"
 exit "${STUB_PLUTIL_EXIT:-0}"
 `,
-	// sudo runs what it is given, after logging it; -v only logs.
+	// sudo runs what it is given, after logging it; -v only logs. With
+	// STUB_SUDO_NOPASSWD set it is a host whose NOPASSWD rule sits beside the
+	// sudo group's password rule: commands run, but -v wants a password.
 	"sudo": `#!/bin/sh
 echo "sudo $*" >> "$STUB_LOG"
 SUDO_USER=dev
 export SUDO_USER
-[ "$1" = -v ] || exec "$@"
+if [ "$1" = -v ]; then [ -z "${STUB_SUDO_NOPASSWD:-}" ] || { echo "sudo: a password is required" >&2; exit 1; }; exit 0; fi
+exec "$@"
 `,
 	// is-active reports deactivating STUB_ACTIVE_POLLS times, then inactive;
 	// enable --now and restart start the new pool, as bootstrap and kickstart
@@ -2317,7 +2320,7 @@ func TestLinuxInstallOrder(t *testing.T) {
 	for _, step := range []string{
 		"sudo systemctl stop --no-block local-ci-pool",
 		"systemctl is-active local-ci-pool",
-		"sudo -v",
+		"sudo true",
 		"mv -f " + e.linuxBin() + ".new " + e.linuxBin(),
 		"sudo install -m 0644 ",
 		"sudo systemctl daemon-reload",
@@ -2333,11 +2336,26 @@ func TestLinuxInstallOrder(t *testing.T) {
 	if n := strings.Count(strings.Join(calls, "\n"), "systemctl is-active"); n != 3 {
 		t.Errorf("%d is-active polls, want 3 (two deactivating, one inactive)", n)
 	}
-	if index(calls[:index(calls, "sudo -v")], "mv ") >= 0 {
+	if index(calls[:index(calls, "sudo true")], "mv ") >= 0 {
 		t.Error("the binary was replaced before the old pool stopped")
 	}
 	if !strings.Contains(out, "still waiting for the pool to finish its jobs") || !strings.Contains(out, "the pool "+"v0.1.0 answers") {
 		t.Errorf("no progress or health line:\n%s", out)
+	}
+}
+
+// A host that lets this user run every command without a password installs
+// without a prompt, though sudo -v there wants one (BR-023). Mutation: renew
+// with sudo -v again.
+func TestLinuxInstallNeedsNoPasswordUnderNopasswd(t *testing.T) {
+	e := linuxEnv(t, false)
+	e.placeLinux()
+	e.vars["STUB_SUDO_NOPASSWD"] = "1"
+	if out, err := e.install(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if index(e.calls(), "sudo systemctl enable --now local-ci-pool") < 0 {
+		t.Errorf("the unit was not started: %v", e.calls())
 	}
 }
 
