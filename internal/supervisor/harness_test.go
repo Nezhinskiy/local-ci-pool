@@ -123,7 +123,8 @@ func (f *fakeDocker) execed() []string {
 func newFakeDocker() *fakeDocker {
 	return &fakeDocker{
 		containers: map[string]*fakeContainer{},
-		info:       system.Info{ID: testFP.ID, MemTotal: testFP.Mem, NCPU: testFP.CPUs, Architecture: "aarch64"},
+		info: system.Info{ID: testFP.ID, MemTotal: testFP.Mem, NCPU: testFP.CPUs, Architecture: "aarch64",
+			MemoryLimit: true, PidsLimit: true, CPUCfsQuota: true},
 	}
 }
 

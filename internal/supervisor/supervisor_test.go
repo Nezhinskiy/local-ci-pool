@@ -408,12 +408,46 @@ func TestSecondInstanceIsTerminal(t *testing.T) {
 	}
 }
 
+// Mutation: one text for every host turns the Linux row red.
 func TestTooLittleDockerIsTerminal(t *testing.T) {
-	h := newHarness(t, 0, 1000, "alpha")
-	h.start()
-	err := h.wait(defaultWait)
-	if !errors.Is(err, ErrTerminal) || !strings.Contains(err.Error(), "6 GB") {
-		t.Fatalf("Run = %v, want a terminal error naming the memory one slot needs", err)
+	for host, want := range map[machine.Host]string{
+		machine.Darwin: "one slot needs 6 GB of memory and 2 CPUs",
+		machine.WSL:    "one slot needs 6 GB of memory and 2 CPUs",
+		machine.Linux:  "on Linux one slot needs 12 GB of memory and 2 CPUs, since 8 GB stays with the host",
+	} {
+		h := newHarness(t, 0, 1000, "alpha")
+		h.host = host
+		h.start()
+		err := h.wait(defaultWait)
+		if !errors.Is(err, ErrTerminal) || !strings.HasSuffix(err.Error(), want) {
+			t.Fatalf("host %v: Run = %v, want a terminal error ending %q", host, err, want)
+		}
+	}
+}
+
+// A Docker that cannot apply a job's limits is refused at start, naming the
+// controllers that are missing and no cgroup version. Mutation: leaving one
+// field out of the check turns its row red.
+func TestDockerWithoutJobLimitsIsTerminal(t *testing.T) {
+	for name, c := range map[string]struct {
+		off  func(*system.Info)
+		want string
+	}{
+		"memory": {func(i *system.Info) { i.MemoryLimit = false }, "(memory)"},
+		"pids":   {func(i *system.Info) { i.PidsLimit = false }, "(pids)"},
+		"cpu":    {func(i *system.Info) { i.CPUCfsQuota = false }, "(CPU quota)"},
+		"all": {func(i *system.Info) { i.MemoryLimit, i.PidsLimit, i.CPUCfsQuota = false, false, false },
+			"(memory, pids, CPU quota)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, 2, 1000, "alpha")
+			c.off(&h.docker.info)
+			h.start()
+			err := h.wait(defaultWait)
+			if !errors.Is(err, ErrTerminal) || !strings.Contains(err.Error(), "cgroup controller is missing "+c.want) || strings.Contains(err.Error(), "cgroup v") {
+				t.Fatalf("Run = %v, want a terminal error naming %s", err, c.want)
+			}
+		})
 	}
 }
 

@@ -41,10 +41,39 @@ func TestSlots(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := Slots(tc.mem, tc.cpus); got != tc.want {
+			if got := Slots(Darwin, tc.mem, tc.cpus); got != tc.want {
 				t.Fatalf("Slots(%d, %d) = %d, want %d", tc.mem, tc.cpus, got, tc.want)
 			}
 		})
+	}
+}
+
+// Bare Linux keeps the host reserve (8 GiB) out of the slots; WSL's VM is a
+// slice like Docker Desktop's and keeps the VM reserve (2 GiB). Every row is
+// in whole GiB but one, which rounds. Mutation: the VM reserve on Linux turns
+// the Linux rows red; the host reserve on WSL turns the WSL rows red.
+func TestSlotsByHost(t *testing.T) {
+	cases := []struct {
+		host Host
+		gib  float64
+		cpus int
+		want int
+	}{
+		{Linux, 31, 12, 5},
+		{Linux, 16, 8, 2},
+		{Linux, 15.6, 4, 2},
+		{Linux, 64, 32, 8},
+		{Linux, 11, 8, 0},
+		{Linux, 12, 8, 1},
+		{WSL, 31, 12, 6},
+		{WSL, 8, 4, 1},
+		{WSL, 7, 4, 1},
+		{WSL, 5, 4, 0},
+	}
+	for _, tc := range cases {
+		if got := Slots(tc.host, int64(tc.gib*float64(oneGiB)), tc.cpus); got != tc.want {
+			t.Errorf("Slots(%v, %v GiB, %d) = %d, want %d", tc.host, tc.gib, tc.cpus, got, tc.want)
+		}
 	}
 }
 
@@ -322,7 +351,7 @@ func TestDetectOnLinux(t *testing.T) {
 		readFile: files(map[string]string{"/etc/machine-id": id + "\n"}),
 	}
 	info := func(context.Context) (Fingerprint, error) {
-		return Fingerprint{ID: "d", Mem: 32 * oneGiB, CPUs: 12}, nil
+		return Fingerprint{ID: "d", Mem: 32 * oneGiB, CPUs: 16}, nil
 	}
 	m, err := detect(context.Background(), Linux, s, info)
 	if err != nil {
@@ -330,7 +359,8 @@ func TestDetectOnLinux(t *testing.T) {
 	}
 	mac := hmac.New(sha256.New, ownerKey)
 	mac.Write([]byte(id))
-	if want := "cibox-" + hex.EncodeToString(mac.Sum(nil))[:8]; m.Name != "cibox" || m.Owner != want {
+	// 32 GiB and 16 CPUs give 6 slots on Linux, 7 on a Mac.
+	if want := "cibox-" + hex.EncodeToString(mac.Sum(nil))[:8]; m.Name != "cibox" || m.Owner != want || m.Slots != 6 {
 		t.Fatalf("machine = %+v, want owner %q", m, want)
 	}
 	if m.Owner == Owner("cibox", id) || strings.Contains(m.Owner, id[:8]) {

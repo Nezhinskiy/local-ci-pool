@@ -102,20 +102,33 @@ func Owner(name, platformUUID string) string {
 	return name + "-" + hex.EncodeToString(sum[:])[:8]
 }
 
-// Slots is the number of runners the Docker VM can carry:
+// What the slots leave out, in GiB: in a VM Docker runs in (Docker Desktop's,
+// WSL's), room for Docker itself; on a Linux host, room for the host. A job's
+// memory share keeps the same two (supervisor.JobMemory).
+const (
+	VMReserveGiB   = 2
+	HostReserveGiB = 8
+)
+
+// Slots is the number of runners Docker can carry:
 //
-//	min(floor((round(mem GiB) - 2) / 4), floor(cpus / 2), 8)
+//	min(floor((round(mem GiB) - reserve) / 4), floor(cpus / 2), 8)
 //
-// and never below 0. The memory term rounds to the nearest GiB because Docker
+// and never below 0, with HostReserveGiB on a Linux host and VMReserveGiB
+// elsewhere. The memory term rounds to the nearest GiB because Docker
 // Desktop's VM reports MemTotal slightly below its slider (7.75 GiB at an
 // 8 GB slider), and flooring would take a slot away for no reason.
-func Slots(memBytes int64, cpus int) int {
+func Slots(host Host, memBytes int64, cpus int) int {
 	if memBytes <= 0 || cpus <= 0 {
 		return 0
 	}
+	reserve := int64(VMReserveGiB)
+	if host == Linux {
+		reserve = HostReserveGiB
+	}
 	rounded := (memBytes + gib/2) / gib
-	n := (rounded - 2) / 4
-	if rounded < 2 {
+	n := (rounded - reserve) / 4
+	if rounded < reserve {
 		n = 0
 	}
 	if c := int64(cpus / 2); c < n {
@@ -244,7 +257,7 @@ func detect(ctx context.Context, host Host, sys sys, info func(ctx context.Conte
 	return Machine{
 		Name:  name,
 		Owner: owner,
-		Slots: Slots(fp.Mem, fp.CPUs),
+		Slots: Slots(host, fp.Mem, fp.CPUs),
 		FP:    fp,
 	}, nil
 }

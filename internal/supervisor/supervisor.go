@@ -523,8 +523,15 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		return fmt.Errorf("detecting the machine: %w", err)
 	}
 	if m.Slots < 1 {
-		return terminal("Docker gives the pool %.1f GB of memory and %d CPUs, too little for one runner slot: one slot needs 6 GB of memory and 2 CPUs",
-			float64(m.FP.Mem)/(1<<30), m.FP.CPUs)
+		need := "one slot needs 6 GB of memory and 2 CPUs"
+		if s.deps.Host == machine.Linux {
+			need = "on Linux one slot needs 12 GB of memory and 2 CPUs, since 8 GB stays with the host"
+		}
+		return terminal("Docker gives the pool %.1f GB of memory and %d CPUs, too little for one runner slot: %s",
+			float64(m.FP.Mem)/(1<<30), m.FP.CPUs, need)
+	}
+	if err := s.checkLimits(ctx); err != nil {
+		return err
 	}
 	if s.cfg.Probe && s.cfg.OnlyRepo == "" {
 		return terminal("probe mode needs the repository to serve")
@@ -785,8 +792,8 @@ func (s *Supervisor) moreVMsGiBLocked() int64 {
 // Slots leaves to Docker itself; of the Mac, room for macOS and its apps. The
 // docker class's VM counts as one of the jobs.
 const (
-	dockerReserveGiB = 2
-	hostReserveGiB   = 8
+	dockerReserveGiB = machine.VMReserveGiB
+	hostReserveGiB   = machine.HostReserveGiB
 	jobMemoryMinGiB  = 4 // what every job had before the share: never less
 )
 
@@ -1128,6 +1135,33 @@ func caffeinate() (func(), error) {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 	}, nil
+}
+
+// checkLimits refuses a Docker that cannot apply a job's limits (T9): Docker
+// drops --memory and --pids-limit with only a warning when the cgroup
+// controller is missing, and fails every create with --cpus without CPU CFS.
+// No adversary: a precondition like the slots, not a control. It stops the
+// owner's own jobs from running unbounded on a shared host by mistake; its
+// anchor is docker info, which only the daemon's root operator can change.
+// Docker Desktop reports all three.
+func (s *Supervisor) checkLimits(ctx context.Context) error {
+	info, err := s.info(ctx)
+	if err != nil {
+		return fmt.Errorf("reading Docker's limits: %w", err)
+	}
+	var missing []string
+	for _, c := range []struct {
+		name string
+		ok   bool
+	}{{"memory", info.MemoryLimit}, {"pids", info.PidsLimit}, {"CPU quota", info.CPUCfsQuota}} {
+		if !c.ok {
+			missing = append(missing, c.name)
+		}
+	}
+	if len(missing) > 0 {
+		return terminal("Docker cannot apply the job limits: the memory, pids or CPU quota cgroup controller is missing (%s); see the runbook", strings.Join(missing, ", "))
+	}
+	return nil
 }
 
 // detect is the default Deps.Detect.
