@@ -162,10 +162,19 @@ exit 0
 	// STUB_PORT_BUSY calls, then nothing listens (exit 7). Once it is loaded,
 	// /healthz reports STUB_NEW_VERSION, and STUB_KICKED_VERSION after a
 	// kickstart, once STUB_KICKED_SLOW polls have found nothing listening;
-	// "none" means nothing listens.
+	// "none" means nothing listens. The first STUB_NOT_READY polls after the
+	// load get v0.1.0 with HTTP 503, as from a pool that has bound the port
+	// but not yet read Docker. With -w, the status follows the body.
 	"curl": `#!/bin/sh
 echo "curl $*" >> "$STUB_LOG"
 if [ -e "$STUB_LOG.loaded" ]; then
+	n=$(cat "$STUB_LOG.notready" 2>/dev/null || echo "${STUB_NOT_READY:-0}")
+	if [ "$n" -gt 0 ]; then
+		echo $((n - 1)) > "$STUB_LOG.notready"
+		echo '{"version":"v0.1.0","docker":false}'
+		case "$*" in *http_code*) printf '503' ;; esac
+		exit 0
+	fi
 	v="${STUB_NEW_VERSION:-v0.1.0}"
 	if [ -e "$STUB_LOG.kicked" ] && [ -n "${STUB_KICKED_VERSION:-}" ]; then
 		v="$STUB_KICKED_VERSION"
@@ -174,6 +183,7 @@ if [ -e "$STUB_LOG.loaded" ]; then
 	fi
 	[ "$v" != none ] || exit 7
 	echo "{\"version\":\"$v\",\"commit\":\"abc1234\",\"machine\":\"examplemacbo\",\"slots\":4,\"projects\":[]}"
+	case "$*" in *http_code*) printf '200' ;; esac
 	exit 0
 fi
 f="$STUB_LOG.busy"
@@ -1439,6 +1449,22 @@ func TestInstallRequiresTheNewVersionOnHealthz(t *testing.T) {
 		}
 		if n := kicks(e.calls()); n != 1 {
 			t.Fatalf("%d restarts, want 1", n)
+		}
+	})
+	// Mutation: take a 503 body with the new version as an answer, and the
+	// installer reports success before the pool gives up, with no restart.
+	t.Run("the new pool binds, then logs terminal", func(t *testing.T) {
+		e := newEnv(t)
+		e.vars["STUB_NOT_READY"] = "2"
+		e.vars["STUB_NEW_VERSION"] = "none"
+		e.vars["STUB_LOG_AT_LOAD"] = `level=ERROR msg="terminal: one slot needs 6 GB of memory and 2 CPUs"`
+		e.vars["STUB_KICKED_VERSION"] = "v0.1.0"
+		out, err := e.install()
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if !strings.Contains(out, "WARNING: the new pool stopped at once:") || kicks(e.calls()) != 1 {
+			t.Fatalf("a 503 answer was taken for a ready pool (%d restarts):\n%s", kicks(e.calls()), out)
 		}
 	})
 	t.Run("a job named like a terminal line", func(t *testing.T) {
