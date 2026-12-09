@@ -20,9 +20,11 @@ import (
 )
 
 // The installer is driven with stubs for every tool that would touch the real
-// machine: gh, docker, launchctl, curl, scutil and uname. HOME is a temporary
-// directory, so nothing is written under the real ~/Library, and no test
-// reaches the real launchctl.
+// machine: gh, docker, launchctl, curl, scutil and uname, and on Linux sudo,
+// systemctl and journalctl. HOME is a temporary directory, so nothing is
+// written under the real ~/Library, and no test reaches the real launchctl or
+// systemctl. On Linux the files the installer reads and writes outside HOME
+// live under a test root (LOCAL_CI_INSTALL_ROOT).
 
 // stubUID is what the stub id prints: not 0, whoever runs the tests.
 const stubUID = "501"
@@ -46,6 +48,11 @@ fi
 echo "gh $*" >> "$STUB_LOG"
 case "$1 $2" in
 "auth status") exit "${STUB_GH_AUTH_EXIT:-0}" ;;
+"auth token")
+	# As the service runs it: no STUB_* variables, so the result is read
+	# from a file in HOME, and the call is logged beside STUB_LOG.
+	[ -z "${STUB_LOG:-}" ] && echo "gh auth token clean-env PATH=$PATH" >> "$HOME/../calls.log"
+	[ ! -e "$HOME/.token-unreadable" ]; exit $? ;;
 "release view") echo "${STUB_LATEST:-v0.1.0}"; exit 0 ;;
 "release download")
 	dir=""; pattern=""
@@ -57,12 +64,13 @@ case "$1 $2" in
 		shift
 	done
 	mkdir -p "$dir"
-	arch=arm64
+	arch=arm64; os=darwin
 	case "$pattern" in *amd64*) arch=amd64 ;; esac
-	tar -czf "$dir/local-ci-pool_0.1.0_darwin_$arch.tar.gz" -C "$STUB_ARCHIVE_SRC" .
+	case "$pattern" in *linux*) os=linux ;; esac
+	tar -czf "$dir/local-ci-pool_0.1.0_${os}_$arch.tar.gz" -C "$STUB_ARCHIVE_SRC" .
 	exit 0 ;;
 "attestation verify")
-	if [ -e "$HOME/Library/Application Support/local-ci-pool" ] || [ -e "$HOME/Library/LaunchAgents/` + label + `.plist" ]; then
+	if [ -e "$HOME/Library/Application Support/local-ci-pool" ] || [ -e "$HOME/Library/LaunchAgents/` + label + `.plist" ] || [ -e "$HOME/.local/share/local-ci-pool" ]; then
 		echo "PLACED-BEFORE-VERIFY" >> "$STUB_LOG"
 	fi
 	exit "${STUB_VERIFY_EXIT:-0}" ;;
@@ -185,6 +193,31 @@ exec /bin/mv "$@"
 echo "plutil $*" >> "$STUB_LOG"
 exit "${STUB_PLUTIL_EXIT:-0}"
 `,
+	// sudo runs what it is given, after logging it; -v only logs.
+	"sudo": `#!/bin/sh
+echo "sudo $*" >> "$STUB_LOG"
+[ "$1" = -v ] || exec "$@"
+`,
+	// is-active reports deactivating STUB_ACTIVE_POLLS times, then inactive;
+	// enable --now and restart start the new pool, as bootstrap and kickstart
+	// do for curl's stub.
+	"systemctl": `#!/bin/sh
+echo "systemctl $*" >> "$STUB_LOG"
+case "$1" in
+is-active)
+	n=$(cat "$STUB_LOG.active" 2>/dev/null || echo "${STUB_ACTIVE_POLLS:-0}")
+	if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$STUB_LOG.active"; echo deactivating; exit 0; fi
+	echo 0 > "$STUB_LOG.active"
+	echo inactive; exit 3 ;;
+enable) touch "$STUB_LOG.loaded" ;;
+restart) touch "$STUB_LOG.kicked" ;;
+esac
+exit 0
+`,
+	"journalctl": `#!/bin/sh
+echo "journalctl $*" >> "$STUB_LOG"
+[ ! -e "$STUB_LOG.loaded" ] || [ -z "${STUB_JOURNAL:-}" ] || echo "$STUB_JOURNAL"
+`,
 	"sysctl": `#!/bin/sh
 echo "sysctl $*" >> "$STUB_LOG"
 echo "${STUB_ARM64:-0}"
@@ -192,6 +225,7 @@ echo "${STUB_ARM64:-0}"
 	"id": `#!/bin/sh
 case "$1" in
 -u) echo "${STUB_UID:-501}" ;;
+-un) echo "${STUB_USER:-dev}" ;;
 *) /usr/bin/id "$@" ;;
 esac
 `,
@@ -199,6 +233,7 @@ esac
 case "$1" in
 -s) echo "${STUB_OS:-Darwin}" ;;
 -m) echo "${STUB_ARCH:-arm64}" ;;
+-n) echo "${STUB_NODENAME:-ci-box.lan}" ;;
 *) echo "${STUB_OS:-Darwin}" ;;
 esac
 `,
@@ -225,6 +260,7 @@ type env struct {
 	archive string // the tree the stub gh packs into the release archive
 	log     string
 	vars    map[string]string
+	root    string // the test root of a Linux host (linuxEnv)
 }
 
 func newEnv(t *testing.T) *env {
@@ -529,7 +565,7 @@ func TestInstallRefusesBeforeDownloading(t *testing.T) {
 		"too little memory": {map[string]string{"STUB_DOCKER_INFO": "5368709120 10"}, "too little for one runner slot"},
 		// 18 GiB but 1 CPU: 0 slots.
 		"too few CPUs": {map[string]string{"STUB_DOCKER_INFO": "19327352832 1"}, "too little for one runner slot"},
-		"not macOS":    {map[string]string{"STUB_OS": "Linux"}, "macOS only"},
+		"not macOS":    {map[string]string{"STUB_OS": "FreeBSD"}, "the pool runs on macOS and Linux"},
 		"bad host":     {map[string]string{"STUB_HOST": "---"}, "no letters or digits"},
 		"garbled info": {map[string]string{"STUB_DOCKER_INFO": "lots of memory"}, "unexpected output of docker info"},
 	} {
@@ -1953,5 +1989,160 @@ func TestUninstallKeepsSettings(t *testing.T) {
 	out, err := e.install("--uninstall")
 	if err != nil || strings.Contains(out, "kept ") {
 		t.Errorf("without a settings file: %v\n%s", err, out)
+	}
+}
+
+// linuxEnv is newEnv on a Linux host: uname says Linux and x86_64, Docker has
+// 31 GiB and 12 CPUs, and the test root holds the kernel release, systemd's
+// run directory and the unit directory. wsl picks the release WSL2 reports.
+func linuxEnv(t *testing.T, wsl bool) *env {
+	t.Helper()
+	e := newEnv(t)
+	e.root = filepath.Join(filepath.Dir(e.home), "root")
+	release := "6.8.0-49-generic"
+	if wsl {
+		release = "6.18.58.1-microsoft-standard-WSL2"
+	}
+	write(t, filepath.Join(e.root, "proc/sys/kernel/osrelease"), release+"\n", 0o644)
+	for _, d := range []string{"run/systemd/system", "etc/systemd/system"} {
+		if err := os.MkdirAll(filepath.Join(e.root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.vars["STUB_OS"] = "Linux"
+	e.vars["STUB_ARCH"] = "x86_64"
+	e.vars["STUB_DOCKER_INFO"] = fmt.Sprintf("%d 12", int64(31)<<30)
+	e.vars["LOCAL_CI_INSTALL_ROOT"] = e.root
+	return e
+}
+
+func (e *env) unitPath() string {
+	return filepath.Join(e.root, "etc/systemd/system/local-ci-pool.service")
+}
+
+func (e *env) linuxBin() string {
+	return filepath.Join(e.home, ".local/share/local-ci-pool/bin/pool")
+}
+
+// On Linux the installer refuses before it downloads or runs sudo, and the
+// systemd check comes before gh and Docker, so a WSL distro without systemd is
+// told that first. Mutation: move the systemd check after the gh check and the
+// "no systemd" rows see gh called.
+func TestLinuxInstallRefusesBeforeDownloading(t *testing.T) {
+	noSystemd := func(e *env) {
+		_ = os.RemoveAll(filepath.Join(e.root, "run/systemd"))
+		e.vars["STUB_GH_AUTH_EXIT"] = "1"
+		e.vars["STUB_DOCKER_EXIT"] = "1"
+	}
+	for name, tc := range map[string]struct {
+		wsl   bool
+		setup func(*env)
+		want  string
+	}{
+		"as root":              {false, func(e *env) { e.vars["STUB_UID"] = "0" }, "run install.sh as the user the pool runs as, not with sudo"},
+		"no systemd":           {false, noSystemd, "systemd is not running; the pool runs under systemd"},
+		"no systemd, WSL":      {true, noSystemd, "add [boot] systemd=true to /etc/wsl.conf, run wsl --shutdown in Windows"},
+		"token in a keyring":   {false, func(e *env) { write(t, filepath.Join(e.home, ".token-unreadable"), "", 0o644) }, "log in again with gh auth login --insecure-storage"},
+		"docker not answering": {false, func(e *env) { e.vars["STUB_DOCKER_EXIT"] = "1" }, "is your user in the docker group?"},
+		"11 GiB":               {false, func(e *env) { e.vars["STUB_DOCKER_INFO"] = fmt.Sprintf("%d 12", int64(11)<<30) }, "on Linux one slot needs 12 GB of memory and 2 CPUs, since 8 GB stays with the host"},
+		"5 GiB, WSL":           {true, func(e *env) { e.vars["STUB_DOCKER_INFO"] = fmt.Sprintf("%d 4", int64(5)<<30) }, "raise memory= and processors= in .wslconfig"},
+		"bad host name":        {false, func(e *env) { e.vars["STUB_NODENAME"] = "---" }, "hostnamectl set-hostname"},
+		"another user's pool": {false, func(e *env) { write(t, e.unitPath(), "[Service]\nUser=other\n", 0o644) },
+			"runs the pool as other: one pool runs per host"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := linuxEnv(t, tc.wsl)
+			tc.setup(e)
+			out, err := e.install("--dry-run")
+			if err == nil || !strings.Contains(out, tc.want) {
+				t.Fatalf("want a refusal mentioning %q, got %v\n%s", tc.want, err, out)
+			}
+			for _, c := range e.calls() {
+				if strings.HasPrefix(c, "gh release download ") || strings.HasPrefix(c, "sudo ") ||
+					(strings.HasPrefix(name, "no systemd") && (strings.HasPrefix(c, "gh ") || strings.HasPrefix(c, "docker "))) {
+					t.Errorf("%q ran after or before the refusal", c)
+				}
+			}
+		})
+	}
+}
+
+// Without gh the Linux installer names its packages, not brew. PATH holds the
+// stubs without gh and the few tools the checks before it use, since the
+// host's own gh may sit in /usr/bin.
+func TestLinuxInstallNamesGhPackages(t *testing.T) {
+	e := linuxEnv(t, false)
+	if err := os.Remove(filepath.Join(e.stubs, "gh")); err != nil {
+		t.Fatal(err)
+	}
+	tools := t.TempDir()
+	for _, tool := range []string{"cat", "tr", "sed", "head"} {
+		p, err := exec.LookPath(tool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(p, filepath.Join(tools, tool)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.vars["PATH"] = e.stubs + ":" + tools
+	out, err := e.install("--dry-run")
+	if err == nil || !strings.Contains(out, "gh is not installed; install gh 2.68 or newer (cli.github.com/packages)") {
+		t.Fatalf("want the gh packages named, got %v\n%s", err, out)
+	}
+}
+
+// The Linux plan: the machine name from the host name's first label, the
+// slots by host (bare Linux keeps 8 GiB for the host, WSL2 2 GiB like a Mac's
+// VM), the archive and the hosted label by architecture, and gh's token read
+// as the service would read it. Mutation: give WSL the 8 GiB reserve and its
+// 31 GiB row reads 5 slots.
+func TestLinuxInstallPlan(t *testing.T) {
+	for _, tc := range []struct {
+		wsl                  bool
+		uname                string
+		gib, cpus, slots     int64
+		pattern, hostedLabel string
+	}{
+		{false, "x86_64", 31, 12, 5, "*linux_amd64*", "ubuntu-24.04"},
+		{false, "aarch64", 16, 8, 2, "*linux_arm64*", "ubuntu-24.04-arm"},
+		{false, "x86_64", 12, 8, 1, "*linux_amd64*", "ubuntu-24.04"},
+		{true, "x86_64", 31, 12, 6, "*linux_amd64*", "ubuntu-24.04"},
+		{true, "x86_64", 7, 4, 1, "*linux_amd64*", "ubuntu-24.04"},
+	} {
+		t.Run(fmt.Sprintf("wsl=%v %s %dGiB", tc.wsl, tc.uname, tc.gib), func(t *testing.T) {
+			e := linuxEnv(t, tc.wsl)
+			e.vars["STUB_ARCH"] = tc.uname
+			e.vars["STUB_DOCKER_INFO"] = fmt.Sprintf("%d %d", tc.gib<<30, tc.cpus)
+			out, err := e.install("--dry-run")
+			if err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			if want := fmt.Sprintf("machine: cibox (%d slots;", tc.slots); !strings.Contains(out, want) {
+				t.Errorf("output lacks %q:\n%s", want, out)
+			}
+			if want := "the hosted label that matches them is " + tc.hostedLabel + "\n"; !strings.Contains(out, want) {
+				t.Errorf("output lacks %q:\n%s", want, out)
+			}
+			calls := e.calls()
+			if i := index(calls, "gh release download "); i < 0 || !strings.Contains(calls[i], "--pattern "+tc.pattern) {
+				t.Errorf("want the %s archive; calls %v", tc.pattern, calls)
+			}
+			if i := index(calls, "gh auth token clean-env PATH="+e.stubs+":"); i < 0 || !strings.Contains(calls[i], ":/usr/bin") {
+				t.Errorf("gh auth token was not run with the unit's PATH and no other variable; calls %v", calls)
+			}
+			for _, c := range calls {
+				if strings.HasPrefix(c, "sudo ") || strings.HasPrefix(c, "systemctl ") {
+					t.Errorf("a dry run ran %q", c)
+				}
+			}
+		})
+	}
+	// --replace-other-user replaces another user's pool, with a warning.
+	e := linuxEnv(t, false)
+	write(t, e.unitPath(), "[Service]\nUser=other\n", 0o644)
+	out, err := e.install("--dry-run", "--replace-other-user")
+	if err != nil || !strings.Contains(out, "replacing the pool other installed") {
+		t.Errorf("--replace-other-user: %v\n%s", err, out)
 	}
 }

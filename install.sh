@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Install, upgrade or remove the pool on this Mac.
+# Install, upgrade or remove the pool on this Mac or Linux host.
 #
-#   install.sh [--version vX.Y.Z] [--dry-run]
+#   install.sh [--version vX.Y.Z] [--dry-run] [--replace-other-user]
 #   install.sh --uninstall [--dry-run]
 #
 # The release archive is downloaded with gh and its build provenance is verified
-# before anything is placed; a failed verification installs nothing. The script
-# writes the binary, one launchd agent and its log directory. Neither it nor the
-# pool writes configuration: `config.toml` is yours.
+# before anything is placed; a failed verification installs nothing. On macOS the
+# script writes the binary, one launchd agent and its log directory; on Linux the
+# binary and, with sudo, one systemd system unit that runs the pool as you.
+# Neither it nor the pool writes configuration: `config.toml` is yours.
 #
 # macOS ships bash 3.2, so this script avoids newer bash features.
 set -euo pipefail
@@ -32,6 +33,10 @@ LOG_DIR="$HOME/Library/Logs/local-ci-pool"
 SETTINGS_XDG="$HOME/.config/local-ci-pool/config.toml"
 SETTINGS_MAC="$SUPPORT_DIR/config.toml"
 DOMAIN="gui/$(id -u)"
+OS="$(uname -s)"
+# Tests point ROOT at a directory that stands in for / on Linux: the kernel
+# release, systemd's run directory and the unit directory are read under it.
+ROOT="${LOCAL_CI_INSTALL_ROOT:-}"
 
 # A stopping pool drains for at most 40 minutes plus 3 to clean up. The
 # installer sends it SIGTERM itself and waits up to WAIT_LIMIT for its process
@@ -50,6 +55,7 @@ HEALTH_POLL="${LOCAL_CI_INSTALL_HEALTH_POLL:-2}"
 
 DRY=0
 UNINSTALL=0
+REPLACE_OTHER=0
 VERSION=""
 # NEW_VERSION is the version the downloaded binary reports; /healthz must
 # report the same once it is loaded.
@@ -65,6 +71,31 @@ die() {
   warn "$*"
   exit 1
 }
+
+# The OS's paths and words; the macOS values are the ones set above.
+WSL=0
+RESERVE_GIB=2
+SLOT_NEED="(6 GB and 2 CPUs); raise the Docker VM's memory limit"
+GH_INSTALL="run: brew install gh"
+DOCKER_DOWN="Docker is not answering; start Docker"
+ROOT_REFUSAL="do not run this as root: the pool is a per-user launchd agent (gui/<uid>) and uses your gh login"
+case "$OS" in
+  Darwin) ;;
+  Linux)
+    SUPPORT_DIR="$HOME/.local/share/local-ci-pool"
+    BIN_DIR="$SUPPORT_DIR/bin"
+    BIN="$BIN_DIR/pool"
+    SETTINGS_MAC=""
+    SERVICE="local-ci-pool"
+    UNIT="$ROOT/etc/systemd/system/$SERVICE.service"
+    RESERVE_GIB=8
+    SLOT_NEED="(on Linux one slot needs 12 GB of memory and 2 CPUs, since 8 GB stays with the host)"
+    GH_INSTALL="install gh 2.68 or newer (cli.github.com/packages)"
+    DOCKER_DOWN="Docker is not answering; start Docker; is your user in the docker group? (log out and in after usermod -aG docker)"
+    ROOT_REFUSAL="run install.sh as the user the pool runs as, not with sudo: the unit runs the pool as that user, with that user's gh login and Docker access"
+    ;;
+  *) die "the pool runs on macOS and Linux, not $OS" ;;
+esac
 
 usage() {
   cat <<'EOF'
@@ -120,6 +151,7 @@ parse_args() {
     case "$1" in
       --dry-run) DRY=1 ;;
       --uninstall) UNINSTALL=1 ;;
+      --replace-other-user) REPLACE_OTHER=1 ;;
       --version)
         [ $# -ge 2 ] || die "--version needs a value such as v0.1.0"
         VERSION="$2"
@@ -144,14 +176,23 @@ parse_args() {
     die "--version does not apply to --uninstall"
   fi
   if [ "$(id -u)" = 0 ]; then
-    die "do not run this as root: the pool is a per-user launchd agent (gui/<uid>) and uses your gh login"
+    die "$ROOT_REFUSAL"
   fi
 }
 
 # machine_name prints the name the pool derives from LocalHostName: lower case,
 # letters and digits only, at most 12 characters.
+# On Linux the name comes from the kernel's host name (uname -n, what the pool's
+# os.Hostname reads), its first DNS label only.
 machine_name() {
   local host name
+  if [ "$OS" = Linux ]; then
+    host="$(uname -n)"
+    name="$(printf '%s' "${host%%.*}" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9' | cut -c1-12)"
+    [ -n "$name" ] || die "the host name '$host' has no letters or digits; set a host name with letters or digits (hostnamectl set-hostname, or [network] hostname in /etc/wsl.conf)"
+    printf '%s' "$name"
+    return
+  fi
   host="$(scutil --get LocalHostName 2>/dev/null)" || die "cannot read LocalHostName (scutil --get LocalHostName)"
   name="$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9' | cut -c1-12)"
   [ -n "$name" ] || die "LocalHostName '$host' has no letters or digits; set one in System Settings > General > Sharing"
@@ -160,15 +201,16 @@ machine_name() {
 
 # slots_for MEM_BYTES CPUS prints the pool's slot count: memory rounded to the
 # nearest GiB (Docker Desktop's VM reports a little under its slider), then
-# min((GiB - 2) / 4, CPUs / 2, 8). The pool computes the same number; this copy
-# only lets the installer say why it refuses.
+# min((GiB - RESERVE_GIB) / 4, CPUs / 2, 8). RESERVE_GIB is 2 for a VM Docker
+# runs in (macOS, WSL2) and 8 for the host itself on bare Linux. The pool
+# computes the same number; this copy only lets the installer say why it refuses.
 slots_for() {
   local mem="$1" cpus="$2" gib rounded by_mem by_cpu slots
   gib=$((1 << 30))
   rounded=$(((mem + gib / 2) / gib))
   by_mem=0
-  if [ "$rounded" -ge 2 ]; then
-    by_mem=$(((rounded - 2) / 4))
+  if [ "$rounded" -ge "$RESERVE_GIB" ]; then
+    by_mem=$(((rounded - RESERVE_GIB) / 4))
   fi
   by_cpu=$((cpus / 2))
   slots="$by_mem"
@@ -177,22 +219,89 @@ slots_for() {
   printf '%s' "$slots"
 }
 
+# check_linux_host comes before every other check: a WSL distro without systemd
+# hears that first. It also reads whether this is WSL2, which sizes the slots
+# like a Mac's VM, and refuses to replace another user's pool unasked.
+check_linux_host() {
+  local release
+  release="$(cat "$ROOT/proc/sys/kernel/osrelease")" || die "cannot read /proc/sys/kernel/osrelease"
+  case "$(printf '%s' "$release" | tr '[:upper:]' '[:lower:]')" in
+    *microsoft*) WSL=1 ;;
+  esac
+  if [ ! -d "$ROOT/run/systemd/system" ]; then
+    if [ "$WSL" = 1 ]; then
+      die "systemd is not running: add [boot] systemd=true to /etc/wsl.conf, run wsl --shutdown in Windows, and open the distro again"
+    fi
+    die "systemd is not running; the pool runs under systemd"
+  fi
+  if [ "$WSL" = 1 ]; then
+    RESERVE_GIB=2
+    SLOT_NEED="(6 GB and 2 CPUs in the WSL VM); raise memory= and processors= in .wslconfig"
+  fi
+  check_unit_owner
+}
+
+# check_unit_owner stops before replacing a pool another user installed: the
+# unit name is fixed and the health port is the single-instance lock, so one
+# pool runs per host. No adversary: whoever runs this has sudo and can replace
+# the unit by hand. It stops an honest mistake on a shared host, a second
+# developer draining and replacing the first one's pool, whose owner is not
+# there to agree; its anchor is the unit's User= line, which only root writes.
+# --replace-other-user is that agreement.
+check_unit_owner() {
+  local owner me
+  [ -f "$UNIT" ] || return 0
+  owner="$(sed -n 's/^User=//p' "$UNIT" | head -n 1)"
+  me="$(id -un)"
+  if [ -n "$owner" ] && [ "$owner" != "$me" ]; then
+    if [ "$REPLACE_OTHER" = 1 ]; then
+      warn "replacing the pool $owner installed ($UNIT runs it as $owner)"
+    else
+      die "$UNIT runs the pool as $owner: one pool runs per host, so this would drain and replace $owner's pool. Rerun with --replace-other-user if that is what you want"
+    fi
+  fi
+}
+
+# unit_path prints the PATH the unit gives the pool: the directories of gh and
+# git as found here, then /usr/local/bin:/usr/bin:/bin, each once.
+unit_path() {
+  local out="" d tool
+  for tool in gh git; do
+    d="$(command -v "$tool" 2> /dev/null)" || continue
+    d="$(dirname "$d")"
+    case ":$out:" in *":$d:"*) ;; *) out="${out:+$out:}$d" ;; esac
+  done
+  for d in /usr/local/bin /usr/bin /bin; do
+    case ":$out:" in *":$d:"*) ;; *) out="${out:+$out:}$d" ;; esac
+  done
+  printf '%s' "$out"
+}
+
 # check_prerequisites refuses early, before anything is downloaded.
 check_prerequisites() {
-  [ "$(uname -s)" = Darwin ] || die "the pool runs on macOS only"
-  command -v gh > /dev/null 2>&1 || die "gh is not installed; run: brew install gh"
+  if [ "$OS" = Linux ]; then
+    check_linux_host
+  fi
+  command -v gh > /dev/null 2>&1 || die "gh is not installed; $GH_INSTALL"
   gh auth status > /dev/null 2>&1 || die "gh is not logged in; run: gh auth login"
+  if [ "$OS" = Linux ]; then
+    # A system unit has no D-Bus session, so a token in a desktop keyring is
+    # out of its reach. Read it as the unit will: its PATH, HOME, nothing else.
+    UNIT_PATH="$(unit_path)"
+    env -i HOME="$HOME" PATH="$UNIT_PATH" gh auth token > /dev/null 2>&1 ||
+      die "gh's token is in a keyring the service cannot read; log in again with gh auth login --insecure-storage, which keeps it in ~/.config/gh/hosts.yml (mode 0600)"
+  fi
   command -v docker > /dev/null 2>&1 || die "docker is not installed; install Docker (Engine 28 or newer)"
 
   local info mem cpus
-  info="$(docker info --format '{{.MemTotal}} {{.NCPU}}' 2> /dev/null)" || die "Docker is not answering; start Docker"
+  info="$(docker info --format '{{.MemTotal}} {{.NCPU}}' 2> /dev/null)" || die "$DOCKER_DOWN"
   read -r mem cpus <<< "$info"
   if ! [[ "$mem" =~ ^[0-9]+$ && "$cpus" =~ ^[0-9]+$ ]]; then
     die "unexpected output of docker info: '$info'"
   fi
   # The runner is mounted as an image, which needs Engine API 1.48 (Docker 28).
   local api api_major api_minor
-  api="$(docker version --format '{{.Server.APIVersion}}' 2> /dev/null)" || die "Docker is not answering; start Docker"
+  api="$(docker version --format '{{.Server.APIVersion}}' 2> /dev/null)" || die "$DOCKER_DOWN"
   if ! [[ "$api" =~ ^([0-9]+)\.([0-9]+)$ ]]; then
     die "unexpected output of docker version: '$api'"
   fi
@@ -204,10 +313,19 @@ check_prerequisites() {
   SLOTS="$(slots_for "$mem" "$cpus")"
   MACHINE="$(machine_name)"
   if [ "$SLOTS" -lt 1 ]; then
-    die "Docker has $((mem / (1 << 30))) GiB of memory and $cpus CPUs, which is too little for one runner slot (6 GB and 2 CPUs); raise the Docker VM's memory limit"
+    die "Docker has $((mem / (1 << 30))) GiB of memory and $cpus CPUs, which is too little for one runner slot $SLOT_NEED"
   fi
   say "machine: $MACHINE ($SLOTS slots; heartbeat variable CI_POOL_HB_$(printf '%s' "$MACHINE" | tr '[:lower:]' '[:upper:]'))"
 
+  if [ "$OS" = Linux ]; then
+    case "$(uname -m)" in
+      x86_64) ARCH=amd64 HOSTED=ubuntu-24.04 ;;
+      aarch64 | arm64) ARCH=arm64 HOSTED=ubuntu-24.04-arm ;;
+      *) die "unsupported architecture '$(uname -m)'; releases exist for x86_64 and aarch64" ;;
+    esac
+    say "jobs run here as linux/$ARCH; the hosted label that matches them is $HOSTED"
+    return
+  fi
   # uname -m says x86_64 in a shell running under Rosetta on Apple Silicon;
   # hw.optional.arm64 is 1 on every Apple Silicon Mac, whatever the shell.
   if [ "$(sysctl -n hw.optional.arm64 2> /dev/null || true)" = 1 ]; then
@@ -233,11 +351,13 @@ fetch() {
       die "the latest release is called '$VERSION', which is not a version tag"
     fi
   fi
-  say "downloading $VERSION for darwin_$ARCH"
-  gh release download "$VERSION" --repo "$REPO" --pattern "*darwin_${ARCH}*" --dir "$TMP/dl"
-  set -- "$TMP"/dl/*darwin_"${ARCH}"*
+  local target
+  target="$(printf '%s' "$OS" | tr '[:upper:]' '[:lower:]')_$ARCH"
+  say "downloading $VERSION for $target"
+  gh release download "$VERSION" --repo "$REPO" --pattern "*${target}*" --dir "$TMP/dl"
+  set -- "$TMP"/dl/*"${target}"*
   if [ $# -ne 1 ] || [ ! -f "$1" ]; then
-    die "expected exactly one darwin_$ARCH archive in the release"
+    die "expected exactly one $target archive in the release"
   fi
   local archive="$1"
 
