@@ -7,7 +7,7 @@ A pool of ephemeral GitHub Actions runners on the Macs you already own, for priv
 on a personal account. A Mac runs each job in a throwaway Docker container while it is awake; when no
 Mac is awake, GitHub-hosted runners take the job, with no token stored in the repository.
 
-Status: pre-1.0 (v0.7.x), one maintainer. It has run only on Apple silicon Macs with Docker Desktop
+Status: pre-1.0 (v0.8.x), one maintainer. It has run only on Apple silicon Macs with Docker Desktop
 on macOS 27; the other combinations are untested ([Requirements](#requirements)).
 
 ![Each Mac writes a heartbeat into a repository variable; a hosted route job reads it and sends the jobs to the Mac's label, or to a hosted label when no heartbeat is fresh](docs/img/routing.svg)
@@ -224,11 +224,11 @@ and cut to its letters and digits, at most 12):
 
 ```
 machine: examplemacbo (3 slots; heartbeat variable CI_POOL_HB_EXAMPLEMACBO)
-downloading v0.7.3 for darwin_arm64
+downloading v0.8.0 for darwin_arm64
 verifying the build provenance of …
-release: v0.7.3 ef3a6ca
+release: v0.8.0 3c36939
 …
-the pool v0.7.3 answers on http://127.0.0.1:8737/healthz
+the pool v0.8.0 answers on http://127.0.0.1:8737/healthz
 ```
 
 If it fails, it says why, and the checks run before it replaces anything: `gh is not logged in`,
@@ -247,14 +247,14 @@ binary is not on your `PATH`, and the pool does not run in your shell; it logs t
 While the runner and your image are being fetched or built, the project is not healthy yet:
 
 ```
-pool v0.7.3 (ef3a6ca) on examplemacbo: docker ok, login ok, 3 slots, 0 in use
+pool v0.8.0 (3c36939) on examplemacbo: docker ok, login ok, 3 slots, 0 in use
   alice/alpha  unhealthy: starting
 ```
 
 Run it again until the project reads `healthy`:
 
 ```
-pool v0.7.3 (ef3a6ca) on examplemacbo: docker ok, login ok, 3 slots, 0 in use
+pool v0.8.0 (3c36939) on examplemacbo: docker ok, login ok, 3 slots, 0 in use
   alice/alpha  healthy
   alice/beta   healthy
 ```
@@ -440,7 +440,9 @@ takes effect without a restart; a lowered cap stops no running job. `pool status
 the last valid cap staying in force, and reported (`config invalid`); the runbook has
 [the details](docs/runbook.md#limiting-concurrent-jobs). Nothing writes the file for you.
 
-Where [coreslot](docs/runbook.md#coreslot) is installed, each job's runner takes its job at once and
+[coreslot](https://github.com/core-slot/coreslot) is a separate, optional tool that admits work on a
+Mac by its memory; the pool runs without it. Where coreslot is installed
+([runbook](docs/runbook.md#coreslot)), each job's runner takes its job at once and
 parks before the first step until coreslot admits its memory; `pool status` shows the parked runners
 (`coreslot: parked 1, held 0`). That needs a coreslot whose `coreslot run` accepts `--age` and whose
 `coreslot status --json` has `mem.admits_mib`. With an older coreslot the pool runs as it does
@@ -452,11 +454,23 @@ Without coreslot the jobs run at once.
 ## Status
 
 The latest release is the one `install.sh` installs, and `pool version` prints it; the
-[releases page](https://github.com/Nezhinskiy/local-ci-pool/releases) lists them. A release has `darwin_arm64` and `darwin_amd64` archives, their checksums and build
+[releases page](https://github.com/Nezhinskiy/local-ci-pool/releases) lists them, each with notes on
+what changed. A release has `darwin_arm64` and `darwin_amd64` archives, their checksums and build
 provenance. Of those, only Apple silicon with Docker Desktop on macOS 27 has run the pool; the other
 combinations are untested ([Requirements](#requirements)).
 
 Supported upstream: `actions/scaleset v0.5.0`, pinned exactly.
+
+## Documentation
+
+- [docs/runbook.md](docs/runbook.md): install, upgrade, uninstall, health and logs, and what to do
+  when CI went hosted, a repository is not served or a job stays queued.
+- [docs/routing.md](docs/routing.md): the `route` action's inputs and outputs, the sharded form, the
+  heartbeat format, and the routing with another runner.
+- [docs/docker-class.md](docs/docker-class.md): jobs that need Docker, one throwaway VM per job.
+- [SECURITY.md](SECURITY.md): the threat model, what a job can still reach, and how to report a
+  vulnerability.
+- [bench/README.md](bench/README.md): a harness to time your own jobs on a Mac and on hosted runners.
 
 ## Contributing
 
