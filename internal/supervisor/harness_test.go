@@ -836,8 +836,10 @@ type harness struct {
 	logs    *syncBuffer
 	// settings is Deps.Settings; nil reads no settings file.
 	settings *fakeSettings
-	// hostMem is the Mac's memory Deps.HostMem reports; 0 leaves HostMem nil.
+	// hostMem is the host memory Deps.HostMem reports; 0 leaves HostMem nil.
 	hostMem int64
+	// host is Deps.Host, macOS unless a test sets it.
+	host machine.Host
 	// serve is Deps.Serve, the health endpoint; nil serves none.
 	serve func(ctx context.Context, ln net.Listener)
 	// lima is Deps.VM's limactl and mirror Deps.Mirror (dockerclass_test.go);
@@ -960,6 +962,7 @@ func (h *harness) deps() Deps {
 		Token:   h.tok,
 		Clients: NewClientFactory(h.actions.URL, scaleset.WithRetry(scaleset.RetryConfig{})),
 		Clock:   h.clock,
+		Host:    h.host,
 		Log:     slog.New(slog.NewTextHandler(h.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		Detect: func(context.Context) (machine.Machine, string, error) {
 			h.mu.Lock()

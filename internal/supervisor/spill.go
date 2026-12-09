@@ -77,7 +77,7 @@ func (pr *project) spill() {
 			if (err != nil) != failing && pr.ctx.Err() == nil {
 				failing = err != nil
 				if failing {
-					pr.log.Warn("reading the repository's variables failed; no Mac earlier in its order holds this one back", "error", err.Error())
+					pr.log.Warn("reading the repository's variables failed; no machine earlier in its order holds this one back", "error", err.Error())
 				} else {
 					pr.log.Info("reading the repository's variables again")
 				}

@@ -702,12 +702,39 @@ func TestBadHealthAddressIsTerminal(t *testing.T) {
 	}
 }
 
+// The remedy names the setting of the OS. Mutation: one text for every host
+// turns one of the rows red.
 func TestInvalidHostNameIsTerminal(t *testing.T) {
-	h := newHarness(t, 2, 1000, "alpha")
-	h.detectErr = fmt.Errorf("deriving the machine name: %w: %q", machine.ErrHostName, "---")
-	h.start()
-	if err := h.wait(defaultWait); !errors.Is(err, ErrTerminal) {
-		t.Fatalf("Run = %v, want terminal", err)
+	for host, want := range map[machine.Host]string{
+		machine.Darwin: "set a LocalHostName with letters or digits",
+		machine.Linux:  "set a host name with letters or digits (hostnamectl set-hostname, or [network] hostname in /etc/wsl.conf)",
+		machine.WSL:    "set a host name with letters or digits (hostnamectl set-hostname, or [network] hostname in /etc/wsl.conf)",
+	} {
+		h := newHarness(t, 2, 1000, "alpha")
+		h.host = host
+		h.detectErr = fmt.Errorf("deriving the machine name: %w: %q", machine.ErrHostName, "---")
+		h.start()
+		if err := h.wait(defaultWait); !errors.Is(err, ErrTerminal) || !strings.HasSuffix(err.Error(), want) {
+			t.Fatalf("host %v: Run = %v, want terminal ending %q", host, err, want)
+		}
+	}
+}
+
+// Off macOS nothing keeps the machine awake: a server is not expected to
+// sleep, and nothing in a WSL distro can hold Windows awake. With no PATH the
+// real caffeinate cannot start, so only a no-op succeeds. Mutation: the macOS
+// default on every host makes the Linux and WSL rows fail.
+func TestNoCaffeinateOffMacOS(t *testing.T) {
+	t.Setenv("PATH", "")
+	for _, host := range []machine.Host{machine.Linux, machine.WSL} {
+		stop, err := New(Config{}, Deps{Host: host}).deps.Caffeinate()
+		if err != nil || stop == nil {
+			t.Fatalf("host %v: Caffeinate = %v, want a no-op", host, err)
+		}
+		stop()
+	}
+	if _, err := New(Config{}, Deps{Host: machine.Darwin}).deps.Caffeinate(); err == nil {
+		t.Fatal("macOS ran no caffeinate")
 	}
 }
 

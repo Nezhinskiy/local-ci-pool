@@ -234,6 +234,8 @@ type Deps struct {
 	Mirror  image.Mirror
 	Clock   Clock
 	Log     *slog.Logger
+	// Host is the kind of machine (machine.HostOf); the zero value is macOS.
+	Host machine.Host
 
 	// Detect derives the machine and the runner architecture
 	// (machine.Detect over Docker's Info).
@@ -249,7 +251,7 @@ type Deps struct {
 	// never root (image.Preflight).
 	Check func(ctx context.Context, ref string, m runnermount.Mount) (string, error)
 	// Caffeinate keeps the Mac awake until stop is called
-	// (caffeinate -i -w <pid>).
+	// (caffeinate -i -w <pid>). Off macOS the default does nothing.
 	Caffeinate func() (stop func(), err error)
 	// Serve, if set, serves the health endpoint on the bound listener until
 	// ctx is cancelled.
@@ -259,10 +261,10 @@ type Deps struct {
 	// whether the file was one the pool could not use, whose last valid
 	// settings stay in force (config.File). Nil: no cap, one docker VM.
 	Settings func() (s Settings, invalid bool)
-	// HostMem reads the Mac's physical memory in bytes (sysctl hw.memsize),
-	// once at start: a job's memory share never counts on more of it than
-	// there is (memoryPerJob). Nil or an error: the share follows the Docker
-	// VM alone.
+	// HostMem reads the host's physical memory in bytes
+	// (machine.HostMemory), once at start: a job's memory share never counts
+	// on more of it than there is (memoryPerJob). Nil or an error: the share
+	// follows Docker alone.
 	HostMem func() (int64, error)
 	// VM runs the docker class's base VMs and job clones (dockerclass.go).
 	// Nil: a docker-class project fails its setup.
@@ -460,6 +462,9 @@ func New(cfg Config, deps Deps) *Supervisor {
 	}
 	if s.deps.Caffeinate == nil {
 		s.deps.Caffeinate = caffeinate
+		if s.deps.Host != machine.Darwin {
+			s.deps.Caffeinate = func() (func(), error) { return func() {}, nil }
+		}
 	}
 	if s.deps.AdmitStart == nil {
 		s.deps.AdmitStart = admit.StartProc
@@ -509,7 +514,10 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	}
 	m, arch, err := s.deps.Detect(ctx)
 	if errors.Is(err, machine.ErrHostName) {
-		return terminal("%v: set a LocalHostName with letters or digits", err)
+		if s.deps.Host == machine.Darwin {
+			return terminal("%v: set a LocalHostName with letters or digits", err)
+		}
+		return terminal("%v: set a host name with letters or digits (hostnamectl set-hostname, or [network] hostname in /etc/wsl.conf)", err)
 	}
 	if err != nil {
 		return fmt.Errorf("detecting the machine: %w", err)
@@ -562,7 +570,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	if s.deps.HostMem != nil {
 		mem, err := s.deps.HostMem()
 		if err != nil {
-			s.log.Warn("reading the Mac's memory; a job's memory share follows the Docker VM alone", "error", err.Error())
+			s.log.Warn("reading the host's memory; a job's memory share follows Docker alone", "error", err.Error())
 		}
 		s.mu.Lock()
 		s.hostMem = max(mem, 0)
@@ -1125,7 +1133,7 @@ func caffeinate() (func(), error) {
 // detect is the default Deps.Detect.
 func (s *Supervisor) detect(ctx context.Context) (machine.Machine, string, error) {
 	var arch string
-	m, err := machine.Detect(ctx, func(ctx context.Context) (machine.Fingerprint, error) {
+	m, err := machine.Detect(ctx, s.deps.Host, func(ctx context.Context) (machine.Fingerprint, error) {
 		info, err := s.info(ctx)
 		if err != nil {
 			return machine.Fingerprint{}, err

@@ -427,7 +427,7 @@ func (pr *project) openSession() (Session, error) {
 			pr.mu.Unlock()
 			waited := clock.Now().Sub(began)
 			if waited >= conflictWindow {
-				return nil, terminal("scale set %s has an active session elsewhere: another pool, or a Mac with the same name", pr.name)
+				return nil, terminal("scale set %s has an active session elsewhere: another pool, or a machine with the same name", pr.name)
 			}
 			pr.log.Info("the scale set has an active session; retrying", "waited", waited.Round(time.Second))
 			if !pr.sleep(min(wait, conflictWindow-waited)) {
