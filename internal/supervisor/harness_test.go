@@ -91,6 +91,33 @@ type fakeDocker struct {
 	createErr   error  // every ContainerCreate fails with it
 	// removeHang makes every ContainerRemove wait for its context to end.
 	removeHang bool
+	// execs records each exec's container and command; execExit is the exit
+	// status every exec reports.
+	execs    []string
+	execExit int
+}
+
+func (f *fakeDocker) ExecCreate(_ context.Context, id string, o client.ExecCreateOptions) (client.ExecCreateResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.execs = append(f.execs, id+" "+strings.Join(o.Cmd, " "))
+	return client.ExecCreateResult{ID: id}, nil
+}
+
+func (f *fakeDocker) ExecStart(context.Context, string, client.ExecStartOptions) (client.ExecStartResult, error) {
+	return client.ExecStartResult{}, nil
+}
+
+func (f *fakeDocker) ExecInspect(context.Context, string, client.ExecInspectOptions) (client.ExecInspectResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return client.ExecInspectResult{ExitCode: f.execExit}, nil
+}
+
+func (f *fakeDocker) execed() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.execs)
 }
 
 func newFakeDocker() *fakeDocker {
@@ -821,7 +848,7 @@ type harness struct {
 	stateDir string
 	// coreslot is Deps.AdmitStart, admitting every request unless a test
 	// turns AutoAdmit off before start; coreslotPath is Deps.Coreslot, ""
-	// for a Mac without it.
+	// (the default) for a Mac without it.
 	coreslot     *fakeCoreslot
 	coreslotPath string
 
@@ -861,12 +888,11 @@ func newHarness(t *testing.T, slots int, factor time.Duration, repos ...string) 
 		// Made before the Cleanup of stop, so it is removed after the pool
 		// stopped: cleanups run last first, and a base build that ends while
 		// the test does writes its key here.
-		stateDir:     t.TempDir(),
-		coreslot:     newFakeCoreslot(),
-		coreslotPath: "/opt/example/bin/coreslot",
-		images:       map[string]string{},
-		checkErr:     map[string]error{},
-		runnerErr:    map[string]error{},
+		stateDir:  t.TempDir(),
+		coreslot:  newFakeCoreslot(),
+		images:    map[string]string{},
+		checkErr:  map[string]error{},
+		runnerErr: map[string]error{},
 	}
 	for _, r := range repos {
 		h.gh.repos["example/"+r] = &fakeRepo{private: true, marker: marker()}

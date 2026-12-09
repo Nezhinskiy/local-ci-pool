@@ -138,6 +138,7 @@ type Docker interface {
 	image.Docker
 	runnermount.Docker
 	runnermount.TreeDocker
+	runner.Execer
 	Info(ctx context.Context, options client.InfoOptions) (client.SystemInfoResult, error)
 }
 
@@ -338,8 +339,8 @@ type ProjectHealth struct {
 	// Stuck is the jobs the queued-job watch reports (queued.go); absent
 	// when there are none.
 	Stuck []StuckJob `json:"stuck,omitempty"`
-	// Coreslot is a docker-class entry's coreslot gate (internal/admit);
-	// absent on the container class and before the docker class is set up.
+	// Coreslot is the entry's coreslot gate (internal/admit); absent on the
+	// container class without coreslot, and before the class is set up.
 	Coreslot *admit.Health `json:"coreslot,omitempty"`
 }
 
@@ -384,6 +385,10 @@ type Supervisor struct {
 	configInvalid bool
 	// hostMem is the Mac's physical memory in bytes, 0 when unknown (Deps.HostMem).
 	hostMem int64
+	// admitsMiB is coreslot's last mem.admits_mib, read at admitsAt; zero
+	// admitsAt for none (readAdmits).
+	admitsMiB int64
+	admitsAt  time.Time
 	// vmLeak is set when a docker VM may still run (a delete, or the start-up
 	// sweep, failed): no docker VM starts until a restart.
 	vmLeak   string
@@ -598,6 +603,9 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	start(func() { s.capacities(life) })
 	start(func() { s.releases(life, arch) })
 	start(func() { s.caffeinate(life) })
+	if s.deps.Coreslot != "" {
+		start(func() { s.readAdmits(life) })
+	}
 
 	err = s.loop(ctx, life, stopLife)
 
@@ -1059,7 +1067,7 @@ func (s *Supervisor) Snapshot() Snapshot {
 	}
 	s.mu.Unlock()
 	if slots != nil {
-		snap.Slots, snap.Free, snap.InUse, snap.Busy = slots.Cap(), slots.Free(), slots.InUse(), slots.Busy()
+		snap.Slots, snap.Free, snap.InUse, snap.Busy = slots.Cap(), s.free(slots), slots.InUse(), slots.Busy()
 	}
 	if vmSlots != nil {
 		snap.VMSlots, snap.VMInUse = vmSlots.Cap(), vmSlots.InUse()

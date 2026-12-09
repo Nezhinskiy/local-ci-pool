@@ -62,7 +62,7 @@ exit 0
 		t.Fatalf("rebuild: %v", err)
 	}
 	done := make(chan error, 1)
-	if err := b.Launch(ctx, identity, "local-ci-smoke", "JIT-SMOKE", func(err error) { done <- err }); err != nil {
+	if err := b.Launch(ctx, identity, "local-ci-smoke", "JIT-SMOKE", false, func(err error) { done <- err }); err != nil {
 		t.Fatal(err)
 	}
 	select {

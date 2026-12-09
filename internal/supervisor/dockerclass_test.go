@@ -5,10 +5,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -134,7 +136,7 @@ func (f *fakeLima) Run(ctx context.Context, stdin io.Reader, args ...string) ([]
 			delete(f.jobs, args[len(args)-1])
 			ch <- errors.New("the VM is gone")
 		}
-	case args[0] == "shell" && strings.HasPrefix(args[1], testJobPrefix):
+	case args[0] == "shell" && strings.HasPrefix(args[1], testJobPrefix) && strings.HasSuffix(joined, "entrypoint.sh"):
 		ch := make(chan error, 1)
 		f.jobs[args[1]] = ch
 		f.mu.Unlock()
@@ -616,7 +618,7 @@ func TestALaunchIsRefusedWhileItsBaseBuilds(t *testing.T) {
 	h.sup.mu.Unlock()
 	pr.base.Lock() // as ensureBase holds it
 	errc := make(chan error, 1)
-	go func() { errc <- pr.startVM(context.Background(), "alpha-docker-x", "jit") }()
+	go func() { errc <- pr.startVM(context.Background(), "alpha-docker-x", "jit", false) }()
 	select {
 	case err := <-errc:
 		if !errors.Is(err, errBuilding) || !errors.Is(err, runner.ErrRefused) {
@@ -1065,239 +1067,248 @@ func (h *harness) coreslotOf(repo string) admit.Health {
 	return *p.Coreslot
 }
 
-// coreslotIs reports whether the docker class's coreslot health satisfies
-// cond.
-func (h *harness) coreslotIs(repo string, cond func(admit.Health) bool) bool {
-	p, ok := h.dockerHealth(repo)
-	return ok && p.Coreslot != nil && cond(*p.Coreslot)
+// withCoreslot makes Deps.Coreslot a script whose `status --json` prints
+// status, which the returned set replaces; its requests stay the fake's.
+func (h *harness) withCoreslot(status string) (set func(string)) {
+	dir := h.t.TempDir()
+	set = func(st string) {
+		if err := os.WriteFile(dir+"/new", []byte(st), 0o644); err != nil {
+			h.t.Error(err)
+		}
+		if err := os.Rename(dir+"/new", dir+"/status.json"); err != nil {
+			h.t.Error(err)
+		}
+	}
+	set(status)
+	h.coreslotPath = dir + "/coreslot"
+	if err := os.WriteFile(h.coreslotPath, []byte("#!/bin/sh\n[ \"$1\" = status ] && cat "+dir+"/status.json\n"), 0o755); err != nil {
+		h.t.Fatal(err)
+	}
+	h.coreslot.AutoAdmit = false
+	return set
 }
 
+const roomy = `{"mem":{"admits_mib":100000},"tickets":[]}`
+
 // gatedHarness serves alpha with the docker class and a coreslot that admits
-// nothing by itself. The clock runs 10 times the wall clock's speed: the
-// gate's answer bound, Timeout and its slack, is then 27 s of the test's.
+// nothing by itself.
 func gatedHarness(t *testing.T, vms int) *harness {
 	h := newHarness(t, 2, 10, "alpha")
 	h.withDocker("alpha")
 	h.settings = &fakeSettings{vms: vms}
-	h.coreslot.AutoAdmit = false
+	h.withCoreslot(roomy)
 	h.start()
 	h.eventually("alpha's docker class healthy", func() bool { return h.dockerHealthy(alphaRepo) })
 	return h
 }
 
-// A docker job's runner waits for its coreslot permit holding its VM slot,
-// and no VM starts until coreslot admits it. The request is the docker
-// class's: labelled <identity>:docker-vm, sized as the VM, with coreslot's
-// 4-minute timeout running the hold outside the budget.
-// Mutation: launching before Bind returns (admitThenLaunch calling launch
-// ahead of Bind) starts the VM while the request waits.
-func TestDockerVMWaitsForPermit(t *testing.T) {
+// containerGated serves alpha's container class with a coreslot that admits
+// nothing by itself; set replaces its status.
+func containerGated(t *testing.T, factor time.Duration) (h *harness, set func(string)) {
+	h = newHarness(t, 2, factor, "alpha")
+	set = h.withCoreslot(roomy)
+	h.start()
+	h.eventually("alpha healthy", func() bool { return h.healthy(alphaRepo) })
+	return h, set
+}
+
+// A docker job's VM is cloned and booted at once and parks; its request is
+// the docker class's, for the VM's memory less what the parked VM holds
+// (a 6 GiB VM: 4864M), with no timeout. The admission wakes it.
+func TestDockerVMParksUntilAdmitted(t *testing.T) {
 	h := gatedHarness(t, 1)
 	h.actions.Assign(alphaDockerSet, 1)
 	req := h.coreslot.next(t)
-	want := []string{"run", "--restart=no", "--label", "alpha:docker-vm", "--mem", "6G",
-		"--timeout", "4m", "--on-timeout", "run", "--", "/opt/example/bin/pool", "hold"}
-	if !slices.Equal(req.args, want) {
-		t.Fatalf("request %q, want %q", req.args, want)
+	head, tail := []string{"run", "--restart=no", "--label", "alpha:docker-vm", "--mem", "4864M", "--age"}, []string{"--", "/opt/example/bin/pool", "hold"}
+	if len(req.args) != 11 || !slices.Equal(req.args[:7], head) || !slices.Equal(req.args[8:], tail) {
+		t.Fatalf("request %q", req.args)
 	}
-	h.eventually("the waiting runner holds the VM slot", func() bool { return h.sup.vmSlots.InUse() == 1 })
-	time.Sleep(100 * time.Millisecond)
-	if n := h.lima.count("clone "); n != 0 || len(h.lima.running()) != 0 {
-		t.Fatalf("%d clones before coreslot admitted the runner: %v", n, h.lima.all())
+	h.eventually("the VM runs, parked", func() bool { return len(h.lima.running()) == 1 })
+	job := testJobName(h.lima.running()[0])
+	if in := h.lima.input("shell " + job + " -- sudo -u runner -H /opt/local-ci/entrypoint.sh"); !strings.HasSuffix(in, "\npark\n") {
+		t.Fatalf("stdin %q, want the park line", in)
 	}
-	if c := h.coreslotOf(alphaRepo); c.State != "waiting" || c.Waiting != 1 || c.Held != 0 {
-		t.Fatalf("coreslot health %+v while the runner waits", c)
+	if c := h.coreslotOf(alphaRepo); c.State != "parked" || c.Parked != 1 || h.lima.count("shell "+job+" -- sudo -u runner -H /opt/local-ci/park.sh --wake") != 0 {
+		t.Fatalf("coreslot health %+v, calls %v", c, h.lima.all())
 	}
-
 	req.admit(admit.Grant{Hold: "h-1"})
-	h.eventually("the VM runs once admitted", func() bool { return len(h.lima.running()) == 1 })
-	h.eventually("the runner held", func() bool {
-		return h.coreslotIs(alphaRepo, func(c admit.Health) bool { return c.State == "held" && c.Held == 1 && c.Unbudgeted == 0 })
+	h.eventually("the VM woken", func() bool {
+		return h.lima.count("shell "+job+" -- sudo -u runner -H /opt/local-ci/park.sh --wake") == 1
 	})
-}
-
-// A grant coreslot gives outside the budget (its 4-minute timeout) starts the
-// VM, shows the runner as running without the budget, and latches nothing:
-// the next job asks coreslot again.
-// Mutation: latching the gate on a non-empty Unbudgeted turns it red.
-func TestDockerUnbudgetedGrantRuns(t *testing.T) {
-	h := gatedHarness(t, 2)
-	h.actions.Assign(alphaDockerSet, 1)
-	h.coreslot.next(t).admit(admit.Grant{Hold: "h-1", Unbudgeted: "timeout"})
-	h.eventually("the VM runs", func() bool { return len(h.lima.running()) == 1 })
-	h.eventually("the runner shown without the budget", func() bool {
-		return h.coreslotIs(alphaRepo, func(c admit.Health) bool {
-			return c.State == "held" && c.Held == 1 && c.Unbudgeted == 1 && c.LastUnbudgeted == "timeout"
-		})
-	})
-	h.actions.Assign(alphaDockerSet, 1)
-	h.coreslot.next(t)
-}
-
-// A request that ends before coreslot admits it, with any status but 64,
-// still starts the VM, without the budget.
-// Mutation: Bind returning false for it, which leaves the assigned job
-// without a runner, turns it red.
-func TestDockerFailedRequestStillRuns(t *testing.T) {
-	h := gatedHarness(t, 1)
-	h.actions.Assign(alphaDockerSet, 1)
-	h.coreslot.next(t).end(70)
-	h.eventually("the VM runs", func() bool { return len(h.lima.running()) == 1 })
-	if c := h.coreslotOf(alphaRepo); c.State != "held" || c.Unbudgeted != 1 || c.LastUnbudgeted != "exit 70" {
-		t.Fatalf("coreslot health %+v, want one runner without the budget, exit 70", c)
+	if c := h.coreslotOf(alphaRepo); c.State != "held" || c.Held != 1 {
+		t.Fatalf("coreslot health %+v once admitted", c)
 	}
 }
 
-// A job cancelled, or assigned elsewhere, while its runner waits for coreslot
-// withdraws the request and frees the VM slot; no VM starts.
-// Mutation: reap skipping waiting runners (no withdrawLocked) keeps the
-// request and the slot.
-func TestCancelledJobWithdrawsWaiter(t *testing.T) {
-	h := gatedHarness(t, 1)
-	h.actions.Assign(alphaDockerSet, 1)
+// A job's request carries its age at GitHub. Mutation: the age counted from
+// the Bind's own time is about 0.
+func TestAssignedJobCarriesItsQueueTime(t *testing.T) {
+	h, _ := containerGated(t, 10)
+	h.actions.Now = func() time.Time { return h.clock.Now().Add(-90 * time.Second) }
+	h.actions.Assign(alphaSet, 1)
+	args := h.coreslot.next(t).args
+	i := slices.Index(args, "--age")
+	if i < 0 || slices.Contains(args, "--timeout") {
+		t.Fatalf("request %q", args)
+	}
+	if age, _ := strconv.Atoi(args[i+1]); age < 90_000 || age > 120_000 {
+		t.Fatalf("--age %s, want about 90000", args[i+1])
+	}
+}
+
+// The container class with coreslot parks its runner, labelled, and the
+// admission wakes it; the job keeps its hold until the container exits.
+func TestAdmissionWakesTheRunner(t *testing.T) {
+	h, _ := containerGated(t, 10)
+	h.actions.Assign(alphaSet, 1)
 	req := h.coreslot.next(t)
-	h.eventually("the waiting runner holds the VM slot", func() bool { return h.sup.vmSlots.InUse() == 1 })
-	h.actions.Assign(alphaDockerSet, -1)
-	h.eventually("the request withdrawn and the slot freed", func() bool {
-		w, _ := req.counts()
-		return w == 1 && h.sup.vmSlots.InUse() == 0
-	})
-	if n := h.lima.count("clone "); n != 0 {
-		t.Fatalf("%d clones for a withdrawn runner", n)
+	img := h.imageOf("alpha")
+	h.eventually("a parked runner", func() bool { return len(h.docker.runners(img)) == 1 })
+	r := h.docker.runners(img)[0]
+	if h.docker.labelsOf(r)[runner.LabelPark] != "1" || len(h.docker.execed()) != 0 || !slices.Contains(req.args, "alpha:container") {
+		t.Fatalf("labels %v, execs %v, request %q", h.docker.labelsOf(r), h.docker.execed(), req.args)
 	}
-	if c := h.coreslotOf(alphaRepo); c.Waiting != 0 || c.Held != 0 {
-		t.Fatalf("coreslot health %+v after the withdrawal", c)
+	req.admit(admit.Grant{Hold: "h-1"})
+	h.eventually("the runner woken", func() bool { return slices.Equal(h.docker.execed(), []string{r + " /opt/local-ci/park.sh --wake"}) })
+	h.actions.Started(alphaSet, r)
+	h.actions.Completed(alphaSet, r)
+	h.delivered(alphaSet)
+	if _, closed := req.counts(); closed != 0 {
+		t.Fatalf("the hold closed %d times before the container exited", closed)
 	}
+	h.docker.exit(r)
+	h.eventually("the hold closed at the exit", func() bool { _, closed := req.counts(); return closed == 1 })
 }
 
-// A drain withdraws a runner waiting for coreslot, frees its slot and
-// advertises 0; the running VM's hold stays until its runner exits.
-// Mutation: the drain calling the gate's Close instead of Stop closes the
-// running runner's hold at once.
-func TestDrainWithdrawsWaitingPermit(t *testing.T) {
-	h := gatedHarness(t, 2)
-	h.actions.Assign(alphaDockerSet, 2)
-	running, waiting := h.coreslot.next(t), h.coreslot.next(t)
+// 70 wakes the runner without the budget; 64 latches the gate and wakes it.
+func TestFailOpenWakesParkedRunners(t *testing.T) {
+	h, _ := containerGated(t, 10)
+	h.actions.Assign(alphaSet, 1)
+	h.coreslot.next(t).end(70)
+	h.eventually("woken, unbudgeted", func() bool {
+		p, _ := h.health(alphaRepo)
+		return len(h.docker.execed()) == 1 && p.Coreslot.Unbudgeted == 1
+	})
+	h.actions.Assign(alphaSet, 1)
+	h.coreslot.next(t).end(64)
+	h.eventually("woken, latched", func() bool {
+		p, _ := h.health(alphaRepo)
+		return len(h.docker.execed()) == 2 && p.Coreslot.State == "unbudgeted"
+	})
+}
+
+// The pool stopping wakes the parked runner and withdraws its request; the
+// running one keeps its hold until it exits.
+func TestStopWakesAndReleases(t *testing.T) {
+	h, _ := containerGated(t, 10)
+	h.actions.Assign(alphaSet, 2)
+	running, parked := h.coreslot.next(t), h.coreslot.next(t)
 	running.admit(admit.Grant{Hold: "h-1"})
-	h.eventually("one VM runs", func() bool { return len(h.lima.running()) == 1 })
-	r := h.lima.running()[0]
-	h.actions.Started(alphaDockerSet, r)
-	h.delivered(alphaDockerSet)
+	h.eventually("one woken", func() bool { return len(h.docker.execed()) == 1 })
+	r := strings.Fields(h.docker.execed()[0])[0]
+	h.actions.Started(alphaSet, r)
+	h.delivered(alphaSet)
 
-	h.cancel() // the pool stops: every project drains
-	h.eventually("the waiter withdrawn and its slot freed", func() bool {
-		w, _ := waiting.counts()
-		return w == 1 && h.sup.vmSlots.InUse() == 1
+	h.cancel()
+	h.eventually("the parked one woken, its request withdrawn", func() bool {
+		w, _ := parked.counts()
+		return w == 1 && len(h.docker.execed()) == 2
 	})
-	h.eventually("0 advertised", func() bool { return h.actions.Capacity(alphaDockerSet) == "0" })
-	time.Sleep(100 * time.Millisecond)
 	if _, closed := running.counts(); closed != 0 {
-		t.Fatalf("the running VM's hold closed %d times while its runner runs", closed)
+		t.Fatalf("the running runner's hold closed %d times", closed)
 	}
-	if n := h.lima.count("clone "); n != 1 {
-		t.Fatalf("%d clones, want the running runner's alone", n)
-	}
-
-	h.actions.ClearBusy() // the job ended: GitHub lets the scale set go
-	h.lima.finish(r)
-	h.eventually("the hold closed once its runner exited", func() bool {
-		_, closed := running.counts()
-		return closed == 1
-	})
+	h.actions.ClearBusy()
+	h.docker.exitAll()
+	h.eventually("the hold closed", func() bool { _, closed := running.counts(); return closed == 1 })
 	if err := h.wait(defaultWait); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 }
 
-// The VM's runner exiting closes its hold, so coreslot's room is given back.
-// Mutation: release not calling Unbind keeps the hold.
-func TestPermitEndsWithRunner(t *testing.T) {
-	h := gatedHarness(t, 1)
-	h.actions.Assign(alphaDockerSet, 1)
-	req := h.coreslot.next(t)
-	req.admit(admit.Grant{Hold: "h-1"})
-	h.eventually("the VM runs", func() bool { return len(h.lima.running()) == 1 })
-	r := h.lima.running()[0]
-	if _, closed := req.counts(); closed != 0 {
-		t.Fatalf("the hold closed %d times while its runner runs", closed)
-	}
-	h.actions.Started(alphaDockerSet, r)
-	h.actions.Completed(alphaDockerSet, r)
-	h.delivered(alphaDockerSet)
-	h.lima.finish(r)
-	h.eventually("the hold closed", func() bool {
-		_, closed := req.counts()
-		return closed == 1 && h.sup.vmSlots.InUse() == 0
-	})
-}
-
-// A launch refused after the admission, for a disk that ran short while the
-// runner waited, closes the hold and frees the slot.
-// Mutation: Unbind only in Exited, not in release, keeps the hold of a launch
-// that failed.
-func TestLaunchFailureAfterAdmissionClosesHold(t *testing.T) {
-	h := gatedHarness(t, 1)
-	h.actions.Assign(alphaDockerSet, 1)
-	req := h.coreslot.next(t) // the vet before the wait passed
-	h.mu.Lock()
-	h.freeGiB = 1
-	h.mu.Unlock()
-	req.admit(admit.Grant{Hold: "h-1"})
-	h.eventually("the hold closed and the slot freed", func() bool {
-		_, closed := req.counts()
-		return closed == 1 && h.sup.vmSlots.InUse() == 0
-	})
-	if n := h.lima.count("clone "); n != 0 {
-		t.Fatalf("%d clones on a short disk", n)
+// A restart wakes a survivor launched parked, once, and leaves one that was
+// not. Mutation: waking every survivor makes two execs.
+func TestRestartWakesOnlyParkedSurvivors(t *testing.T) {
+	h := newHarness(t, 2, 10, "alpha")
+	parked := labelled(survivorA, "alpha")
+	parked[runner.LabelPark] = "1"
+	h.docker.add(survivorA, parked)
+	h.docker.add(survivorB, labelled(survivorB, "alpha"))
+	h.start()
+	h.eventually("alpha healthy", func() bool { return h.healthy(alphaRepo) })
+	if e := h.docker.execed(); !slices.Equal(e, []string{survivorA + " /opt/local-ci/park.sh --wake"}) {
+		t.Fatalf("execs %v, want the parked survivor's alone", e)
 	}
 }
 
-// A Mac without coreslot runs as before: the VM is launched within the
-// message's handling, with no request, and the health says why.
-// Mutation: an asynchronous launch while unbudgeted (Desired ignoring
-// Budgeted) lets the listener take the next message while the VM starts.
+// With coreslot the free slots are no more than its admits_mib holds jobs.
+func TestFreeWithCoreslot(t *testing.T) {
+	h, set := containerGated(t, 10)
+	set(fmt.Sprintf(`{"mem":{"admits_mib":%d}}`, h.sup.memoryPerJob()>>20+1))
+	h.eventually("one job's room", func() bool { return h.sup.Snapshot().Free == 1 })
+	set(`{"mem":{"admits_mib":0}}`)
+	h.eventually("no room", func() bool { return h.sup.Snapshot().Free == 0 })
+}
+
+// A coreslot whose status lacks admits_mib latches the gate, and the free
+// slots are the standalone ones again.
+func TestAdmitsAbsentLatchesTooOld(t *testing.T) {
+	h, set := containerGated(t, 10)
+	set(`{"mem":{"admits_mib":0}}`)
+	h.eventually("no room", func() bool { return h.sup.Snapshot().Free == 0 })
+	set(`{"mem":{"room_mib":9000}}`)
+	h.eventually("latched, standalone", func() bool {
+		p, _ := h.health(alphaRepo)
+		return p.Coreslot.State == "unbudgeted" && p.Coreslot.Reason == admit.ReasonTooOld && h.sup.Snapshot().Free == 2
+	})
+}
+
+// A failed read keeps the last value for 60 s, then the standalone free
+// slots; the gate stays budgeted. Mutation: every error too old latches it.
+func TestAdmitsReadFailureDoesNotLatch(t *testing.T) {
+	h, set := containerGated(t, 100)
+	set(`{"mem":{"admits_mib":0}}`)
+	h.eventually("no room", func() bool { return h.sup.Snapshot().Free == 0 })
+	set(`{"mem":null}`)
+	time.Sleep(300 * time.Millisecond) // 30 s of the pool's
+	if f := h.sup.Snapshot().Free; f != 0 {
+		t.Fatalf("free %d within 60 s of the last read, want 0", f)
+	}
+	h.eventually("standalone", func() bool { return h.sup.Snapshot().Free == 2 })
+	if p, _ := h.health(alphaRepo); p.Coreslot.State == "unbudgeted" {
+		t.Fatalf("latched: %+v", *p.Coreslot)
+	}
+}
+
+// Without coreslot the container class has no gate: no request, no park, no
+// warning, no coreslot health.
+func TestStandaloneHasNoContainerGate(t *testing.T) {
+	h := newHarness(t, 2, 10, "alpha")
+	h.start()
+	h.eventually("alpha healthy", func() bool { return h.healthy(alphaRepo) })
+	h.actions.Assign(alphaSet, 1)
+	img := h.imageOf("alpha")
+	h.eventually("a container runner", func() bool { return len(h.docker.runners(img)) == 1 })
+	r := h.docker.runners(img)[0]
+	p, _ := h.health(alphaRepo)
+	if h.coreslot.requests() != 0 || h.docker.labelsOf(r)[runner.LabelPark] != "" || h.logged("coreslot") || p.Coreslot != nil {
+		t.Fatalf("requests %d, labels %v, coreslot health %v", h.coreslot.requests(), h.docker.labelsOf(r), p.Coreslot)
+	}
+}
+
+// A Mac without coreslot runs the docker class as before: the VM is launched
+// within the message's handling, with no request, and the health says why.
 func TestNoCoreslotRunsAsToday(t *testing.T) {
 	h := newHarness(t, 2, 10, "alpha")
 	h.withDocker("alpha")
-	h.coreslotPath = ""
 	h.start()
 	h.eventually("alpha's docker class healthy", func() bool { return h.dockerHealthy(alphaRepo) })
 	if c := h.coreslotOf(alphaRepo); c.State != "unbudgeted" || c.Reason != admit.ReasonNotInstalled {
 		t.Fatalf("coreslot health %+v without coreslot", c)
 	}
-	held, release := h.lima.holdOnce("clone ")
-	defer release()
 	h.actions.Assign(alphaDockerSet, 1)
-	select {
-	case <-held:
-	case <-time.After(defaultWait):
-		t.Fatal("no clone started")
-	}
-	h.actions.Assign(alphaDockerSet, 0) // a second message, statistics only
-	time.Sleep(200 * time.Millisecond)
-	if n := h.actions.Pending(alphaDockerSet); n != 1 {
-		t.Fatalf("%d messages pending while the VM starts, want the second one: the launch is not inline", n)
-	}
-	release()
-	h.delivered(alphaDockerSet)
 	h.eventually("the VM runs", func() bool { return len(h.lima.running()) == 1 })
-	if n := h.coreslot.requests(); n != 0 {
-		t.Fatalf("%d coreslot requests without coreslot", n)
-	}
-}
-
-// The container class asks coreslot nothing: its job starts with no request.
-func TestContainerClassUngated(t *testing.T) {
-	h := gatedHarness(t, 1)
-	h.actions.Assign(alphaSet, 1)
-	img := h.imageOf("alpha")
-	h.eventually("a container runner", func() bool { return len(h.docker.runners(img)) == 1 })
-	if n := h.coreslot.requests(); n != 0 {
-		t.Fatalf("%d coreslot requests for a container job", n)
-	}
-	for _, p := range h.sup.Snapshot().Projects {
-		if p.Repo == alphaRepo && !p.DockerClass && p.Coreslot != nil {
-			t.Fatalf("the container class has coreslot health %+v", *p.Coreslot)
-		}
+	job := testJobName(h.lima.running()[0])
+	if in := h.lima.input("shell " + job + " -- sudo -u runner -H /opt/local-ci/entrypoint.sh"); strings.Contains(in, "park") || h.coreslot.requests() != 0 {
+		t.Fatalf("stdin %q, %d requests without coreslot", in, h.coreslot.requests())
 	}
 }

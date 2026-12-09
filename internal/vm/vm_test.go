@@ -258,7 +258,7 @@ func TestBuildBaseRefusesOnAShortDisk(t *testing.T) {
 func TestLaunchClonesBootsRunsOnStdinThenDeletes(t *testing.T) {
 	f := &fakeLima{}
 	done := make(chan error, 1)
-	if err := backend(f, 50).Launch(context.Background(), "alpha", "local-ci-0123456789ab", "JITCONFIG", func(err error) { done <- err }); err != nil {
+	if err := backend(f, 50).Launch(context.Background(), "alpha", "local-ci-0123456789ab", "JITCONFIG", false, func(err error) { done <- err }); err != nil {
 		t.Fatal(err)
 	}
 	if err := wait(t, done); err != nil {
@@ -278,10 +278,37 @@ func TestLaunchClonesBootsRunsOnStdinThenDeletes(t *testing.T) {
 	}
 }
 
+// A parked runner gets the park line after its JIT; its wake is park.sh --wake as the runner user, and a
+// failed wake keeps the VM's output out of its error.
+func TestDockerClassWakeWritesTheMarker(t *testing.T) {
+	f := &fakeLima{}
+	done := make(chan error, 1)
+	if err := backend(f, 50).Launch(context.Background(), "alpha", "local-ci-0123456789ab", "JIT", true, func(err error) { done <- err }); err != nil {
+		t.Fatal(err)
+	}
+	if err := wait(t, done); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := f.find("entrypoint.sh"); c.stdin != "JIT\npark\n" {
+		t.Fatalf("stdin %q, want the JIT, then park", c.stdin)
+	}
+	b := backend(f, 50)
+	if err := b.Wake(context.Background(), "local-ci-0123456789ab"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.argsList(); got[len(got)-1] != "shell "+job+" -- sudo -u runner -H /opt/local-ci/park.sh --wake" {
+		t.Fatalf("calls %v", got)
+	}
+	f.fail = map[string]error{"shell": errors.New("secret VM output")}
+	if err := b.Wake(context.Background(), "local-ci-0123456789ab"); err == nil || strings.Contains(err.Error(), "secret") {
+		t.Fatalf("a failed wake: %v", err)
+	}
+}
+
 func TestTheRunnersErrorReachesDone(t *testing.T) {
 	f := &fakeLima{fail: map[string]error{"shell " + job: errors.New("runner exited 1")}}
 	done := make(chan error, 1)
-	if err := backend(f, 50).Launch(context.Background(), "alpha", "local-ci-0123456789ab", "JIT", func(err error) { done <- err }); err != nil {
+	if err := backend(f, 50).Launch(context.Background(), "alpha", "local-ci-0123456789ab", "JIT", false, func(err error) { done <- err }); err != nil {
 		t.Fatal(err)
 	}
 	if err := wait(t, done); err == nil || !strings.Contains(err.Error(), "runner exited 1") {
@@ -295,7 +322,7 @@ func TestTheRunnersErrorReachesDone(t *testing.T) {
 func TestADeleteErrorReachesDone(t *testing.T) {
 	f := &fakeLima{fail: map[string]error{"delete": errors.New("delete failed")}}
 	done := make(chan error, 1)
-	if err := backend(f, 50).Launch(context.Background(), "alpha", "local-ci-0123456789ab", "JIT", func(err error) { done <- err }); err != nil {
+	if err := backend(f, 50).Launch(context.Background(), "alpha", "local-ci-0123456789ab", "JIT", false, func(err error) { done <- err }); err != nil {
 		t.Fatal(err)
 	}
 	if err := wait(t, done); err == nil || !strings.Contains(err.Error(), "delete failed") {
@@ -309,7 +336,7 @@ func TestTheJITNeverReachesAnArgumentAnErrorOrALog(t *testing.T) {
 	b := backend(f, 50)
 	b.Log = slog.New(slog.NewTextHandler(&logs, nil))
 	done := make(chan error, 1)
-	if err := b.Launch(context.Background(), "alpha", "local-ci-0123456789ab", "SECRET-JIT", func(err error) { done <- err }); err != nil {
+	if err := b.Launch(context.Background(), "alpha", "local-ci-0123456789ab", "SECRET-JIT", false, func(err error) { done <- err }); err != nil {
 		t.Fatal(err)
 	}
 	err := wait(t, done)
@@ -329,7 +356,7 @@ func TestTheJobOutlivesTheLaunchContextButNotItsDeadline(t *testing.T) {
 	b.JobTimeout = 200 * time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	if err := b.Launch(ctx, "alpha", "local-ci-0123456789ab", "JIT", func(err error) { done <- err }); err != nil {
+	if err := b.Launch(ctx, "alpha", "local-ci-0123456789ab", "JIT", false, func(err error) { done <- err }); err != nil {
 		t.Fatal(err)
 	}
 	cancel() // the scaler's launch context ends: the job must go on
@@ -345,13 +372,13 @@ func TestTheJobOutlivesTheLaunchContextButNotItsDeadline(t *testing.T) {
 
 func TestLaunchRefusesOnAShortOrUnreadableDisk(t *testing.T) {
 	f := &fakeLima{}
-	err := backend(f, 9.5).Launch(context.Background(), "alpha", "r", "JIT", func(error) {})
+	err := backend(f, 9.5).Launch(context.Background(), "alpha", "r", "JIT", false, func(error) {})
 	if !errors.Is(err, ErrDiskShort) || !strings.Contains(err.Error(), "9.5 GiB free, needs 15") {
 		t.Fatalf("err %v", err)
 	}
 	b := backend(f, 50)
 	b.FreeGiB = func() (float64, error) { return 0, errors.New("statfs") }
-	if err := b.Launch(context.Background(), "alpha", "r", "JIT", func(error) {}); err == nil {
+	if err := b.Launch(context.Background(), "alpha", "r", "JIT", false, func(error) {}); err == nil {
 		t.Fatal("an unreadable disk must refuse")
 	}
 	if len(f.calls) != 0 {
@@ -362,7 +389,7 @@ func TestLaunchRefusesOnAShortOrUnreadableDisk(t *testing.T) {
 func TestAFailedCloneOrBootDeletesTheClone(t *testing.T) {
 	for _, step := range []string{"clone", "start"} {
 		f := &fakeLima{fail: map[string]error{step: errors.New("boom")}}
-		if err := backend(f, 50).Launch(context.Background(), "alpha", "r", "JIT", func(error) { t.Error("done called") }); err == nil {
+		if err := backend(f, 50).Launch(context.Background(), "alpha", "r", "JIT", false, func(error) { t.Error("done called") }); err == nil {
 			t.Fatalf("%s: a failure must fail the launch", step)
 		}
 		if got := f.argsList(); got[len(got)-1] != "delete --force local-ci-docker-job-main-r" {
@@ -374,7 +401,7 @@ func TestAFailedCloneOrBootDeletesTheClone(t *testing.T) {
 func TestLaunchRefusesAJITThatIsNotOneLine(t *testing.T) {
 	for _, jit := range []string{"", "a\nb", "a\r"} {
 		f := &fakeLima{}
-		if err := backend(f, 50).Launch(context.Background(), "alpha", "r", jit, func(error) {}); err == nil || len(f.calls) != 0 {
+		if err := backend(f, 50).Launch(context.Background(), "alpha", "r", jit, false, func(error) {}); err == nil || len(f.calls) != 0 {
 			t.Fatalf("%q: err %v, calls %v", jit, err, f.argsList())
 		}
 	}
@@ -542,7 +569,7 @@ func TestCleanupAfterACancelRunsOnALiveContext(t *testing.T) {
 	}
 	f2 := &fakeLima{}
 	ctx2, cancel2 := context.WithCancel(context.Background())
-	if err := backend(cancelAfter{f2, "clone", cancel2}, 50).Launch(ctx2, "alpha", "r", "JIT", func(error) {}); err == nil {
+	if err := backend(cancelAfter{f2, "clone", cancel2}, 50).Launch(ctx2, "alpha", "r", "JIT", false, func(error) {}); err == nil {
 		t.Fatal("a launch cancelled after its clone must fail")
 	}
 	if c, _ := f2.find("delete --force local-ci-docker-job-main-r"); c.args == "" || c.ctxErr != nil {
@@ -562,7 +589,7 @@ func TestADeleteIsBounded(t *testing.T) {
 
 func TestTheDiskThresholdIsInclusive(t *testing.T) {
 	f := &fakeLima{}
-	if err := backend(f, 15).Launch(context.Background(), "alpha", "r", "JIT", func(error) {}); err != nil {
+	if err := backend(f, 15).Launch(context.Background(), "alpha", "r", "JIT", false, func(error) {}); err != nil {
 		t.Fatalf("exactly MinFreeGiB free must pass: %v", err)
 	}
 }
@@ -591,7 +618,7 @@ func TestTheJobsOutputIsBounded(t *testing.T) {
 func TestAnUndeletableCloneIsErrDeleteFailed(t *testing.T) {
 	f := &fakeLima{fail: map[string]error{"delete": errors.New("delete hung")}}
 	done := make(chan error, 1)
-	if err := backend(f, 50).Launch(context.Background(), "alpha", "local-ci-0123456789ab", "JIT", func(err error) { done <- err }); err != nil {
+	if err := backend(f, 50).Launch(context.Background(), "alpha", "local-ci-0123456789ab", "JIT", false, func(err error) { done <- err }); err != nil {
 		t.Fatal(err)
 	}
 	if err := wait(t, done); !errors.Is(err, ErrDeleteFailed) {
@@ -601,7 +628,7 @@ func TestAnUndeletableCloneIsErrDeleteFailed(t *testing.T) {
 		t.Fatalf("%d delete attempts, want 3", n)
 	}
 	f2 := &fakeLima{fail: map[string]error{"start": errors.New("boom"), "delete": errors.New("delete hung")}}
-	if err := backend(f2, 50).Launch(context.Background(), "alpha", "r", "JIT", func(error) {}); !errors.Is(err, ErrDeleteFailed) {
+	if err := backend(f2, 50).Launch(context.Background(), "alpha", "r", "JIT", false, func(error) {}); !errors.Is(err, ErrDeleteFailed) {
 		t.Fatalf("a failed boot whose clone stays: %v, want ErrDeleteFailed", err)
 	}
 }

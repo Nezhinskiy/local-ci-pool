@@ -78,8 +78,8 @@ type project struct {
 	gen          int // the token generation client was built with
 	scaleSetID   int
 	scaler       *runner.Scaler
-	// gate is the docker class's coreslot gate, its scaler's Admit; nil on
-	// the container class.
+	// gate is the project's coreslot gate, its scaler's Admit: always for the
+	// docker class, and for the container class when coreslot is installed.
 	gate     *admit.Gate
 	listener *listener.Listener
 	// session is open, and this process opened it. Only a scale set this
@@ -228,10 +228,13 @@ func (pr *project) setup() error {
 		return err
 	}
 	start, survivors := pr.start, func() int { return s.survivorsOf(pr.identity) }
+	var waker runner.Waker = runner.ContainerWaker{Docker: s.deps.Docker}
 	var gate *admit.Gate
 	var admitter runner.Admitter // a nil *admit.Gate would be a non-nil Admitter
 	if pr.docker {
-		start, survivors = pr.startVM, nil
+		start, survivors, waker = pr.startVM, nil, s.deps.VM
+	}
+	if pr.docker || s.deps.Coreslot != "" {
 		gate = pr.newGate()
 		admitter = gate
 	}
@@ -246,6 +249,8 @@ func (pr *project) setup() error {
 		Survivors:  survivors,
 		Vet:        pr.vetFor(),
 		Admit:      admitter,
+		Wake:       waker,
+		Clock:      s.deps.Clock,
 	})
 	pr.mu.Lock()
 	defer pr.mu.Unlock()
@@ -576,7 +581,7 @@ func (pr *project) currentID() int {
 
 // start is the scaler's Start: one runner container in the project's image
 // with the project's runner mount, labelled with the project.
-func (pr *project) start(ctx context.Context, name, jit string) error {
+func (pr *project) start(ctx context.Context, name, jit string, park bool) error {
 	pr.mu.Lock()
 	img, m := pr.img, pr.mount
 	pr.mu.Unlock()
@@ -590,6 +595,7 @@ func (pr *project) start(ctx context.Context, name, jit string) error {
 		JIT:      jit,
 		CPUs:     pr.s.cpusPerJob(),
 		Memory:   pr.s.memoryPerJob(),
+		Park:     park,
 	})
 	return err
 }
@@ -731,10 +737,10 @@ func (pr *project) claimRefresh() bool {
 // or reap is aborted, and the runners left are removed. It reports false if
 // life ended first, leaving the session to Run.
 //
-// The docker class's runners waiting for coreslot are withdrawn first, so
-// none is minted only to be dropped; a running runner keeps its hold until
-// it exits. Once the wait is over every hold left is closed, and the scaler's
-// goroutines are joined before the runners left are removed.
+// The runners parked for coreslot are woken first (the gate's Stop), to run
+// without the budget; a running runner keeps its hold until it exits. Once
+// the wait is over every hold left is closed, and the scaler's goroutines are
+// joined before the runners left are removed.
 func (pr *project) drain(life context.Context, deadline time.Time) bool {
 	clock := pr.s.deps.Clock
 	pr.mu.Lock()

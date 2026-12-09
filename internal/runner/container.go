@@ -26,8 +26,12 @@ const (
 	LabelRunner = "local-ci-pool.runner"
 	// LabelProject carries the project's identity on every runner container.
 	LabelProject = "local-ci-pool.project"
+	// LabelPark is "1" on a runner container launched parked, so a restarted
+	// pool wakes it, and only it.
+	LabelPark = "local-ci-pool.park"
 
 	entrypoint = runnermount.Target + "/entrypoint.sh"
+	parkHook   = runnermount.Target + "/park.sh"
 	homeDir    = "/tmp/home"
 	shmSize    = 1 << 30
 	// DefaultMemory is a job container's memory limit when its spec sets none.
@@ -86,6 +90,9 @@ type ContainerSpec struct {
 	CPUs int
 	// Memory is the container's memory limit in bytes, the tmpfs HOME included; 0 is DefaultMemory.
 	Memory int64
+	// Park: the runner waits before its job's first step until woken
+	// (ContainerWaker), labelled LabelPark.
+	Park bool
 }
 
 // NetworkName is the bridge network the runners of an instance join.
@@ -185,6 +192,10 @@ func StartRunner(ctx context.Context, d Docker, s ContainerSpec) (id string, err
 		return "", fmt.Errorf("runner %s: %w", s.Name, err)
 	}
 	labels := map[string]string{LabelInstance: s.Instance, LabelRunner: s.Name, LabelProject: s.Project}
+	stdin := s.JIT + "\n"
+	if s.Park {
+		labels[LabelPark], stdin = "1", stdin+"park\n"
+	}
 	init := true
 	pids := int64(pidsLimit)
 	created, err := d.ContainerCreate(ctx, client.ContainerCreateOptions{
@@ -240,16 +251,16 @@ func StartRunner(ctx context.Context, d Docker, s ContainerSpec) (id string, err
 	if _, err := d.ContainerStart(ctx, cid, client.ContainerStartOptions{}); err != nil {
 		return "", fmt.Errorf("starting runner %s: %w", s.Name, err)
 	}
-	if err := writeStdin(attached.HijackedResponse, s.JIT); err != nil {
+	if err := writeStdin(attached.HijackedResponse, stdin); err != nil {
 		return "", fmt.Errorf("handing runner %s its configuration: %w", s.Name, err)
 	}
 	return cid, nil
 }
 
-// writeStdin writes one line and closes the container's stdin.
-func writeStdin(h client.HijackedResponse, line string) error {
+// writeStdin writes the lines and closes the container's stdin.
+func writeStdin(h client.HijackedResponse, lines string) error {
 	_ = h.Conn.SetWriteDeadline(time.Now().Add(stdinTimeout))
-	if _, err := h.Conn.Write([]byte(line + "\n")); err != nil {
+	if _, err := h.Conn.Write([]byte(lines)); err != nil {
 		return err
 	}
 	return h.CloseWrite()
@@ -276,6 +287,46 @@ func RemoveContainer(ctx context.Context, d ContainerRemover, nameOrID string) e
 		return nil
 	}
 	return fmt.Errorf("removing runner container %s: %w", nameOrID, err)
+}
+
+// Execer is the part of the Docker API a wake uses. *client.Client satisfies
+// it.
+type Execer interface {
+	ExecCreate(ctx context.Context, containerID string, options client.ExecCreateOptions) (client.ExecCreateResult, error)
+	ExecStart(ctx context.Context, execID string, options client.ExecStartOptions) (client.ExecStartResult, error)
+	ExecInspect(ctx context.Context, execID string, options client.ExecInspectOptions) (client.ExecInspectResult, error)
+}
+
+// ContainerWaker wakes a parked runner container: it runs park.sh --wake from
+// the read-only mount in it, as the container's user, detached, so no output
+// is read, and then reads the exit status alone.
+type ContainerWaker struct{ Docker Execer }
+
+// Wake implements Waker.
+func (w ContainerWaker) Wake(ctx context.Context, name string) error {
+	ex, err := w.Docker.ExecCreate(ctx, name, client.ExecCreateOptions{Cmd: []string{parkHook, "--wake"}, Env: []string{"HOME=" + homeDir}})
+	if err != nil {
+		return err
+	}
+	if _, err := w.Docker.ExecStart(ctx, ex.ID, client.ExecStartOptions{Detach: true}); err != nil {
+		return err
+	}
+	for {
+		r, err := w.Docker.ExecInspect(ctx, ex.ID, client.ExecInspectOptions{})
+		switch {
+		case err != nil:
+			return err
+		case !r.Running && r.ExitCode != 0:
+			return fmt.Errorf("park.sh --wake exited %d", r.ExitCode)
+		case !r.Running:
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 var _ Docker = (*client.Client)(nil)

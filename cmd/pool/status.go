@@ -139,17 +139,14 @@ func formatStatus(s supervisor.Snapshot) string {
 	return b.String()
 }
 
-// coreslotLine is a docker project's coreslot gate: why it is off, or its
-// runners waiting and held, the oldest wait, and the runners running without
-// the budget with the last reason.
+// coreslotLine is a project's coreslot gate: why it is off, or its runners
+// parked and held, and the runners running without the budget with the last
+// reason.
 func coreslotLine(c admit.Health) string {
 	if c.State == "unbudgeted" {
 		return fmt.Sprintf("unbudgeted (%s)", clean(c.Reason))
 	}
-	line := fmt.Sprintf("waiting %d, held %d", c.Waiting, c.Held)
-	if c.Waiting > 0 {
-		line += fmt.Sprintf(", oldest %d s", c.OldestWaitS)
-	}
+	line := fmt.Sprintf("parked %d, held %d", c.Parked, c.Held)
 	if c.Unbudgeted > 0 {
 		line += fmt.Sprintf(", unbudgeted %d (%s)", c.Unbudgeted, clean(c.LastUnbudgeted))
 	}

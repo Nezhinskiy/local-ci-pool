@@ -24,10 +24,14 @@ const jitSecret = "JITSECRET-0123456789abcdef"
 //     process group on INT or TERM, and exits with the status of its wait.
 //
 // The "helper" is the nested listener below, which records the signal it gets.
+// Before either, it runs the job-started hook, if set, as the runner does
+// before a job's first step, and then records that the steps ran.
 const stubRun = `#!/bin/bash
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 printf '%s\n' "$@" > "$OUT/argv"
 env > "$OUT/env"
+if [ -n "${ACTIONS_RUNNER_HOOK_JOB_STARTED:-}" ]; then "$ACTIONS_RUNNER_HOOK_JOB_STARTED"; fi
+echo ran > "$OUT/steps"
 if ! touch "$DIR/_diag"; then echo unwritable > "$OUT/root_not_writable"; fi
 if [ -n "${STUB_EXIT_NOW:-}" ]; then exit "$STUB_EXIT_NOW"; fi
 if [ -z "${RUNNER_MANUALLY_TRAP_SIG:-}" ]; then
@@ -78,6 +82,7 @@ func newRig(t *testing.T) *rig {
 		}
 	}
 	r.write(filepath.Join(r.mount, "run.sh"), stubRun, 0o755)
+	r.write(filepath.Join(r.mount, "park.sh"), string(Park), 0o755)
 	r.write(filepath.Join(r.mount, "bin", "Runner.Listener"), stubListener, 0o755)
 	r.ldconfig(false)
 	// The kernel's view of the process, as in /proc/self/status: real,
@@ -502,5 +507,82 @@ func TestEntrypointIgnoresTestHooksWithoutTheSentinel(t *testing.T) {
 	}
 	if r.read("argv") != "" {
 		t.Error("the runner started from a hooked mount")
+	}
+}
+
+// wake runs park.sh --wake as the pool does, with the runner's HOME.
+func (r *rig) wake() {
+	r.t.Helper()
+	cmd := exec.Command(filepath.Join(r.mount, "park.sh"), "--wake")
+	cmd.Env = []string{"HOME=" + r.dir, "PATH=/usr/bin:/bin"}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		r.t.Fatalf("park.sh --wake: %v: %s", err, out)
+	}
+}
+
+// parked starts the entrypoint with the park line; the stub runs the hook,
+// writes steps and exits 0. done yields its exit.
+func (r *rig) parked() (done <-chan error) {
+	cmd := r.cmd(jitSecret + "\npark\n")
+	cmd.Env = append(cmd.Env, "STUB_EXIT_NOW=0")
+	startGrouped(r.t, cmd)
+	c := make(chan error, 1)
+	go func() { c <- cmd.Wait() }()
+	return c
+}
+
+func exitWithin(t *testing.T, done <-chan error, d time.Duration) {
+	t.Helper()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("the entrypoint: %v", err)
+		}
+	case <-time.After(d):
+		t.Fatalf("the entrypoint did not exit within %s", d)
+	}
+}
+
+// Mutation: leaving the hook out of the runner's environment runs the steps
+// at once.
+func TestEntrypointParksUntilWoken(t *testing.T) {
+	r := newRig(t)
+	done := r.parked()
+	time.Sleep(3 * time.Second)
+	if r.read("env") == "" || r.read("steps") != "" {
+		t.Fatalf("after 3 s: env recorded %v, steps %q; want the runner parked at its hook", r.read("env") != "", r.read("steps"))
+	}
+	r.wake()
+	exitWithin(t, done, 2*time.Second)
+	if r.read("steps") == "" {
+		t.Fatal("no steps after the wake")
+	}
+}
+
+// The marker written before the entrypoint even reads stdin: the hook passes
+// at once. The hook is the read-only mount's park.sh, not the writable copy.
+// Mutation: park.sh removing a marker it finds at start parks forever.
+func TestEntrypointEarlyWakePassesTheHook(t *testing.T) {
+	r := newRig(t)
+	r.wake()
+	exitWithin(t, r.parked(), 5*time.Second)
+	if r.read("steps") == "" {
+		t.Fatal("no steps")
+	}
+	hook := filepath.Join(r.mount, "park.sh")
+	if !strings.Contains(r.read("env"), "ACTIONS_RUNNER_HOOK_JOB_STARTED="+hook+"\n") || strings.Contains(r.read("env"), "HOOK_JOB_STARTED="+r.root) {
+		t.Fatalf("the hook is not %s:\n%s", hook, r.read("env"))
+	}
+}
+
+func TestEntrypointWithoutParkSetsNoHook(t *testing.T) {
+	r := newRig(t)
+	cmd := r.cmd(jitSecret + "\n")
+	cmd.Env = append(cmd.Env, "STUB_EXIT_NOW=0")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if env := r.read("env"); env == "" || strings.Contains(env, "ACTIONS_RUNNER_HOOK") {
+		t.Fatalf("a hook without the park line:\n%s", env)
 	}
 }

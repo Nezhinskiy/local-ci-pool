@@ -2,7 +2,9 @@
 # The pool's entrypoint for a job container.
 #
 #   entrypoint.sh              read one JIT configuration line from stdin, run
-#                              the runner once, exit with its status
+#                              the runner once, exit with its status; a second
+#                              line "park" makes the runner wait before the
+#                              job's first step until the pool wakes it (park.sh)
 #   entrypoint.sh --preflight  check that this image can run the runner and
 #                              print the runner version
 #
@@ -46,13 +48,20 @@ if [ "$#" -gt 1 ]; then
 	exit 2
 fi
 
-# 1. The JIT configuration, from stdin, before anything else.
+# 1. The JIT configuration, from stdin, before anything else, then the park
+# line. The hook is the read-only mount's park.sh, never the writable copy.
 unset local_ci_jit
+hook=
 if [ "$mode" = job ]; then
 	IFS= read -r local_ci_jit || [ -n "${local_ci_jit:-}" ] || true
 	if [ -z "${local_ci_jit:-}" ]; then
 		echo "local-ci: no JIT configuration on stdin" >&2
 		exit 2
+	fi
+	park=
+	IFS= read -r park || true
+	if [ "$park" = park ]; then
+		hook=ACTIONS_RUNNER_HOOK_JOB_STARTED=$mount_dir/park.sh
 	fi
 fi
 
@@ -146,9 +155,9 @@ set -m
 trap 'if [ -n "$child" ]; then kill -s TERM "$child" 2>/dev/null || true; fi' TERM INT
 
 if [ "$icu" = 1 ]; then
-	env RUNNER_MANUALLY_TRAP_SIG=1 "$root_dir/run.sh" --jitconfig "$local_ci_jit" </dev/null &
+	env RUNNER_MANUALLY_TRAP_SIG=1 ${hook:+"$hook"} "$root_dir/run.sh" --jitconfig "$local_ci_jit" </dev/null &
 else
-	env RUNNER_MANUALLY_TRAP_SIG=1 DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 "$root_dir/run.sh" --jitconfig "$local_ci_jit" </dev/null &
+	env RUNNER_MANUALLY_TRAP_SIG=1 ${hook:+"$hook"} DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 "$root_dir/run.sh" --jitconfig "$local_ci_jit" </dev/null &
 fi
 child=$!
 

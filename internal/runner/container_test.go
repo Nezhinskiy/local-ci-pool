@@ -12,6 +12,7 @@ import (
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/network"
+	"github.com/moby/moby/client"
 )
 
 const testJIT = "eyJzZWNyZXQiOiJqaXQtY29uZmlnIn0="
@@ -280,5 +281,61 @@ func TestStartRunnerRefusesABadSpec(t *testing.T) {
 				t.Fatalf("Docker was called: %v", d.callLog())
 			}
 		})
+	}
+}
+
+// A parked runner gets the park line after its JIT and LabelPark; its
+// config is otherwise the same.
+func TestStartRunnerParked(t *testing.T) {
+	d := newFakeDocker()
+	s := testSpec()
+	s.Park = true
+	id, err := StartRunner(context.Background(), d, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := d.stdinOf(t, id); got != s.JIT+"\npark\n" {
+		t.Fatalf("stdin %q, want the JIT, then park", got)
+	}
+	if l := d.creates[0].Config.Labels; l[LabelPark] != "1" || len(l) != 4 {
+		t.Fatalf("labels %v, want LabelPark beside the three", l)
+	}
+}
+
+// fakeExec is the Docker exec API as a wake uses it.
+type fakeExec struct {
+	create client.ExecCreateOptions
+	exit   int
+}
+
+func (f *fakeExec) ExecCreate(_ context.Context, _ string, o client.ExecCreateOptions) (client.ExecCreateResult, error) {
+	f.create = o
+	return client.ExecCreateResult{ID: "e1"}, nil
+}
+
+func (f *fakeExec) ExecStart(_ context.Context, _ string, o client.ExecStartOptions) (client.ExecStartResult, error) {
+	if !o.Detach {
+		return client.ExecStartResult{}, errors.New("attached")
+	}
+	return client.ExecStartResult{}, nil
+}
+
+func (f *fakeExec) ExecInspect(context.Context, string, client.ExecInspectOptions) (client.ExecInspectResult, error) {
+	return client.ExecInspectResult{ExitCode: f.exit}, nil
+}
+
+// The wake runs the read-only mount's park.sh --wake with the runner's HOME;
+// a non-zero exit is an error.
+func TestContainerWakerRunsParkWake(t *testing.T) {
+	f := &fakeExec{}
+	if err := (ContainerWaker{f}).Wake(context.Background(), "local-ci-alpha-1"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(f.create.Cmd, []string{"/opt/local-ci/park.sh", "--wake"}) || !slices.Equal(f.create.Env, []string{"HOME=/tmp/home"}) || f.create.AttachStdout || f.create.User != "" {
+		t.Fatalf("exec %+v", f.create)
+	}
+	f.exit = 1
+	if err := (ContainerWaker{f}).Wake(context.Background(), "local-ci-alpha-1"); err == nil {
+		t.Fatal("no error for exit 1")
 	}
 }
