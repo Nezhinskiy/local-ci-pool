@@ -295,15 +295,14 @@ func TestEnsureBuildsFromScratchWithEntrypoint(t *testing.T) {
 	if listener.Mode&0o777 != 0o755 || d.ctx.body["bin/Runner.Listener"] != "listener-binary" {
 		t.Errorf("Runner.Listener mode %o body %q", listener.Mode, d.ctx.body["bin/Runner.Listener"])
 	}
-	ep, ok := files["entrypoint.sh"]
-	if !ok {
-		t.Fatalf("the context has no entrypoint.sh: %v", keys(files))
-	}
-	if ep.Mode&0o777 != 0o755 {
-		t.Errorf("entrypoint.sh mode = %o, want 0755", ep.Mode&0o777)
-	}
-	if d.ctx.body["entrypoint.sh"] != string(runner.Entrypoint) || len(runner.Entrypoint) == 0 {
-		t.Error("entrypoint.sh is not the embedded entrypoint")
+	for name, body := range map[string][]byte{"entrypoint.sh": runner.Entrypoint, "park.sh": runner.Park} {
+		f, ok := files[name]
+		if !ok {
+			t.Fatalf("the context has no %s: %v", name, keys(files))
+		}
+		if f.Mode&0o777 != 0o755 || d.ctx.body[name] != string(body) || len(body) == 0 {
+			t.Errorf("%s mode = %o, or not the embedded file", name, f.Mode&0o777)
+		}
 	}
 	if l := files["externals/node"]; l == nil || l.Typeflag != tar.TypeSymlink || l.Linkname != "node20" {
 		t.Errorf("the symlink was not preserved: %+v", l)
@@ -333,7 +332,7 @@ func TestEnsureBuildsFromScratchWithEntrypoint(t *testing.T) {
 	if o.NetworkMode != "none" {
 		t.Errorf("the build has network access: %q", o.NetworkMode)
 	}
-	if o.Labels[labelRunnerSHA] != sum || o.Labels[labelEntrypointSHA] != entrypointSHA() {
+	if o.Labels[labelRunnerSHA] != sum || o.Labels[labelEntrypointSHA] != sha(runner.Entrypoint) || o.Labels[labelParkSHA] != sha(runner.Park) {
 		t.Errorf("labels = %v", o.Labels)
 	}
 }
@@ -348,16 +347,21 @@ func keys(m map[string]*tar.Header) []string {
 
 func TestEnsureReusesAnImageBuiltFromTheSameInputs(t *testing.T) {
 	tarball, sum := runnerTarball(t)
-	labelled := func(runnerSHA, ep string) client.ImageInspectResult {
-		return client.ImageInspectResult{InspectResponse: image.InspectResponse{Config: &dockerspec.DockerOCIImageConfig{ImageConfig: ocispec.ImageConfig{Labels: map[string]string{labelRunnerSHA: runnerSHA, labelEntrypointSHA: ep}}}}}
+	labelled := func(runnerSHA, ep string, park ...string) client.ImageInspectResult {
+		labels := map[string]string{labelRunnerSHA: runnerSHA, labelEntrypointSHA: ep, labelParkSHA: sha(runner.Park)}
+		if len(park) > 0 {
+			labels[labelParkSHA] = park[0]
+		}
+		return client.ImageInspectResult{InspectResponse: image.InspectResponse{Config: &dockerspec.DockerOCIImageConfig{ImageConfig: ocispec.ImageConfig{Labels: labels}}}}
 	}
 	cases := map[string]struct {
 		have       map[string]client.ImageInspectResult
 		wantBuilds int
 	}{
-		"current":               {map[string]client.ImageInspectResult{"local-ci-pool/runner:2.338.0": labelled(sum, entrypointSHA())}, 0},
+		"current":               {map[string]client.ImageInspectResult{"local-ci-pool/runner:2.338.0": labelled(sum, sha(runner.Entrypoint))}, 0},
 		"older entrypoint":      {map[string]client.ImageInspectResult{"local-ci-pool/runner:2.338.0": labelled(sum, "old")}, 1},
-		"different runner hash": {map[string]client.ImageInspectResult{"local-ci-pool/runner:2.338.0": labelled("old", entrypointSHA())}, 1},
+		"older park hook":       {map[string]client.ImageInspectResult{"local-ci-pool/runner:2.338.0": labelled(sum, sha(runner.Entrypoint), "old")}, 1},
+		"different runner hash": {map[string]client.ImageInspectResult{"local-ci-pool/runner:2.338.0": labelled("old", sha(runner.Entrypoint))}, 1},
 		"unlabelled":            {map[string]client.ImageInspectResult{"local-ci-pool/runner:2.338.0": {InspectResponse: image.InspectResponse{Config: &dockerspec.DockerOCIImageConfig{}}}}, 1},
 		"absent":                {nil, 1},
 	}
@@ -384,7 +388,7 @@ func TestEnsureReuseNeedsBothHashesToAgree(t *testing.T) {
 	tarball, sum := runnerTarball(t)
 	other := strings.Repeat("b", 64)
 	d := &fakeDocker{images: map[string]client.ImageInspectResult{
-		"local-ci-pool/runner:2.338.0": {InspectResponse: image.InspectResponse{Config: &dockerspec.DockerOCIImageConfig{ImageConfig: ocispec.ImageConfig{Labels: map[string]string{labelRunnerSHA: sum, labelEntrypointSHA: entrypointSHA()}}}}},
+		"local-ci-pool/runner:2.338.0": {InspectResponse: image.InspectResponse{Config: &dockerspec.DockerOCIImageConfig{ImageConfig: ocispec.ImageConfig{Labels: map[string]string{labelRunnerSHA: sum, labelEntrypointSHA: sha(runner.Entrypoint)}}}}},
 	}}
 	gh := &fakeGH{rel: github.RunnerRelease{Version: "2.338.0", URL: "u", DigestSHA256: sum, BodySHA256: other}, tarball: tarball}
 	if _, err := Ensure(context.Background(), d, gh, "arm64"); err == nil || !strings.Contains(err.Error(), "body marker") {

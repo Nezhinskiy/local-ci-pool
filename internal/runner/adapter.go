@@ -10,6 +10,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
+	"time"
 
 	"github.com/actions/scaleset"
 	"github.com/actions/scaleset/listener"
@@ -26,8 +28,8 @@ type Adapter struct {
 	// converges on it.
 	count int
 	seen  bool
-	// desired is s.Desired; tests wrap it to see the count it receives.
-	desired func(ctx context.Context, count int) (int, error)
+	// desired is s.Desired.
+	desired func(ctx context.Context, count int, queued ...time.Time) (int, error)
 }
 
 // JobAcquirer acquires the job requests GitHub offers the scale set. The
@@ -46,7 +48,8 @@ func NewAdapter(s *Scaler, jobs JobAcquirer) *Adapter {
 // Scale handles one poll: a nil msg is an idle poll. It acquires every job
 // offered, first, then marks the runners the message reports started and
 // completed, and then brings the scale set to the assigned jobs: the
-// message's statistics, or the last ones seen when it carries none.
+// message's statistics, or the last ones seen when it carries none, with the
+// GitHub queue times of the jobs it assigned, oldest first.
 //
 // It returns an error only when ctx is done during the acquisition, before
 // anything else in the message ran, so the listener stops without acking it.
@@ -83,7 +86,14 @@ func (a *Adapter) Scale(ctx context.Context, msg *scaleset.RunnerScaleSetMessage
 		a.count, a.seen = msg.Statistics.TotalAssignedJobs, true
 	}
 	if a.seen {
-		_, _ = a.desired(handle, a.count)
+		var queued []time.Time
+		for _, j := range msg.JobAssignedMessages {
+			if j != nil {
+				queued = append(queued, j.QueueTime)
+			}
+		}
+		slices.SortFunc(queued, time.Time.Compare)
+		_, _ = a.desired(handle, a.count, queued...)
 	}
 	return nil
 }

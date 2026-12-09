@@ -37,6 +37,13 @@ var (
 	vetTimeout = 30 * time.Second
 )
 
+// A failed wake is retried every wakeRetry; past wakeGiveUp the runner is
+// stopped, so its hold closes and its job fails visibly.
+const (
+	wakeRetry, wakeGiveUp = 5 * time.Second, 2 * time.Minute
+	wakeTimeout           = 10 * time.Second
+)
+
 // JITSource mints a runner's JIT configuration. *scaleset.Client satisfies it.
 type JITSource interface {
 	GenerateJitRunnerConfig(ctx context.Context, setting *scaleset.RunnerScaleSetJitRunnerSetting, scaleSetID int) (*scaleset.RunnerScaleSetJitRunnerConfig, error)
@@ -56,9 +63,10 @@ type ScalerConfig struct {
 	// Slots is the machine-wide limit, shared by every Scaler.
 	Slots *Slots
 	// Start starts a runner container with the given name and JIT
-	// configuration; the supervisor binds it to StartRunner with the
-	// project's image, user and the runner mount.
-	Start func(ctx context.Context, name, jit string) error
+	// configuration, parked before its job's first step when park is set;
+	// the supervisor binds it to StartRunner with the project's image, user
+	// and the runner mount.
+	Start func(ctx context.Context, name, jit string, park bool) error
 	JIT   JITSource
 	// Registry unregisters runners before they are reaped, and runners whose
 	// start failed after their JIT configuration was minted.
@@ -78,23 +86,41 @@ type ScalerConfig struct {
 	// no-job exit), and that Desired call starts no runner. The supervisor
 	// binds it to the repository's visibility, cached. Nil vets nothing.
 	Vet func(ctx context.Context) error
-	// Admit, while Budgeted, makes each reserved runner wait for a coreslot
-	// permit before its JIT configuration is minted; the wait runs in a
-	// goroutine of its own, outside the scaler's lock. Not budgeted, or nil,
-	// every start is inline. *admit.Gate satisfies it.
+	// Admit, while Budgeted at a launch, parks the runner before its job's
+	// first step; Bind runs beside it under the runner's own context (ended at
+	// its Completed or Exited), then Wake lets it go. *admit.Gate satisfies it.
 	Admit Admitter
+	Wake  Waker
+	// Clock times the wake's retries; nil is the wall clock.
+	Clock Clock
 }
 
-// Admitter is the coreslot gate as a Scaler uses it. Bind returns true when
-// the runner may start (admitted, or to run without the budget) and false
-// only when its context ended or the gate stopped. Unbind is called for every
-// runner the scaler forgets; an unknown name is a no-op. The gate never calls
-// back into the scaler.
+// Admitter is the coreslot gate as a Scaler uses it. Bind reports whether to
+// wake the parked runner: false when its context ended, or when it gave up,
+// and the runner is stopped. Unbind is called for every runner the scaler
+// forgets; an unknown name is a no-op. The gate never calls back into the
+// scaler.
 type Admitter interface {
-	Bind(ctx context.Context, name string) bool
+	Bind(ctx context.Context, name string, queued time.Time) bool
 	Unbind(name string)
 	Budgeted() bool
 }
+
+// Waker lets a parked runner go: one call, its output discarded.
+type Waker interface {
+	Wake(ctx context.Context, runner string) error
+}
+
+// Clock is time as the scaler sees it.
+type Clock interface {
+	Now() time.Time
+	After(d time.Duration) <-chan time.Time
+}
+
+type wallClock struct{}
+
+func (wallClock) Now() time.Time                         { return time.Now() }
+func (wallClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
 
 type runnerState int
 
@@ -110,20 +136,7 @@ const (
 	stateReaping
 	// stateDone: the job completed; the container is on its way out.
 	stateDone
-	// stateWaiting: the slot is taken and the runner waits for its permit;
-	// it counts as a starting runner.
-	stateWaiting
-	// stateWithdrawn: a waiting runner the count no longer needs. It holds
-	// its slot until its goroutine releases it, but no longer counts.
-	stateWithdrawn
 )
-
-// waiter is a runner waiting for its permit: its reserve order and the cancel
-// that withdraws its Bind.
-type waiter struct {
-	seq    uint64
-	cancel context.CancelFunc
-}
 
 // Scaler keeps one scale set's runners. Every runner it knows holds one slot,
 // given back exactly once, when release forgets the runner (Exited, a failed
@@ -131,7 +144,7 @@ type waiter struct {
 type Scaler struct {
 	scaleSetID int
 	slots      *Slots
-	start      func(ctx context.Context, name, jit string) error
+	start      func(ctx context.Context, name, jit string, park bool) error
 	jit        JITSource
 	registry   Registry
 	docker     ContainerRemover
@@ -139,9 +152,11 @@ type Scaler struct {
 	survivors  func() int
 	vet        func(ctx context.Context) error
 	admit      Admitter
+	waker      Waker
+	clock      Clock
 	names      func() (string, error)
 
-	// wg joins the goroutines that wait for a permit; see Wait.
+	// wg joins the parked runners' goroutines; see Wait.
 	wg sync.WaitGroup
 
 	// abort ends every launch and reap in flight; see Abort.
@@ -151,9 +166,8 @@ type Scaler struct {
 	mu       sync.Mutex
 	runners  map[string]runnerState
 	draining bool
-	// waits holds the waiting runners; seq numbers the reserved ones.
-	waits map[string]waiter
-	seq   uint64
+	// parked ends each parked runner's context, by name.
+	parked map[string]context.CancelFunc
 	// noJob counts the runners in a row that went away without ever
 	// reporting a job: a container that exited idle, or a start that failed
 	// after its JIT configuration was minted. Any job report clears it.
@@ -167,6 +181,10 @@ func NewScaler(cfg ScalerConfig) *Scaler {
 		log = slog.New(slog.DiscardHandler)
 	}
 	abort, aborted := context.WithCancel(context.Background())
+	clock := cfg.Clock
+	if clock == nil {
+		clock = wallClock{}
+	}
 	return &Scaler{
 		abort:      abort,
 		aborted:    aborted,
@@ -180,9 +198,11 @@ func NewScaler(cfg ScalerConfig) *Scaler {
 		survivors:  cfg.Survivors,
 		vet:        cfg.Vet,
 		admit:      cfg.Admit,
+		waker:      cfg.Wake,
+		clock:      clock,
 		names:      newName,
 		runners:    map[string]runnerState{},
-		waits:      map[string]waiter{},
+		parked:     map[string]context.CancelFunc{},
 	}
 }
 
@@ -199,10 +219,9 @@ func (s *Scaler) countLocked(states ...runnerState) int {
 	return n
 }
 
-// activeLocked counts the runners that can still take a job, those waiting
-// for a permit included. s.mu is held.
+// activeLocked counts the runners that can still take a job. s.mu is held.
 func (s *Scaler) activeLocked() int {
-	return s.countLocked(stateWaiting, stateStarting, stateIdle, stateBusy)
+	return s.countLocked(stateStarting, stateIdle, stateBusy)
 }
 
 // Desired brings the scale set towards count runners. While draining it adds
@@ -218,12 +237,12 @@ func (s *Scaler) activeLocked() int {
 //
 // A start that fails ends this call's starts and is retried on the next.
 //
-// While Admit is budgeted each new runner waits for its permit in a goroutine
-// of its own and starts from there; this call does not wait for it, and the
-// starts are bounded by the count alone, which counts the waiting runners.
-func (s *Scaler) Desired(ctx context.Context, count int) (int, error) {
+// While Admit is budgeted each new runner is launched parked; this call never
+// waits for coreslot. queued are the GitHub queue times of the jobs this
+// call's message assigned, one per new runner, oldest first.
+func (s *Scaler) Desired(ctx context.Context, count int, queued ...time.Time) (int, error) {
 	// Budgeted may stat a file: once per call, never under s.mu.
-	budgeted := s.admit != nil && s.admit.Budgeted()
+	park := s.admit != nil && s.admit.Budgeted()
 	// A survivor's job is vetted too: an idle survivor could take any job
 	// the count holds.
 	refused := count > 0 && !s.vetted(ctx)
@@ -240,17 +259,17 @@ func (s *Scaler) Desired(ctx context.Context, count int) (int, error) {
 	}
 	// need is fixed up front, so a runner that dies while it starts is not
 	// replaced within the same call.
-	for range max(need, 0) {
-		name, wait, ok := s.reserve(ctx, count, budgeted)
-		if !ok {
+	for i := range max(need, 0) {
+		name, ok := s.reserve(ctx, count)
+		if !ok || !s.launch(ctx, name, park) {
 			break
 		}
-		if wait != nil {
-			go s.admitThenLaunch(ctx, wait, name)
-			continue
-		}
-		if !s.launch(ctx, name) {
-			break
+		if park {
+			var q time.Time
+			if i < len(queued) {
+				q = queued[i]
+			}
+			s.park(name, q)
 		}
 	}
 	s.reap(ctx, count)
@@ -276,94 +295,117 @@ func (s *Scaler) vetted(ctx context.Context) bool {
 }
 
 // reserve names a new runner, takes a slot for it and records it starting,
-// if the scale set is below its target. With budgeted it records the runner
-// waiting instead and returns the context its Bind waits under: free of the
-// caller's cancellation, ended by a withdrawal or by Abort.
-func (s *Scaler) reserve(ctx context.Context, count int, budgeted bool) (string, context.Context, bool) {
+// if the scale set is below its target.
+func (s *Scaler) reserve(ctx context.Context, count int) (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if ctx.Err() != nil {
-		return "", nil, false
+		return "", false
 	}
 	if s.draining || s.activeLocked() >= min(s.slots.Cap(), count) {
-		return "", nil, false
+		return "", false
 	}
 	name, err := s.names()
 	if err != nil {
 		s.log.Error("naming a runner", slog.String("error", err.Error()))
-		return "", nil, false
+		return "", false
 	}
 	if _, taken := s.runners[name]; taken {
-		return "", nil, false
+		return "", false
 	}
 	if !s.slots.TryAcquire() {
-		return "", nil, false
+		return "", false
 	}
-	if !budgeted {
-		s.runners[name] = stateStarting
-		return name, nil, true
-	}
-	wait, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	stop := context.AfterFunc(s.abort, cancel)
-	s.seq++
-	s.waits[name] = waiter{seq: s.seq, cancel: func() {
-		stop()
-		cancel()
-	}}
-	s.runners[name] = stateWaiting
-	s.wg.Add(1)
-	return name, wait, true
+	s.runners[name] = stateStarting
+	return name, true
 }
 
-// admitThenLaunch is a waiting runner's goroutine: the vet, so that a refusal
-// spends no admission, then the wait for the permit, then the launch, unless
-// the runner was withdrawn meanwhile. The vet and the launch run under ctx
-// stripped of its cancellation: the caller returned long ago.
-func (s *Scaler) admitThenLaunch(ctx context.Context, wait context.Context, name string) {
-	defer s.wg.Done()
-	ctx = context.WithoutCancel(ctx)
-	if !s.vetted(ctx) {
-		s.release(name, false)
-		return
-	}
-	if !s.admit.Bind(wait, name) {
-		s.log.Info("the runner's permit was withdrawn", slog.String("runner", name))
-		s.release(name, false)
-		return
-	}
+// park runs a parked runner's Bind beside it, under the runner's own
+// context, and wakes the runner once Bind says so. A Bind that returns false
+// while the runner lives has given up: the runner is stopped, never woken.
+func (s *Scaler) park(name string, queued time.Time) {
 	s.mu.Lock()
-	st, ok := s.runners[name]
-	if st == stateWaiting {
-		s.runners[name] = stateStarting
+	defer s.mu.Unlock()
+	if _, ok := s.runners[name]; !ok {
+		return // it exited already
 	}
-	if w, waiting := s.waits[name]; waiting {
-		w.cancel()
-		delete(s.waits, name)
+	ctx, cancel := context.WithCancel(s.abort)
+	s.parked[name] = cancel
+	s.wg.Go(func() {
+		defer cancel()
+		switch {
+		case s.admit.Bind(ctx, name, queued):
+			s.wake(ctx, name)
+		case ctx.Err() == nil:
+			s.stop(name, "coreslot did not admit the parked runner in time; stopping it")
+		}
+	})
+}
+
+// wake writes the runner's marker, retrying every wakeRetry until a call
+// succeeds or the runner ends; past wakeGiveUp it stops the runner.
+func (s *Scaler) wake(ctx context.Context, name string) {
+	began := s.clock.Now()
+	for {
+		call, cancel := context.WithTimeout(ctx, wakeTimeout)
+		err := s.waker.Wake(call, name)
+		cancel()
+		switch {
+		case err == nil || ctx.Err() != nil:
+			return
+		case s.clock.Now().Sub(began) >= wakeGiveUp:
+			s.stop(name, "waking the parked runner kept failing; stopping it")
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.clock.After(wakeRetry):
+		}
 	}
-	s.mu.Unlock()
-	switch {
-	case !ok:
-		// Forgotten while it waited: nothing releases it again.
-		s.admit.Unbind(name)
-		return
-	case st != stateWaiting:
-		// Withdrawn while the admission came: release unbinds it.
-		s.release(name, false)
-		return
+}
+
+// stop removes a parked runner's container or VM, retrying every wakeRetry
+// while the runner is held and the scaler neither drains nor aborts, then
+// releases it (its slot and its hold) whatever the removal did.
+func (s *Scaler) stop(name, why string) {
+	s.log.Warn(why, slog.String("runner", name))
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), reapTimeout)
+		err := RemoveContainer(ctx, s.docker, name)
+		cancel()
+		if err == nil || !s.stillStopping(name) {
+			break
+		}
+		s.log.Warn("removing a parked runner", slog.String("runner", name), slog.String("error", err.Error()))
+		select {
+		case <-s.abort.Done():
+		case <-s.clock.After(wakeRetry):
+			continue
+		}
+		break
 	}
-	s.launch(ctx, name)
+	s.release(name, false)
+}
+
+// stillStopping reports whether a failed stop of name should try again.
+func (s *Scaler) stillStopping(name string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, held := s.runners[name]
+	return held && !s.draining && s.abort.Err() == nil
 }
 
 // launch mints the runner's JIT configuration and starts its container,
-// within launchTimeout. A runner Vet refuses is released without a mint. On
+// parked if park, within launchTimeout. A runner Vet refuses is released without a mint. On
 // failure it unregisters the runner if its configuration was minted, then
 // releases its slot through Exited. A Drain that lands while the configuration
 // is minted is honoured the same way: the runner is unregistered and released
 // instead of started.
-func (s *Scaler) launch(ctx context.Context, name string) bool {
+func (s *Scaler) launch(ctx context.Context, name string, park bool) bool {
 	ctx, cancel := s.bounded(ctx, launchTimeout)
 	defer cancel()
-	minted, err := s.startRunner(ctx, name)
+	minted, err := s.startRunner(ctx, name, park)
 	if err != nil {
 		drained := errors.Is(err, errDrained)
 		switch {
@@ -403,7 +445,7 @@ var ErrRefused = errors.New("refused the runner")
 
 // startRunner reports whether the JIT configuration was minted, which
 // registers the runner on GitHub, and any error.
-func (s *Scaler) startRunner(ctx context.Context, name string) (minted bool, err error) {
+func (s *Scaler) startRunner(ctx context.Context, name string, park bool) (minted bool, err error) {
 	if s.vet != nil {
 		if err := s.vet(ctx); err != nil {
 			return false, fmt.Errorf("%w: %w", ErrRefused, err)
@@ -427,7 +469,7 @@ func (s *Scaler) startRunner(ctx context.Context, name string) (minted bool, err
 	if draining {
 		return true, errDrained
 	}
-	return true, s.start(ctx, name, cfg.EncodedJITConfig)
+	return true, s.start(ctx, name, cfg.EncodedJITConfig, park)
 }
 
 // forget unregisters a runner that never started, so no unused registration
@@ -469,7 +511,6 @@ func (s *Scaler) unregister(ctx context.Context, name string) error {
 // leaves the runner idle for the next call.
 func (s *Scaler) reap(ctx context.Context, count int) {
 	s.mu.Lock()
-	s.withdrawLocked(count)
 	excess := min(s.countLocked(stateStarting, stateIdle), s.activeLocked()-count)
 	var victims []string
 	for name, st := range s.runners {
@@ -485,28 +526,6 @@ func (s *Scaler) reap(ctx context.Context, count int) {
 
 	for _, name := range victims {
 		s.reapOne(ctx, name)
-	}
-}
-
-// withdrawLocked withdraws the newest waiting runners until the active ones
-// are within count. A withdrawn runner no longer counts, so a later call does
-// not withdraw a second one for the same drop; its goroutine releases its
-// slot once its Bind returns. s.mu is held.
-func (s *Scaler) withdrawLocked(count int) {
-	for s.activeLocked() > count {
-		newest, best := "", uint64(0)
-		for name, w := range s.waits {
-			if s.runners[name] == stateWaiting && w.seq > best {
-				newest, best = name, w.seq
-			}
-		}
-		if newest == "" {
-			return
-		}
-		s.runners[newest] = stateWithdrawn
-		s.waits[newest].cancel()
-		delete(s.waits, newest)
-		s.log.Info("withdrawing a runner waiting for its permit", slog.String("runner", newest))
 	}
 }
 
@@ -587,12 +606,17 @@ func (s *Scaler) Started(name string) {
 	}
 }
 
-// Completed clears a runner's busy mark. The runner keeps its slot until its
-// container exits. An unknown or empty name is logged and ignored.
+// Completed clears a runner's busy mark and ends a parked runner's context:
+// a request still waiting is withdrawn. The runner keeps its slot, and any
+// hold, until its container exits. An unknown or empty name is logged and
+// ignored.
 func (s *Scaler) Completed(name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.noJob = 0
+	if cancel, ok := s.parked[name]; ok {
+		cancel()
+	}
 	st, ok := s.runners[name]
 	switch {
 	case !ok:
@@ -628,9 +652,9 @@ func (s *Scaler) release(name string, failedStart bool) {
 		s.noJob++
 	}
 	delete(s.runners, name)
-	if w, ok := s.waits[name]; ok {
-		w.cancel()
-		delete(s.waits, name)
+	if cancel, ok := s.parked[name]; ok {
+		cancel()
+		delete(s.parked, name)
 	}
 	if st == stateBusy {
 		s.slots.SetBusy(-1)
@@ -664,9 +688,9 @@ func (s *Scaler) ResetNoJobExits() {
 // its runner, within forgetTimeout. Abort never blocks.
 func (s *Scaler) Abort() { s.aborted() }
 
-// Wait returns once every goroutine waiting for a permit, and the launch it
-// went on to, has ended. After Abort each Bind returns at once and each launch
-// is bounded by launchTimeout, so Wait is too.
+// Wait returns once every parked runner's goroutine has ended. After Abort
+// each Bind returns at once and each wake ends, so Wait is bounded by one
+// wake call and, for a runner stopped, one removal.
 func (s *Scaler) Wait() { s.wg.Wait() }
 
 // Drain stops new starts: Desired starts nothing from now on, and a start
@@ -689,17 +713,16 @@ func (s *Scaler) SetScaleSetID(id int) {
 	s.scaleSetID = id
 }
 
-// Idle is the number of runners started, or starting (waiting for a permit
-// included), that have not reported a job.
+// Idle is the number of runners started, or starting, that have not reported
+// a job.
 func (s *Scaler) Idle() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.countLocked(stateWaiting, stateStarting, stateIdle)
+	return s.countLocked(stateStarting, stateIdle)
 }
 
 // HeldRunner is one runner a Scaler holds a slot for. Starting is true while
-// its container may not exist yet: it is starting, or waiting for its permit,
-// or withdrawn from that wait.
+// its container may not exist yet.
 type HeldRunner struct {
 	Name     string
 	Starting bool
@@ -713,8 +736,7 @@ func (s *Scaler) Held() []HeldRunner {
 	defer s.mu.Unlock()
 	out := make([]HeldRunner, 0, len(s.runners))
 	for name, st := range s.runners {
-		starting := st == stateStarting || st == stateWaiting || st == stateWithdrawn
-		out = append(out, HeldRunner{Name: name, Starting: starting})
+		out = append(out, HeldRunner{Name: name, Starting: st == stateStarting})
 	}
 	slices.SortFunc(out, func(a, b HeldRunner) int { return strings.Compare(a.Name, b.Name) })
 	return out

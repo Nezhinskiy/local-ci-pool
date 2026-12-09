@@ -315,11 +315,11 @@ func (b *Backend) diskOK() error {
 	return nil
 }
 
-// Launch clones identity's base for runner and boots the clone, then starts the runner with jit on stdin
-// and returns, before the runner has registered. done is called once the runner has exited, or its
+// Launch clones identity's base for runner and boots the clone, then starts the runner with jit on stdin,
+// and the line park after it when park is set, and returns, before the runner has registered. done is called once the runner has exited, or its
 // deadline passed, and its clone is deleted: with nil on a clean exit, else the runner's error joined with
 // any delete error.
-func (b *Backend) Launch(ctx context.Context, identity, runner, jit string, done func(error)) error {
+func (b *Backend) Launch(ctx context.Context, identity, runner, jit string, park bool, done func(error)) error {
 	if strings.ContainsAny(jit, "\n\r") || jit == "" {
 		return errors.New("the JIT configuration must be one non-empty line")
 	}
@@ -342,11 +342,15 @@ func (b *Backend) Launch(ctx context.Context, identity, runner, jit string, done
 			return fmt.Errorf("starting docker VM %s: %w", job, err)
 		}
 	}
+	stdin := jit + "\n"
+	if park {
+		stdin += "park\n"
+	}
 	// The job outlives the launch's context, but not its own deadline.
 	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), or(b.JobTimeout, DefaultJobTimeout))
 	go func() {
 		defer cancel()
-		_, err := b.Lima.Run(runCtx, strings.NewReader(jit+"\n"),
+		_, err := b.Lima.Run(runCtx, strings.NewReader(stdin),
 			"shell", job, "--", "sudo", "-u", RunnerUser, "-H", TreeDir+"/entrypoint.sh")
 		if runCtx.Err() != nil { // a killed process reports "signal: killed", not the deadline
 			err = errors.Join(err, runCtx.Err())
@@ -362,6 +366,18 @@ func (b *Backend) Launch(ctx context.Context, identity, runner, jit string, done
 		}
 		done(errors.Join(err, delErr))
 	}()
+	return nil
+}
+
+// Wake lets a parked runner go: it runs park.sh --wake from the tree as the runner user in runner's clone.
+func (b *Backend) Wake(ctx context.Context, runner string) error {
+	job, err := b.JobName(runner)
+	if err != nil {
+		return err
+	}
+	if _, err := b.Lima.Run(ctx, nil, "shell", job, "--", "sudo", "-u", RunnerUser, "-H", TreeDir+"/park.sh", "--wake"); err != nil {
+		return errors.New("waking the parked runner in its docker VM failed") // without the VM's output
+	}
 	return nil
 }
 

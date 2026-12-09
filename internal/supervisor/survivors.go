@@ -3,6 +3,7 @@ package supervisor
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/moby/moby/api/types/container"
 
@@ -51,6 +52,9 @@ func (s *Supervisor) sweep(ctx context.Context) error {
 			// A survivor of an older pool names no project: it counts for
 			// none.
 			s.keepSurvivor(name, c.Labels[runner.LabelProject])
+			if c.Labels[runner.LabelPark] == "1" {
+				s.wakeSurvivor(ctx, c.ID, name)
+			}
 			continue
 		}
 		rctx, cancel := context.WithTimeout(ctx, callTimeout)
@@ -63,6 +67,18 @@ func (s *Supervisor) sweep(ctx context.Context) error {
 		s.log.Info("removed an orphaned runner container", "runner", name)
 	}
 	return nil
+}
+
+// wakeSurvivor lets a survivor launched parked go, once, without a retry: its
+// request went with the previous pool, so it runs without the budget.
+func (s *Supervisor) wakeSurvivor(ctx context.Context, id, name string) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := (runner.ContainerWaker{Docker: s.deps.Docker}).Wake(ctx, id); err != nil {
+		s.log.Warn("waking a parked runner of the previous run", "runner", name, "error", err.Error())
+		return
+	}
+	s.log.Info("woke a parked runner of the previous run; it runs without the memory budget", "runner", name)
 }
 
 // sweepable reports whether a container in state st has no job to finish.

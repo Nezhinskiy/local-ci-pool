@@ -240,7 +240,7 @@ func TestProjectStartLabelsTheContainer(t *testing.T) {
 	pr := h.sup.projects[alphaRepo]
 	h.sup.mu.Unlock()
 	const name = "local-ci-zzzzzzzzzzzz"
-	if err := pr.start(context.Background(), name, "jit"); err != nil {
+	if err := pr.start(context.Background(), name, "jit", false); err != nil {
 		t.Fatal(err)
 	}
 	if got := h.docker.labelsOf(name); got[runner.LabelProject] != "alpha" {

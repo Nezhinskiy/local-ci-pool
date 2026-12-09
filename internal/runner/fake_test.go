@@ -300,6 +300,7 @@ type fakeStarter struct {
 	mu      sync.Mutex
 	names   []string
 	jits    map[string]string
+	parks   map[string]bool
 	err     error
 	onStart func(name string)
 	// hangs makes a start wait for its context, like a stuck daemon.
@@ -309,14 +310,14 @@ type fakeStarter struct {
 	block chan struct{}
 }
 
-func (s *fakeStarter) start(ctx context.Context, name, jit string) error {
+func (s *fakeStarter) start(ctx context.Context, name, jit string, park bool) error {
 	s.mu.Lock()
 	hook := s.onStart
 	if s.jits == nil {
-		s.jits = map[string]string{}
+		s.jits, s.parks = map[string]string{}, map[string]bool{}
 	}
 	s.names = append(s.names, name)
-	s.jits[name] = jit
+	s.jits[name], s.parks[name] = jit, park
 	err := s.err
 	hangs := s.hangs
 	block := s.block

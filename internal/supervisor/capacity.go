@@ -1,6 +1,13 @@
 package supervisor
 
-import "context"
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/Nezhinskiy/local-ci-pool/internal/admit"
+	"github.com/Nezhinskiy/local-ci-pool/internal/runner"
+)
 
 // Each project's listener advertises a capacity to GitHub with every message
 // request (the scale set's maximum runners), and GitHub assigns the scale set
@@ -23,8 +30,59 @@ func (s *Supervisor) requestCapacity() {
 	}
 }
 
-// Wake receives once the free container slots have crossed 0, either way, so
-// the heartbeat tells the other Macs soon (heartbeat.Config.Wake).
+// admitsEvery is how often readAdmits reads coreslot; admitsFresh how long a
+// value read counts.
+const admitsEvery, admitsFresh = 15 * time.Second, 60 * time.Second
+
+// readAdmits reads coreslot's mem.admits_mib every admitsEvery until life
+// ends, and asks capacities to look again. A coreslot too old for it latches
+// every gate and drops the value; any other failed read keeps the last value,
+// which counts until it is admitsFresh old.
+func (s *Supervisor) readAdmits(life context.Context) {
+	for {
+		mib, err := admit.AdmitsMiB(life, s.deps.Coreslot)
+		s.mu.Lock()
+		switch {
+		case err == nil:
+			s.admitsMiB, s.admitsAt = mib, s.deps.Clock.Now()
+		case errors.Is(err, admit.ErrTooOld):
+			s.admitsAt = time.Time{}
+		}
+		prs := s.projectList()
+		s.mu.Unlock()
+		for _, pr := range prs {
+			pr.mu.Lock()
+			g := pr.gate
+			pr.mu.Unlock()
+			if g != nil && errors.Is(err, admit.ErrTooOld) {
+				g.TooOld(err)
+			}
+		}
+		s.requestCapacity()
+		select {
+		case <-life.Done():
+			return
+		case <-s.deps.Clock.After(admitsEvery):
+		}
+	}
+}
+
+// free is the container slots a job could take now: the free slots, and no
+// more than coreslot's admits_mib holds a container's share of while it is
+// fresh. Without one it is the free slots, as on a Mac without coreslot.
+func (s *Supervisor) free(slots *runner.Slots) int {
+	n, per := slots.Free(), s.memoryPerJob()>>20
+	s.mu.Lock()
+	mib, at := s.admitsMiB, s.admitsAt
+	s.mu.Unlock()
+	if !at.IsZero() && s.deps.Clock.Now().Sub(at) < admitsFresh && per > 0 {
+		n = min(n, int(mib/per))
+	}
+	return n
+}
+
+// Wake receives once the free container slots (free) have crossed 0, either
+// way, so the heartbeat tells the other Macs soon (heartbeat.Config.Wake).
 func (s *Supervisor) Wake() <-chan struct{} { return s.wake }
 
 // capacities advertises every project's capacity on each request, until life
@@ -34,14 +92,14 @@ func (s *Supervisor) capacities(life context.Context) {
 	s.mu.Lock()
 	slots := s.slots
 	s.mu.Unlock()
-	free := slots.Free() > 0
+	free := s.free(slots) > 0
 	for {
 		select {
 		case <-life.Done():
 			return
 		case <-s.capacity:
 		}
-		if now := slots.Free() > 0; now != free {
+		if now := s.free(slots) > 0; now != free {
 			free = now
 			select {
 			case s.wake <- struct{}{}:

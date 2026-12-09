@@ -13,11 +13,6 @@ import (
 	"time"
 )
 
-func TestMain(m *testing.M) {
-	pollEvery = time.Millisecond
-	os.Exit(m.Run())
-}
-
 // fakeProc is one request. The test admits it, ends it with a status, or lets
 // it hang.
 type fakeProc struct {
@@ -128,17 +123,12 @@ func (c *fakeClock) now() time.Time {
 	return c.t
 }
 
-func (c *fakeClock) advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.t = c.t.Add(d)
-}
-
 type rig struct {
 	gate     *Gate
 	coreslot *fakeCoreslot
 	clock    *fakeClock
 	path     string
+	giveUp   chan time.Time // every Bind's GiveUp timer
 }
 
 // newRig builds a gate whose coreslot is a file in a temporary directory.
@@ -148,7 +138,7 @@ func newRig(t *testing.T) *rig {
 	if err := os.WriteFile(path, []byte("v1"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	r := &rig{coreslot: newFakeCoreslot(), clock: &fakeClock{t: time.Unix(1_800_000_000, 0)}, path: path}
+	r := &rig{coreslot: newFakeCoreslot(), clock: &fakeClock{t: time.Unix(1_800_000_000, 0)}, path: path, giveUp: make(chan time.Time)}
 	r.gate = New(Config{
 		Coreslot: path,
 		Label:    "alpha:docker-vm",
@@ -157,6 +147,12 @@ func newRig(t *testing.T) *rig {
 		Env:      []string{"DOCKER_HOST=unix:///x/pool/docker.sock"},
 		Start:    r.coreslot.start,
 		Clock:    r.clock.now,
+		After: func(d time.Duration) <-chan time.Time {
+			if d != GiveUp {
+				panic(d)
+			}
+			return r.giveUp
+		},
 	})
 	return r
 }
@@ -164,7 +160,7 @@ func newRig(t *testing.T) *rig {
 // bind runs Bind in the background; its answer arrives on the channel.
 func (r *rig) bind(ctx context.Context, runner string) <-chan bool {
 	out := make(chan bool, 1)
-	go func() { out <- r.gate.Bind(ctx, runner) }()
+	go func() { out <- r.gate.Bind(ctx, runner, time.Time{}) }()
 	return out
 }
 
@@ -199,20 +195,28 @@ func eventually(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-func TestBindRequestArgs(t *testing.T) {
+// A request carries the job's age at GitHub, so it waits in coreslot's order
+// as if it had queued there then; a runner with no queue time carries none.
+// Neither has a timeout. Mutation: the age counted from Bind's own time
+// (now - now) gives 0.
+func TestBindCarriesTheJobQueueTime(t *testing.T) {
 	r := newRig(t)
 	r.coreslot.AutoAdmit = true
-	if !r.gate.Bind(context.Background(), "r1") {
-		t.Fatal("Bind = false")
+	for _, queued := range []time.Time{r.clock.now().Add(-90 * time.Second), {}} {
+		if !r.gate.Bind(context.Background(), "r1", queued) {
+			t.Fatal("Bind = false")
+		}
 	}
-	p := r.coreslot.procs[0]
-	want := []string{"run", "--restart=no", "--label", "alpha:docker-vm", "--mem", "6G",
-		"--timeout", "4m", "--on-timeout", "run", "--", "/x/pool", "hold"}
-	if p.path != r.path || !slices.Equal(p.args, want) {
-		t.Fatalf("started %s %q, want %s %q", p.path, p.args, r.path, want)
+	age := []string{"--age", "90000"}
+	for i, p := range r.coreslot.procs {
+		want := slices.Concat([]string{"run", "--restart=no", "--label", "alpha:docker-vm", "--mem", "6G"}, age, []string{"--", "/x/pool", "hold"})
+		if p.path != r.path || !slices.Equal(p.args, want) {
+			t.Fatalf("request %d: %s %q, want %s %q", i, p.path, p.args, r.path, want)
+		}
+		age = nil
 	}
-	if !slices.Equal(p.env, []string{"DOCKER_HOST=unix:///x/pool/docker.sock"}) {
-		t.Fatalf("env %q", p.env)
+	if !slices.Equal(r.coreslot.procs[0].env, []string{"DOCKER_HOST=unix:///x/pool/docker.sock"}) {
+		t.Fatalf("env %q", r.coreslot.procs[0].env)
 	}
 }
 
@@ -223,8 +227,8 @@ func TestBindWaitsForAdmission(t *testing.T) {
 	got := r.bind(context.Background(), "r1")
 	p := r.coreslot.next(t)
 	stillWaiting(t, got)
-	if h := r.gate.Health(); h.State != "waiting" || h.Waiting != 1 {
-		t.Fatalf("health while waiting = %+v", h)
+	if h := r.gate.Health(); h.State != "parked" || h.Parked != 1 {
+		t.Fatalf("health while parked = %+v", h)
 	}
 	p.admit(Grant{Hold: "h-1", DockerHost: "unix:///x/d.sock"})
 	if !answer(t, got) {
@@ -269,41 +273,63 @@ func TestLateAdmissionIsClosed(t *testing.T) {
 	if _, ok := r.gate.Grant("r1"); ok {
 		t.Fatal("a late admission is held")
 	}
-	if h := r.gate.Health(); h.Held != 0 || h.Waiting != 0 {
-		t.Fatalf("health = %+v, want nothing held or waiting", h)
+	if h := r.gate.Health(); h.Held != 0 || h.Parked != 0 {
+		t.Fatalf("health = %+v, want nothing held or parked", h)
 	}
 }
 
-// Mutation: Stop only refusing later Binds (not waking the waiting ones)
-// turns it red.
-func TestStopWithdrawsWaiters(t *testing.T) {
+// Stop wakes every parked runner and withdraws its request; a later Bind
+// starts no request and wakes its runner at once. Mutation: Stop only
+// refusing later Binds (not waking the parked ones) turns it red.
+func TestStopWakesParkedRunners(t *testing.T) {
 	r := newRig(t)
 	a := r.bind(context.Background(), "r1")
 	pa := r.coreslot.next(t)
 	b := r.bind(context.Background(), "r2")
 	pb := r.coreslot.next(t)
 	r.gate.Stop()
-	if answer(t, a) || answer(t, b) {
-		t.Fatal("a waiting Bind returned true after Stop")
+	if !answer(t, a) || !answer(t, b) || !answer(t, r.bind(context.Background(), "r3")) {
+		t.Fatal("a parked Bind returned false after Stop")
 	}
 	for _, p := range []*fakeProc{pa, pb} {
 		if w, _ := p.counts(); w != 1 {
 			t.Fatalf("withdrawn %d times, want 1", w)
 		}
 	}
+	if n := r.coreslot.starts(); n != 2 {
+		t.Fatalf("%d requests, want none after Stop", n)
+	}
 }
 
-// Mutation: starting a child after Stop (dropping the stopped check before
-// Start) turns it red.
-func TestStopRefusesLaterBinds(t *testing.T) {
+// A latch while a runner is parked (coreslot found too old by its status)
+// withdraws its request and wakes it. Mutation: a latch that only flags the
+// gate leaves the Bind waiting.
+func TestLatchWakesParkedRunners(t *testing.T) {
 	r := newRig(t)
-	r.coreslot.AutoAdmit = true
-	r.gate.Stop()
-	if r.gate.Bind(context.Background(), "r1") {
-		t.Fatal("Bind = true after Stop")
+	got := r.bind(context.Background(), "r1")
+	p := r.coreslot.next(t)
+	r.gate.TooOld(ErrTooOld)
+	if !answer(t, got) || r.gate.Budgeted() {
+		t.Fatal("a parked Bind not woken by the latch")
 	}
-	if n := r.coreslot.starts(); n != 0 {
-		t.Fatalf("%d requests started after Stop, want 0", n)
+	if w, _ := p.counts(); w != 1 {
+		t.Fatalf("withdrawn %d times, want 1", w)
+	}
+}
+
+// A request parked for GiveUp is withdrawn and Bind returns false: the runner
+// is stopped, never woken.
+func TestGiveUpWithdrawsTheRequest(t *testing.T) {
+	r := newRig(t)
+	got := r.bind(context.Background(), "r1")
+	p := r.coreslot.next(t)
+	stillWaiting(t, got)
+	r.giveUp <- time.Time{}
+	if answer(t, got) {
+		t.Fatal("Bind = true at the give-up")
+	}
+	if w, _ := p.counts(); w != 1 || !r.gate.Budgeted() {
+		t.Fatalf("withdrawn %d times, budgeted %v; want 1, true", w, r.gate.Budgeted())
 	}
 }
 
@@ -333,11 +359,18 @@ func TestUnbudgetedGrantIsNoLatch(t *testing.T) {
 	}
 }
 
-// Mutation: returning false for a request that ended before its admission
-// (which strands an assigned job) turns it red.
+// A request that ends before its admission, 70 (coreslot failed) or 75 (the
+// owner cancelled its ticket), wakes its runner without the budget.
+// Mutation: returning false for it (which leaves the job parked) turns it red.
 func TestFailedRequestRunsUnbudgeted(t *testing.T) {
 	r := newRig(t)
-	got := r.bind(context.Background(), "r1")
+	got := r.bind(context.Background(), "r0")
+	r.coreslot.next(t).end(75)
+	if !answer(t, got) {
+		t.Fatal("Bind = false after the request exited 75")
+	}
+	r.gate.Unbind("r0")
+	got = r.bind(context.Background(), "r1")
 	r.coreslot.next(t).end(70)
 	if !answer(t, got) {
 		t.Fatal("Bind = false after the request exited 70")
@@ -391,7 +424,7 @@ func TestStartFailureIsUnbudgeted(t *testing.T) {
 	} {
 		r := newRig(t)
 		r.coreslot.err = c.err
-		if !r.gate.Bind(context.Background(), "r1") {
+		if !answer(t, r.bind(context.Background(), "r1")) {
 			t.Fatalf("Bind = false after the start error %v", c.err)
 		}
 		if r.gate.Budgeted() {
@@ -428,34 +461,8 @@ func TestLatchClearsOnNewBinary(t *testing.T) {
 	if none.Budgeted() || none.Health().Reason != ReasonNotInstalled {
 		t.Fatalf("no coreslot: budgeted %v, health %+v", none.Budgeted(), none.Health())
 	}
-	if !none.Bind(context.Background(), "r3") || r.coreslot.starts() != 2 {
+	if !none.Bind(context.Background(), "r3", time.Time{}) || r.coreslot.starts() != 2 {
 		t.Fatalf("no coreslot: Bind started a request (%d)", r.coreslot.starts())
-	}
-}
-
-// Mutation: returning false when coreslot does not answer (which strands the
-// job) turns it red.
-func TestNoAnswerRunsUnbudgeted(t *testing.T) {
-	r := newRig(t)
-	got := r.bind(context.Background(), "r1")
-	p := r.coreslot.next(t)
-	r.clock.advance(Timeout + answerSlack - time.Second)
-	stillWaiting(t, got)
-	if h := r.gate.Health(); h.OldestWaitS != int((Timeout + answerSlack - time.Second).Seconds()) {
-		t.Fatalf("oldest wait %ds", h.OldestWaitS)
-	}
-	r.clock.advance(time.Second)
-	if !answer(t, got) {
-		t.Fatal("Bind = false after no answer")
-	}
-	if w, _ := p.counts(); w != 1 {
-		t.Fatalf("withdrawn %d times, want 1", w)
-	}
-	if !r.gate.Budgeted() {
-		t.Fatal("no answer latched the gate")
-	}
-	if h := r.gate.Health(); h.Unbudgeted != 1 || h.LastUnbudgeted != ReasonNoAnswer {
-		t.Fatalf("health = %+v, want 1 unbudgeted, %s", h, ReasonNoAnswer)
 	}
 }
 
@@ -501,6 +508,8 @@ func TestHoldLostAfterBind(t *testing.T) {
 	}
 }
 
+// Stop and Close with one parked and two held runners: the parked one's
+// request withdrawn and its runner woken, the holds closed.
 func TestCloseUnbindsAll(t *testing.T) {
 	r := newRig(t)
 	var procs []*fakeProc
@@ -514,8 +523,8 @@ func TestCloseUnbindsAll(t *testing.T) {
 	waiting := r.bind(context.Background(), "r3")
 	w := r.coreslot.next(t)
 	r.gate.Close()
-	if answer(t, waiting) {
-		t.Fatal("a waiting Bind = true after Close")
+	if !answer(t, waiting) {
+		t.Fatal("a parked Bind = false after Close")
 	}
 	if n, _ := w.counts(); n != 1 {
 		t.Fatalf("the waiter was withdrawn %d times, want 1", n)
@@ -543,15 +552,14 @@ func TestHealthPrecedence(t *testing.T) {
 	}
 	waiting := r.bind(context.Background(), "r2")
 	w := r.coreslot.next(t)
-	r.clock.advance(5 * time.Second)
-	if h := r.gate.Health(); h.State != "waiting" || h.OldestWaitS != 5 || h.Held != 1 || h.Waiting != 1 {
-		t.Fatalf("health = %+v, want waiting for 5s beside one held", h)
+	if h := r.gate.Health(); h.State != "parked" || h.Held != 1 || h.Parked != 1 {
+		t.Fatalf("health = %+v, want one parked beside one held", h)
 	}
 	latched := r.bind(context.Background(), "r3")
 	r.coreslot.next(t).end(64)
 	answer(t, latched)
 	if h := r.gate.Health(); h.State != "unbudgeted" || h.Reason != ReasonTooOld {
-		t.Fatalf("health = %+v, want unbudgeted over waiting", h)
+		t.Fatalf("health = %+v, want unbudgeted over parked", h)
 	}
 	w.admit(Grant{Hold: "h"})
 	answer(t, waiting)
@@ -609,5 +617,62 @@ func TestStartProcReadsTheLine(t *testing.T) {
 	}
 	if s := <-p.Done(); s != 64 {
 		t.Fatalf("exit %d, want 64", s)
+	}
+}
+
+// fakeStatus writes a coreslot that prints body for `status --json`, after
+// sleeping when body is "sleep", and records each `cancel <id>`.
+func fakeStatus(t *testing.T, body string) (path, cancelled string) {
+	t.Helper()
+	dir := t.TempDir()
+	path, cancelled = filepath.Join(dir, "coreslot"), filepath.Join(dir, "cancelled")
+	if err := os.WriteFile(filepath.Join(dir, "status.json"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := fmt.Sprintf("#!/bin/sh\ncase \"$1 $2\" in\n'status --json') [ \"$(cat %[1]s/status.json)\" = sleep ] && exec sleep 5; cat %[1]s/status.json ;;\n'cancel '*) echo \"$2\" >> %[1]s/cancelled ;;\nesac\n", dir)
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path, cancelled
+}
+
+// Only a parsed mem object without admits_mib is a coreslot too old; a read
+// that times out, a null mem or a bad document is an error of its own.
+func TestAdmitsMiB(t *testing.T) {
+	defer func(d time.Duration) { statusTimeout = d }(statusTimeout)
+	statusTimeout = time.Second
+	for body, want := range map[string]string{
+		`{"mem":{"admits_mib":5120}}`: "5120 <nil>",
+		`{"mem":{"room_mib":9000}}`:   "too old",
+		`{"mem":null}`:                "error",
+		`not json`:                    "error",
+		"sleep":                       "error",
+	} {
+		path, _ := fakeStatus(t, body)
+		mib, err := AdmitsMiB(context.Background(), path)
+		got := fmt.Sprint(mib, " ", err)
+		switch {
+		case errors.Is(err, ErrTooOld):
+			got = "too old"
+		case err != nil:
+			got = "error"
+		}
+		if got != want {
+			t.Errorf("%s: %s, want %s", body, got, want)
+		}
+	}
+}
+
+// A new gate cancels, by id, once each, the waiting tickets of its label: a
+// previous pool's.
+func TestStartCancelsOrphanedRequests(t *testing.T) {
+	path, cancelled := fakeStatus(t, `{"tickets":[
+		{"id":"1-a","label":"alpha:docker-vm","state":"waiting"},
+		{"id":"2-b","label":"alpha:docker-vm","state":"dead"},
+		{"id":"3-c","label":"beta:docker-vm","state":"waiting"},
+		{"id":"4-d","label":"alpha:docker-vm","state":"waiting"}]}`)
+	New(Config{Coreslot: path, Label: "alpha:docker-vm"})
+	if b, _ := os.ReadFile(cancelled); string(b) != "1-a\n4-d\n" {
+		t.Fatalf("cancelled %q, want 1-a and 4-d", b)
 	}
 }

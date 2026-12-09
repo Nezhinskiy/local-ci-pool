@@ -342,16 +342,16 @@ func TestFetchHealthDoesNotFollowRedirects(t *testing.T) {
 	}
 }
 
-// A docker-class entry with a coreslot gate gets one line under it: the
-// runners waiting and held, the oldest wait, and the runners running without
-// the budget with the last reason; a gate that is off says why. /healthz
-// carries the gate as "coreslot" on that entry alone.
+// An entry with a coreslot gate gets one line under it: the runners parked
+// and held, and the runners running without the budget with the last reason;
+// a gate that is off says why. /healthz carries the gate as "coreslot" on
+// those entries alone.
 func TestStatusShowsCoreslot(t *testing.T) {
 	snap := statusFixture()
 	snap.Projects = []supervisor.ProjectHealth{
 		{Repo: "example/alpha", Healthy: true},
 		{Repo: "example/alpha", DockerClass: true, Healthy: true,
-			Coreslot: &admit.Health{State: "waiting", Waiting: 1, OldestWaitS: 42}},
+			Coreslot: &admit.Health{State: "parked", Parked: 2, Held: 3}},
 		{Repo: "example/beta", DockerClass: true, Healthy: true,
 			Coreslot: &admit.Health{State: "held", Held: 1, Unbudgeted: 1, LastUnbudgeted: "timeout"}},
 		{Repo: "example/gamma", DockerClass: true, Healthy: true,
@@ -360,8 +360,8 @@ func TestStatusShowsCoreslot(t *testing.T) {
 	svc, body := statusServices(http.StatusOK, snap, nil)
 	_, stdout, _ := do(t, svc, "status")
 	want := "  example/alpha           healthy\n" +
-		"  example/alpha (docker)  healthy\n    coreslot: waiting 1, held 0, oldest 42 s\n" +
-		"  example/beta (docker)   healthy\n    coreslot: waiting 0, held 1, unbudgeted 1 (timeout)\n" +
+		"  example/alpha (docker)  healthy\n    coreslot: parked 2, held 3\n" +
+		"  example/beta (docker)   healthy\n    coreslot: parked 0, held 1, unbudgeted 1 (timeout)\n" +
 		"  example/gamma (docker)  healthy\n    coreslot: unbudgeted (not-installed)\n"
 	if !strings.Contains(stdout, want) {
 		t.Fatalf("stdout lacks\n%s\ngot:\n%s", want, stdout)
@@ -377,9 +377,9 @@ func TestStatusShowsCoreslot(t *testing.T) {
 		t.Errorf("the container class's entry carries coreslot: %s", body)
 	}
 	for i, want := range []string{
-		`{"state":"waiting","waiting":1,"held":0,"unbudgeted":0,"oldest_wait_s":42}`,
-		`{"state":"held","waiting":0,"held":1,"unbudgeted":1,"last_unbudgeted":"timeout","oldest_wait_s":0}`,
-		`{"state":"unbudgeted","reason":"not-installed","waiting":0,"held":0,"unbudgeted":0,"oldest_wait_s":0}`,
+		`{"state":"parked","parked":2,"held":3,"unbudgeted":0}`,
+		`{"state":"held","parked":0,"held":1,"unbudgeted":1,"last_unbudgeted":"timeout"}`,
+		`{"state":"unbudgeted","reason":"not-installed","parked":0,"held":0,"unbudgeted":0}`,
 	} {
 		if got := string(back.Projects[i+1]["coreslot"]); got != want {
 			t.Errorf("project %d: coreslot %s, want %s", i+1, got, want)

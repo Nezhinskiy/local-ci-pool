@@ -42,6 +42,7 @@ const (
 
 	labelRunnerSHA     = "local-ci-pool.runner-sha256"
 	labelEntrypointSHA = "local-ci-pool.entrypoint-sha256"
+	labelParkSHA       = "local-ci-pool.park-sha256"
 	dockerfileName     = "Dockerfile.local-ci"
 	dockerfileBody     = "FROM scratch\nCOPY . /\n"
 	dockerignoreBody   = dockerfileName + "\n.dockerignore\n"
@@ -77,15 +78,15 @@ type Mount struct {
 // Ref is the image reference of a runner version.
 func Ref(version string) string { return Repository + ":" + version }
 
-func entrypointSHA() string {
-	sum := sha256.Sum256(runner.Entrypoint)
+func sha(b []byte) string {
+	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }
 
 // Ensure makes sure the newest runner release is available as an image and
 // returns the mount for it. arch is the runner's architecture token ("arm64"
 // or "x64"). The image already present is reused when it was built from the
-// same verified tarball and the same entrypoint; otherwise the tarball is
+// same verified tarball, the same entrypoint and park hook; otherwise the tarball is
 // downloaded, its SHA-256 must equal both the release asset's API digest and
 // the marker in the release body, and only then is the image built.
 func Ensure(ctx context.Context, d Docker, gh ReleaseSource, arch string) (Mount, error) {
@@ -98,9 +99,9 @@ func Ensure(ctx context.Context, d Docker, gh ReleaseSource, arch string) (Mount
 		Version: rel.Version,
 		Spec:    mount.Mount{Type: mount.TypeImage, Source: ref, Target: Target, ReadOnly: true},
 	}
-	ep := entrypointSHA()
+	ep, park := sha(runner.Entrypoint), sha(runner.Park)
 
-	if rel.DigestSHA256 == rel.BodySHA256 && current(ctx, d, ref, rel.DigestSHA256, ep) {
+	if rel.DigestSHA256 == rel.BodySHA256 && current(ctx, d, ref, rel.DigestSHA256, ep, park) {
 		return result, nil
 	}
 
@@ -116,6 +117,7 @@ func Ensure(ctx context.Context, d Docker, gh ReleaseSource, arch string) (Mount
 	if err := buildImage(ctx, d, ref, tarball, map[string]string{
 		labelRunnerSHA:     sum,
 		labelEntrypointSHA: ep,
+		labelParkSHA:       park,
 	}); err != nil {
 		return Mount{}, err
 	}
@@ -123,13 +125,14 @@ func Ensure(ctx context.Context, d Docker, gh ReleaseSource, arch string) (Mount
 }
 
 // current reports whether ref exists and was built from the verified tarball
-// with the current entrypoint.
-func current(ctx context.Context, d Docker, ref, runnerSHA, entrypoint string) bool {
+// with the current entrypoint and park hook.
+func current(ctx context.Context, d Docker, ref, runnerSHA, entrypoint, park string) bool {
 	info, err := d.ImageInspect(ctx, ref)
 	if err != nil || info.Config == nil {
 		return false
 	}
-	return info.Config.Labels[labelRunnerSHA] == runnerSHA && info.Config.Labels[labelEntrypointSHA] == entrypoint
+	l := info.Config.Labels
+	return l[labelRunnerSHA] == runnerSHA && l[labelEntrypointSHA] == entrypoint && l[labelParkSHA] == park
 }
 
 // fetch downloads the tarball to a temporary file and returns its path and
@@ -209,7 +212,7 @@ func buildImage(ctx context.Context, d Docker, ref, tarball string, labels map[s
 }
 
 // writeContext streams the build context: the runner tree at the root, the
-// entrypoint, and the Dockerfile (which a .dockerignore keeps out of the image).
+// entrypoint and the park hook, and the Dockerfile (which a .dockerignore keeps out of the image).
 func writeContext(w io.Writer, tarball io.Reader) error {
 	gz, err := gzip.NewReader(tarball)
 	if err != nil {
@@ -267,6 +270,7 @@ func writeContext(w io.Writer, tarball io.Reader) error {
 		body []byte
 	}{
 		{"entrypoint.sh", 0o755, runner.Entrypoint},
+		{"park.sh", 0o755, runner.Park},
 		{dockerfileName, 0o644, []byte(dockerfileBody)},
 		{".dockerignore", 0o644, []byte(dockerignoreBody)},
 	} {

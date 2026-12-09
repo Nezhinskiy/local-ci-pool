@@ -217,11 +217,11 @@ func (pr *project) refreshBase(p discovery.Project) {
 // is the project's reason until a launch succeeds; the scaler's failed-start
 // path unregisters the runner and frees the docker slot, and the job stays
 // queued.
-func (pr *project) startVM(ctx context.Context, name, jit string) error {
+func (pr *project) startVM(ctx context.Context, name, jit string, park bool) error {
 	if !pr.base.TryRLock() {
 		return fmt.Errorf("%w: %w", runner.ErrRefused, errBuilding)
 	}
-	err := pr.s.deps.VM.Launch(ctx, pr.identity, name, jit, func(err error) {
+	err := pr.s.deps.VM.Launch(ctx, pr.identity, name, jit, park, func(err error) {
 		if err != nil {
 			pr.log.Info("a docker VM's runner ended", "runner", name, "error", err.Error())
 		}
@@ -248,19 +248,30 @@ func (pr *project) startVM(ctx context.Context, name, jit string) error {
 	return err
 }
 
-// newGate is the docker class's coreslot gate: before a runner's VM starts,
-// one request for the VM's memory, labelled <identity>:docker-vm, waits for
-// coreslot to admit it (internal/admit).
+// parkedVMMiB is what a booted, parked docker VM holds already: coreslot's
+// measured headroom counts it, so a request asks the VM's memory less it.
+const parkedVMMiB = 1151
+
+// newGate is the project's coreslot gate: a parked runner's request, for a
+// container's share labelled <identity>:container, or for the VM's memory
+// less what the parked VM holds, rounded down to 256 MiB, labelled
+// <identity>:docker-vm (internal/admit).
 func (pr *project) newGate() *admit.Gate {
 	s := pr.s
-	size := []string{"--mem", fmt.Sprintf("%dG", s.deps.VM.MemoryGiB)}
+	label := strings.TrimSuffix(pr.labels[1], "-local") + ":container"
+	size := func() []string { return []string{"--mem", fmt.Sprintf("%dM", s.memoryPerJob()>>20)} }
+	if pr.docker {
+		vmMiB := (s.deps.VM.MemoryGiB*1024 - parkedVMMiB) / 256 * 256
+		label, size = pr.identity+":docker-vm", func() []string { return []string{"--mem", fmt.Sprintf("%dM", vmMiB)} }
+	}
 	return admit.New(admit.Config{
 		Coreslot: s.deps.Coreslot,
-		Label:    pr.identity + ":docker-vm",
+		Label:    label,
 		Self:     s.deps.Self,
-		Size:     func() []string { return size },
+		Size:     size,
 		Start:    s.deps.AdmitStart,
 		Clock:    s.deps.Clock.Now,
+		After:    s.deps.Clock.After,
 		Log:      pr.log,
 	})
 }

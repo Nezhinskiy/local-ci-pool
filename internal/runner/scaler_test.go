@@ -473,23 +473,21 @@ func TestNoJobExitsCountOnlyRunnersThatNeverTookAJob(t *testing.T) {
 	}
 }
 
-// fakeAdmit is the coreslot gate as a scaler sees it. With answers nil each
-// Bind returns true at once; otherwise each waits for its answer, and for its
-// context too unless deaf.
+// fakeAdmit is the coreslot gate as a scaler sees it: each Bind waits for its
+// answer, or for its context (false).
 type fakeAdmit struct {
 	bound chan string
 
 	mu       sync.Mutex
 	budgeted bool
 	answers  chan bool
-	deaf     bool
 	binds    []string
 	unbinds  []string
 	ctxs     map[string]context.Context
 }
 
-func newFakeAdmit(answers chan bool) *fakeAdmit {
-	return &fakeAdmit{bound: make(chan string, 16), budgeted: true, answers: answers, ctxs: map[string]context.Context{}}
+func newFakeAdmit() *fakeAdmit {
+	return &fakeAdmit{bound: make(chan string, 16), budgeted: true, answers: make(chan bool), ctxs: map[string]context.Context{}}
 }
 
 func (a *fakeAdmit) Budgeted() bool {
@@ -498,27 +496,14 @@ func (a *fakeAdmit) Budgeted() bool {
 	return a.budgeted
 }
 
-func (a *fakeAdmit) setBudgeted(b bool) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.budgeted = b
-}
-
-func (a *fakeAdmit) Bind(ctx context.Context, name string) bool {
+func (a *fakeAdmit) Bind(ctx context.Context, name string, _ time.Time) bool {
 	a.mu.Lock()
 	a.binds = append(a.binds, name)
 	a.ctxs[name] = ctx
-	answers, deaf := a.answers, a.deaf
 	a.mu.Unlock()
 	a.bound <- name
-	if answers == nil {
-		return true
-	}
-	if deaf {
-		return <-answers
-	}
 	select {
-	case v := <-answers:
+	case v := <-a.answers:
 		return v
 	case <-ctx.Done():
 		return false
@@ -561,244 +546,216 @@ func (a *fakeAdmit) nextBind(t *testing.T) string {
 	}
 }
 
-// admitHarness is a harness whose scaler waits on a; at the end the waiting
-// Binds are answered false and the scaler's goroutines joined.
-func admitHarness(t *testing.T, slots int, a *fakeAdmit, configure func(*ScalerConfig)) *harness {
+// fakeWaker records each wake; the first fails calls fail.
+type fakeWaker struct {
+	mu    sync.Mutex
+	calls []string
+	fails int
+}
+
+func (w *fakeWaker) Wake(_ context.Context, name string) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.calls = append(w.calls, name)
+	if len(w.calls) <= w.fails {
+		return errors.New("the exec failed")
+	}
+	return nil
+}
+
+func (w *fakeWaker) woken() []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Clone(w.calls)
+}
+
+// steppingClock moves its time forward by d at each After, which fires at
+// once.
+type steppingClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *steppingClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *steppingClock) After(d time.Duration) <-chan time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+	ch := make(chan time.Time, 1)
+	ch <- c.now
+	return ch
+}
+
+// parkHarness is a harness whose scaler parks every runner on a; at the end
+// the scaler is aborted and its goroutines joined.
+func parkHarness(t *testing.T, a *fakeAdmit, w *fakeWaker) *harness {
 	t.Helper()
-	h := newHarnessWith(NewSlots(slots), func(c *ScalerConfig) {
-		c.Admit = a
-		if configure != nil {
-			configure(c)
-		}
+	h := newHarnessWith(NewSlots(2), func(c *ScalerConfig) {
+		c.Admit, c.Wake, c.Clock = a, w, &steppingClock{}
 	})
 	t.Cleanup(func() {
-		if a.answers != nil {
-			close(a.answers)
-		}
 		h.scaler.Abort()
 		h.scaler.Wait()
 	})
 	return h
 }
 
-// desiredSoon runs Desired in the background and fails unless it returns
-// within 1s.
-func desiredSoon(t *testing.T, s *Scaler, ctx context.Context, count int) int {
-	t.Helper()
-	done := make(chan int, 1)
-	go func() {
-		n, _ := s.Desired(ctx, count)
-		done <- n
-	}()
-	select {
-	case n := <-done:
-		return n
-	case <-time.After(time.Second):
-		t.Fatalf("Desired(%d) did not return within 1s", count)
-		return 0
-	}
-}
-
-// Mutation: calling admitThenLaunch inline in Desired (no goroutine) turns it
-// red: Desired waits for the permit.
-func TestAdmitWaitsOutsideTheLock(t *testing.T) {
-	a := newFakeAdmit(make(chan bool))
-	a.setBudgeted(false)
-	h := admitHarness(t, 3, a, nil)
+// The runner is launched, parked, in the Desired that reserved it, and its
+// Bind waits beside it. Mutation: Bind before the launch leaves nothing
+// launched while coreslot has no room.
+func TestLaunchDoesNotWaitForCoreslot(t *testing.T) {
+	a, w := newFakeAdmit(), &fakeWaker{}
+	h := parkHarness(t, a, w)
 	desired(t, h.scaler, 1)
-	other := h.starter.started()[0]
-	a.setBudgeted(true)
-	if n := desiredSoon(t, h.scaler, context.Background(), 2); n != 2 {
-		t.Fatalf("Desired(2) = %d, want 2 (one idle, one waiting)", n)
+	s := h.starter.started()
+	if len(s) != 1 || !h.starter.parks[s[0]] {
+		t.Fatalf("started %v, parked %v; want one parked runner when Desired returns", s, h.starter.parks)
 	}
-	waiting := a.nextBind(t)
-	if st := stateOf(h.scaler, waiting); st != stateWaiting {
-		t.Fatalf("state %d, want waiting", st)
-	}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		h.scaler.Exited(other)
-		h.scaler.Held()
-		_, _ = h.scaler.Desired(context.Background(), 2)
-	}()
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("Exited, Held and Desired did not complete within 1s while a Bind waits")
+	if a.nextBind(t) != s[0] || len(w.woken()) != 0 {
+		t.Fatalf("binds %v, wakes %v", a.bindsSoFar(), w.woken())
 	}
 }
 
-// Mutation: activeLocked not counting waiting runners turns it red: the
-// second Desired reserves a second runner.
-func TestAdmitSecondDesiredStartsNoSecondRunner(t *testing.T) {
-	a := newFakeAdmit(make(chan bool))
-	h := admitHarness(t, 2, a, nil)
-	desiredSoon(t, h.scaler, context.Background(), 1)
-	a.nextBind(t)
-	if n := desiredSoon(t, h.scaler, context.Background(), 1); n != 1 {
-		t.Fatalf("second Desired(1) = %d, want 1", n)
-	}
-	time.Sleep(50 * time.Millisecond)
-	if b := a.bindsSoFar(); len(b) != 1 || h.scaler.slots.InUse() != 1 {
-		t.Fatalf("binds %v, %d slots in use; want one of each", b, h.scaler.slots.InUse())
-	}
-}
-
-// Mutation: vetting only in launch (not before Bind) turns it red: the
-// refused runner spends a Bind.
-func TestAdmitVetBeforeBind(t *testing.T) {
-	var mu sync.Mutex
-	calls := 0
-	vet := func(context.Context) error {
-		mu.Lock()
-		defer mu.Unlock()
-		calls++
-		if calls > 1 {
-			return errors.New("the base is being built")
-		}
-		return nil
-	}
-	a := newFakeAdmit(nil)
-	h := admitHarness(t, 2, a, func(c *ScalerConfig) { c.Vet = vet })
-	desiredSoon(t, h.scaler, context.Background(), 1)
-	eventually(t, "the refused runner's slot is released", func() bool { return h.scaler.slots.InUse() == 0 })
-	if b := a.bindsSoFar(); len(b) != 0 {
-		t.Fatalf("binds %v after a refused vet, want none", b)
-	}
-	if m := h.jit.minted(); len(m) != 0 || h.scaler.NoJobExits() != 0 {
-		t.Fatalf("minted %v, no-job exits %d; want none, 0", m, h.scaler.NoJobExits())
-	}
-}
-
-// Mutation: releasing a runner whose Bind returned false as a failed start
-// turns it red.
-func TestAdmitFalseReleasesTheSlot(t *testing.T) {
-	a := newFakeAdmit(make(chan bool))
-	h := admitHarness(t, 2, a, nil)
-	desiredSoon(t, h.scaler, context.Background(), 1)
-	a.nextBind(t)
-	a.answers <- false
-	eventually(t, "the slot is released", func() bool { return h.scaler.slots.InUse() == 0 && len(h.scaler.Held()) == 0 })
-	if n := h.scaler.NoJobExits(); n != 0 {
-		t.Fatalf("no-job exits %d after a withdrawn permit, want 0", n)
-	}
-	if m := h.jit.minted(); len(m) != 0 {
-		t.Fatalf("minted %v", m)
-	}
-}
-
-// Mutation: reap skipping waiting runners (no withdrawLocked) turns it red:
-// the Bind keeps waiting and the slot stays taken.
-func TestAdmitWithdrawnWhenCountDrops(t *testing.T) {
-	a := newFakeAdmit(make(chan bool))
-	h := admitHarness(t, 2, a, nil)
-	desiredSoon(t, h.scaler, context.Background(), 1)
-	name := a.nextBind(t)
-	if n := desiredSoon(t, h.scaler, context.Background(), 0); n != 0 {
-		t.Fatalf("Desired(0) = %d, want 0", n)
-	}
-	select {
-	case <-a.ctxOf(name).Done():
-	case <-time.After(time.Second):
-		t.Fatal("the waiting Bind's context did not end")
-	}
-	eventually(t, "the slot is released", func() bool { return h.scaler.slots.InUse() == 0 })
-	if m := h.jit.minted(); len(m) != 0 {
-		t.Fatalf("minted %v for a withdrawn runner", m)
-	}
-}
-
-// Mutation: counting stateWithdrawn in activeLocked turns it red: the second
-// Desired(1) withdraws the older runner too.
-func TestAdmitWithdrawsNewestOnce(t *testing.T) {
-	a := newFakeAdmit(make(chan bool))
-	a.deaf = true // a withdrawn runner stays withdrawn until its Bind answers
-	h := admitHarness(t, 2, a, nil)
-	h.scaler.names = scripted("local-ci-older", "local-ci-newer")
-	desiredSoon(t, h.scaler, context.Background(), 2)
-	a.nextBind(t)
-	a.nextBind(t)
-	desiredSoon(t, h.scaler, context.Background(), 1)
-	desiredSoon(t, h.scaler, context.Background(), 1)
-	if a.ctxOf("local-ci-newer").Err() == nil {
-		t.Fatal("the newer runner was not withdrawn")
-	}
-	if a.ctxOf("local-ci-older").Err() != nil {
-		t.Fatal("the older runner was withdrawn too")
-	}
-	if st := stateOf(h.scaler, "local-ci-older"); st != stateWaiting {
-		t.Fatalf("the older runner's state %d, want waiting", st)
-	}
-}
-
-// Mutation: launching a runner withdrawn while its admission came turns it
-// red: it is minted.
-func TestAdmitAdmissionRacingWithdrawal(t *testing.T) {
-	a := newFakeAdmit(make(chan bool))
-	a.deaf = true
-	h := admitHarness(t, 2, a, nil)
-	desiredSoon(t, h.scaler, context.Background(), 1)
-	name := a.nextBind(t)
-	desiredSoon(t, h.scaler, context.Background(), 0)
-	if st := stateOf(h.scaler, name); st != stateWithdrawn {
-		t.Fatalf("state %d, want withdrawn", st)
-	}
-	a.answers <- true
-	eventually(t, "the withdrawn runner is released", func() bool { return h.scaler.slots.InUse() == 0 })
-	if u := a.unbound(); !slices.Equal(u, []string{name}) {
-		t.Fatalf("unbinds %v, want %s once", u, name)
-	}
-	if m := h.jit.minted(); len(m) != 0 {
-		t.Fatalf("minted %v for a withdrawn runner", m)
-	}
-}
-
-// Mutation: Bind under the caller's ctx instead of WithoutCancel(ctx) turns
-// it red.
-func TestAdmitBindSurvivesCallerContext(t *testing.T) {
-	a := newFakeAdmit(make(chan bool))
-	h := admitHarness(t, 2, a, nil)
+// A count dip leaves a busy parked runner's Bind waiting; the later
+// admission wakes it. Mutation: Bind on the reserving Desired's context ends
+// it.
+func TestCountDipLeavesAParkedBind(t *testing.T) {
+	a, w := newFakeAdmit(), &fakeWaker{}
+	h := parkHarness(t, a, w)
 	ctx, cancel := context.WithCancel(context.Background())
-	desiredSoon(t, h.scaler, ctx, 1)
+	if _, err := h.scaler.Desired(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	cancel() // the message that reserved it is handled
 	name := a.nextBind(t)
-	cancel()
+	h.scaler.Started(name)
+	desired(t, h.scaler, 0)
 	time.Sleep(20 * time.Millisecond)
 	if err := a.ctxOf(name).Err(); err != nil {
-		t.Fatalf("the Bind's context ended with its caller's: %v", err)
+		t.Fatalf("the dip withdrew the parked runner's request: %v", err)
 	}
 	a.answers <- true
-	eventually(t, "the runner starts", func() bool { return len(h.starter.started()) == 1 })
+	eventually(t, "the runner is woken", func() bool { return slices.Equal(w.woken(), []string{name}) })
 }
 
-func TestAdmitDrainBetweenBindAndMint(t *testing.T) {
-	a := newFakeAdmit(make(chan bool))
-	h := admitHarness(t, 2, a, nil)
-	desiredSoon(t, h.scaler, context.Background(), 1)
+// The job cancelled at GitHub while parked: Completed (or Exited) ends the
+// runner's context, which withdraws its request; nothing is woken.
+// Mutation: Bind under the scaler's life alone leaves it waiting.
+func TestCancelledParkedJobWithdrawsItsRequest(t *testing.T) {
+	a, w := newFakeAdmit(), &fakeWaker{}
+	h := parkHarness(t, a, w)
+	desired(t, h.scaler, 2)
+	first, second := a.nextBind(t), a.nextBind(t)
+	h.scaler.Completed(first)
+	h.scaler.Exited(second)
+	for _, name := range []string{first, second} {
+		select {
+		case <-a.ctxOf(name).Done():
+		case <-time.After(time.Second):
+			t.Fatalf("%s's request was not withdrawn", name)
+		}
+	}
+	h.scaler.Abort()
+	h.scaler.Wait()
+	if len(w.woken()) != 0 {
+		t.Fatalf("woken %v", w.woken())
+	}
+}
+
+// A wake that keeps failing is retried every 5 s; at 2 min the runner is
+// stopped and released, which closes its hold. One that succeeds on the
+// third call stops there. Mutation: no retry leaves one call and the hold.
+func TestFailedWakeRetriesThenStopsTheRunner(t *testing.T) {
+	for _, c := range []struct{ fails, calls, inUse int }{{1000, 25, 0}, {2, 3, 1}} {
+		a, w := newFakeAdmit(), &fakeWaker{fails: c.fails}
+		h := parkHarness(t, a, w)
+		desired(t, h.scaler, 1)
+		name := a.nextBind(t)
+		a.answers <- true
+		eventually(t, "the wake ends", func() bool { return len(w.woken()) >= c.calls && h.scaler.slots.InUse() == c.inUse })
+		time.Sleep(20 * time.Millisecond)
+		stopped := slices.Equal(h.docker.removed(), []string{name})
+		if n := len(w.woken()); n != c.calls || stopped != (c.calls == 25) || stopped != slices.Equal(a.unbound(), []string{name}) {
+			t.Fatalf("fails %d: %d calls, removed %v, unbound %v", c.fails, n, h.docker.removed(), a.unbound())
+		}
+	}
+}
+
+// A Bind that gives up while its runner lives stops the runner; it is never
+// woken. Mutation: waking it instead makes one wake.
+func TestParkedGiveUpStopsTheRunner(t *testing.T) {
+	a, w := newFakeAdmit(), &fakeWaker{}
+	h := parkHarness(t, a, w)
+	desired(t, h.scaler, 1)
 	name := a.nextBind(t)
-	h.scaler.Drain()
-	a.answers <- true
-	eventually(t, "the drained runner is released", func() bool { return h.scaler.slots.InUse() == 0 })
-	if s := h.starter.started(); len(s) != 0 {
-		t.Fatalf("started %v while draining", s)
+	a.answers <- false
+	eventually(t, "the runner is stopped", func() bool { return h.scaler.slots.InUse() == 0 })
+	if !slices.Equal(h.docker.removed(), []string{name}) || len(w.woken()) != 0 {
+		t.Fatalf("removed %v, woken %v; want %s stopped, not woken", h.docker.removed(), w.woken(), name)
 	}
-	if u := a.unbound(); !slices.Equal(u, []string{name}) {
-		t.Fatalf("unbinds %v, want %s once", u, name)
+}
+
+// A stop whose removal fails retries until it succeeds, then frees the slot
+// and closes the hold; a draining scaler stops retrying and releases anyway.
+// Mutation: a single try leaves the slot and no Unbind, or one remove.
+func TestFailedStopRetriesTheRemoval(t *testing.T) {
+	for _, c := range []struct {
+		fails, removes int
+		drain          bool
+	}{{3, 4, false}, {1000, 1, true}} {
+		a, w := newFakeAdmit(), &fakeWaker{}
+		h := parkHarness(t, a, w)
+		var mu sync.Mutex
+		fails := c.fails
+		h.docker.removeErr = func(string) error {
+			mu.Lock()
+			defer mu.Unlock()
+			if fails > 0 {
+				fails--
+				return errors.New("daemon unavailable")
+			}
+			return nil
+		}
+		desired(t, h.scaler, 1)
+		name := a.nextBind(t)
+		if c.drain {
+			h.scaler.Drain()
+		}
+		a.answers <- false
+		eventually(t, "the runner is released", func() bool { return h.scaler.slots.InUse() == 0 })
+		if got := h.docker.removed(); len(got) != c.removes || !slices.Equal(a.unbound(), []string{name}) {
+			t.Fatalf("fails %d: removes %v, unbound %v; want %d removes of %s and its Unbind", c.fails, got, a.unbound(), c.removes, name)
+		}
 	}
-	if !strings.Contains(strings.Join(h.logs.lines(), "\n"), "draining; not starting the runner") {
-		t.Fatalf("no errDrained line: %v", h.logs.lines())
+}
+
+// A latched gate, or none, parks nothing: no park line, no Bind, no wake.
+// Mutation: Bind every launched runner makes a Bind and a wake.
+func TestNoParkNoBindNoWake(t *testing.T) {
+	a, w := newFakeAdmit(), &fakeWaker{}
+	a.budgeted = false
+	h := parkHarness(t, a, w)
+	desired(t, h.scaler, 1)
+	h.scaler.Abort()
+	h.scaler.Wait()
+	s := h.starter.started()
+	if len(s) != 1 || h.starter.parks[s[0]] || len(a.bindsSoFar()) != 0 || len(w.woken()) != 0 {
+		t.Fatalf("started %v parked %v, binds %v, wakes %v", s, h.starter.parks, a.bindsSoFar(), w.woken())
 	}
 }
 
 // Mutation: calling Unbind only from Exited (not from release) turns it red:
-// a launch that fails after its admission keeps its hold.
+// a launch that fails keeps its hold.
 func TestAdmitUnbindOnEveryRelease(t *testing.T) {
-	a := newFakeAdmit(nil)
-	h := admitHarness(t, 2, a, nil)
-	desiredSoon(t, h.scaler, context.Background(), 1)
-	eventually(t, "the runner starts", func() bool { return len(h.starter.started()) == 1 })
-	first := h.starter.started()[0]
-	eventually(t, "the runner is idle", func() bool { return stateOf(h.scaler, first) == stateIdle })
+	a, w := newFakeAdmit(), &fakeWaker{}
+	h := parkHarness(t, a, w)
+	desired(t, h.scaler, 1)
+	first := a.nextBind(t)
 	h.scaler.Exited(first)
 	if u := a.unbound(); !slices.Equal(u, []string{first}) {
 		t.Fatalf("unbinds %v after Exited, want %s", u, first)
@@ -806,35 +763,17 @@ func TestAdmitUnbindOnEveryRelease(t *testing.T) {
 	h.starter.mu.Lock()
 	h.starter.err = errors.New("create failed")
 	h.starter.mu.Unlock()
-	desiredSoon(t, h.scaler, context.Background(), 1)
-	eventually(t, "the failed launch is released", func() bool {
-		return len(h.starter.started()) == 2 && h.scaler.slots.InUse() == 0
-	})
+	desired(t, h.scaler, 1)
 	second := h.starter.started()[1]
-	eventually(t, "the failed launch is unbound", func() bool { return len(a.unbound()) == 2 })
 	if u := a.unbound(); !slices.Equal(u, []string{first, second}) {
 		t.Fatalf("unbinds %v, want %s then %s, once each", u, first, second)
 	}
 }
 
-// Mutation: waiting asynchronously regardless of Budgeted turns it red.
-func TestAdmitInlineWhenUnbudgeted(t *testing.T) {
-	a := newFakeAdmit(make(chan bool))
-	a.setBudgeted(false)
-	h := admitHarness(t, 2, a, nil)
-	desired(t, h.scaler, 1)
-	if s := h.starter.started(); len(s) != 1 {
-		t.Fatalf("started %v when Desired returned, want one runner inline", s)
-	}
-	if b := a.bindsSoFar(); len(b) != 0 {
-		t.Fatalf("binds %v while unbudgeted", b)
-	}
-}
-
 func TestScalerWaitJoins(t *testing.T) {
-	a := newFakeAdmit(make(chan bool))
-	h := admitHarness(t, 2, a, nil)
-	desiredSoon(t, h.scaler, context.Background(), 2)
+	a, w := newFakeAdmit(), &fakeWaker{}
+	h := parkHarness(t, a, w)
+	desired(t, h.scaler, 2)
 	a.nextBind(t)
 	a.nextBind(t)
 	h.scaler.Abort()
@@ -847,9 +786,6 @@ func TestScalerWaitJoins(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("Wait did not return within 1s of Abort")
-	}
-	if n := h.scaler.slots.InUse(); n != 0 {
-		t.Fatalf("%d slots in use after Wait, want 0", n)
 	}
 }
 

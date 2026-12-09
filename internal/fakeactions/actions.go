@@ -33,6 +33,8 @@ const (
 type Actions struct {
 	*actionsServer
 	t testing.TB
+	// Now is the time Assign records as each job's QueueTime; nil is time.Now.
+	Now func() time.Time
 
 	mu      sync.Mutex
 	changed chan struct{} // closed and replaced on every queued message
@@ -291,7 +293,10 @@ func (a *Actions) Assign(name string, delta int) {
 	var body []any
 	for range max(delta, 0) {
 		a.nextRequest++
-		base := scaleset.JobMessageBase{RunnerRequestID: a.nextRequest, JobID: fmt.Sprintf("job-%d", a.nextRequest)}
+		base := scaleset.JobMessageBase{RunnerRequestID: a.nextRequest, JobID: fmt.Sprintf("job-%d", a.nextRequest), QueueTime: time.Now()}
+		if a.Now != nil {
+			base.QueueTime = a.Now()
+		}
 		avail := scaleset.JobAvailable{JobMessageBase: base}
 		avail.MessageType = scaleset.MessageTypeJobAvailable
 		assigned := scaleset.JobAssigned{JobMessageBase: base}
