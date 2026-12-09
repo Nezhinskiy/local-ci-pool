@@ -120,7 +120,9 @@ jobs:
           logs_has "$t" 'already running'
           n="$(prop NRestarts)"
           sleep 90
-          inactive && [ "$(prop NRestarts)" = "$n" ] || { echo "::error::restarted after a clean exit: $(systemctl is-active local-ci-pool), NRestarts $(prop NRestarts)"; exit 1; }
+          if ! inactive || [ "$(prop NRestarts)" != "$n" ]; then
+            echo "::error::restarted after a clean exit: $(systemctl is-active local-ci-pool), NRestarts $(prop NRestarts)"; exit 1
+          fi
           record "after a clean exit: NRestarts $n, still $(systemctl is-active local-ci-pool) 90 s later"
           kill "$holder"; wait "$holder" || true
           t="$(date +%s)"
