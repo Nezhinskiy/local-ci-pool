@@ -106,7 +106,7 @@ func (s *Supervisor) keepSurvivor(name, project string) {
 		s.log.Info("left a runner of the previous run running to finish its job; it holds a slot until it exits", "runner", name)
 		return
 	}
-	s.log.Warn("left a runner of the previous run running to finish its job, but every slot is held: the Mac runs more runners than slots until enough of them exit", "runner", name)
+	s.log.Warn("left a runner of the previous run running to finish its job, but every slot is held: the machine runs more runners than slots until enough of them exit", "runner", name)
 }
 
 // releaseSurvivor forgets a survivor and gives back the slot held for it, if

@@ -1,19 +1,55 @@
-// Package machine derives what the pool needs to know about the Mac it runs
-// on: a short name, a session owner that tells a restart from a second Mac of
-// the same name, and how many runner slots Docker's VM can carry.
+// Package machine derives what the pool needs to know about the machine it
+// runs on: a short name, a session owner that tells a restart from a second
+// machine of the same name, and how many runner slots Docker can carry.
 package machine
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 )
+
+// Host is the kind of machine the pool runs on. The zero value is macOS.
+type Host int
+
+const (
+	// Darwin is a Mac: Docker runs in Docker Desktop's VM, which the owner sized.
+	Darwin Host = iota
+	// Linux is a Linux host: Docker shares the host's own memory.
+	Linux
+	// WSL is a WSL2 distro: Docker runs in the WSL VM, a slice of the Windows
+	// PC sized in .wslconfig, as Docker Desktop's VM is on a Mac.
+	WSL
+)
+
+// HostOf is the host for goos (runtime.GOOS). Off macOS it reads the kernel
+// release, which names Microsoft under WSL.
+func HostOf(goos string) (Host, error) {
+	return hostOf(goos, os.ReadFile)
+}
+
+func hostOf(goos string, readFile func(string) ([]byte, error)) (Host, error) {
+	if goos == "darwin" {
+		return Darwin, nil
+	}
+	b, err := readFile("/proc/sys/kernel/osrelease")
+	if err != nil {
+		return Linux, fmt.Errorf("telling WSL from Linux: %w", err)
+	}
+	if strings.Contains(strings.ToLower(string(b)), "microsoft") {
+		return WSL, nil
+	}
+	return Linux, nil
+}
 
 const (
 	maxNameLen = 12
@@ -33,7 +69,7 @@ type Fingerprint struct {
 	CPUs int
 }
 
-// Machine is this Mac as the pool sees it.
+// Machine is this machine as the pool sees it.
 type Machine struct {
 	Name  string
 	Owner string
@@ -41,7 +77,7 @@ type Machine struct {
 	FP    Fingerprint
 }
 
-// Name turns LocalHostName into the machine name: lower case, [a-z0-9] only,
+// Name turns the host name into the machine name: lower case, [a-z0-9] only,
 // at most 12 characters, and not empty.
 func Name(localHostName string) (string, error) {
 	var b strings.Builder
@@ -66,20 +102,33 @@ func Owner(name, platformUUID string) string {
 	return name + "-" + hex.EncodeToString(sum[:])[:8]
 }
 
-// Slots is the number of runners the Docker VM can carry:
+// What the slots leave out, in GiB: in a VM Docker runs in (Docker Desktop's,
+// WSL's), room for Docker itself; on a Linux host, room for the host. A job's
+// memory share keeps the same two (supervisor.JobMemory).
+const (
+	VMReserveGiB   = 2
+	HostReserveGiB = 8
+)
+
+// Slots is the number of runners Docker can carry:
 //
-//	min(floor((round(mem GiB) - 2) / 4), floor(cpus / 2), 8)
+//	min(floor((round(mem GiB) - reserve) / 4), floor(cpus / 2), 8)
 //
-// and never below 0. The memory term rounds to the nearest GiB because Docker
+// and never below 0, with HostReserveGiB on a Linux host and VMReserveGiB
+// elsewhere. The memory term rounds to the nearest GiB because Docker
 // Desktop's VM reports MemTotal slightly below its slider (7.75 GiB at an
 // 8 GB slider), and flooring would take a slot away for no reason.
-func Slots(memBytes int64, cpus int) int {
+func Slots(host Host, memBytes int64, cpus int) int {
 	if memBytes <= 0 || cpus <= 0 {
 		return 0
 	}
+	reserve := int64(VMReserveGiB)
+	if host == Linux {
+		reserve = HostReserveGiB
+	}
 	rounded := (memBytes + gib/2) / gib
-	n := (rounded - 2) / 4
-	if rounded < 2 {
+	n := (rounded - reserve) / 4
+	if rounded < reserve {
 		n = 0
 	}
 	if c := int64(cpus / 2); c < n {
@@ -134,64 +183,154 @@ func RunnerArch(dockerArch string) (string, error) {
 
 type runFunc func(ctx context.Context, name string, args ...string) ([]byte, error)
 
+// sys is what the machine is read through: commands on a Mac, files and the
+// host name elsewhere.
+type sys struct {
+	run      runFunc
+	readFile func(string) ([]byte, error)
+	hostname func() (string, error)
+}
+
+var realSys = sys{run: execRun, readFile: os.ReadFile, hostname: os.Hostname}
+
 func execRun(ctx context.Context, name string, args ...string) ([]byte, error) {
 	return exec.CommandContext(ctx, name, args...).Output()
 }
 
 var platformUUID = regexp.MustCompile(`"IOPlatformUUID"\s*=\s*"([0-9A-Fa-f-]{8,64})"`)
 
-// Detect reads the host name (scutil) and the platform UUID (ioreg), asks info
-// for the Docker VM, and derives the machine. A machine with fewer than one
+// Detect reads the host name and the machine's id (on a Mac scutil and
+// ioreg's platform UUID, elsewhere the kernel's host name and /etc/machine-id),
+// asks info for Docker, and derives the machine. A machine with fewer than one
 // slot is returned as it is: refusing to start is the caller's decision.
-func Detect(ctx context.Context, info func(ctx context.Context) (Fingerprint, error)) (Machine, error) {
-	return detect(ctx, execRun, info)
+func Detect(ctx context.Context, host Host, info func(ctx context.Context) (Fingerprint, error)) (Machine, error) {
+	return detect(ctx, host, realSys, info)
 }
 
-// LocalName is the machine name alone, from the host name (scutil). A command
-// that needs no Docker, such as removing this Mac's heartbeat variable, uses it.
+// LocalName is the machine name alone, from the host name. A command that
+// needs no Docker, such as removing this machine's heartbeat variable, uses it.
 func LocalName(ctx context.Context) (string, error) {
-	return localName(ctx, execRun)
+	host := Linux // WSL names itself as Linux does
+	if runtime.GOOS == "darwin" {
+		host = Darwin
+	}
+	return localName(ctx, host, realSys)
 }
 
-func localName(ctx context.Context, run runFunc) (string, error) {
-	out, err := run(ctx, "scutil", "--get", "LocalHostName")
-	if err != nil {
-		return "", fmt.Errorf("reading LocalHostName: %w", err)
+// localName reads LocalHostName on a Mac; elsewhere the kernel's host name,
+// cut to its first DNS label.
+func localName(ctx context.Context, host Host, sys sys) (string, error) {
+	var raw string
+	if host == Darwin {
+		out, err := sys.run(ctx, "scutil", "--get", "LocalHostName")
+		if err != nil {
+			return "", fmt.Errorf("reading LocalHostName: %w", err)
+		}
+		raw = strings.TrimSpace(string(out))
+	} else {
+		h, err := sys.hostname()
+		if err != nil {
+			return "", fmt.Errorf("reading the host name: %w", err)
+		}
+		raw, _, _ = strings.Cut(strings.TrimSpace(h), ".")
 	}
-	name, err := Name(strings.TrimSpace(string(out)))
+	name, err := Name(raw)
 	if err != nil {
 		return "", fmt.Errorf("deriving the machine name: %w; the host name must contain a letter or a digit", err)
 	}
 	return name, nil
 }
 
-func detect(ctx context.Context, run runFunc, info func(ctx context.Context) (Fingerprint, error)) (Machine, error) {
-	name, err := localName(ctx, run)
+func detect(ctx context.Context, host Host, sys sys, info func(ctx context.Context) (Fingerprint, error)) (Machine, error) {
+	name, err := localName(ctx, host, sys)
 	if err != nil {
 		return Machine{}, err
 	}
-	out, err := run(ctx, "ioreg", "-rd1", "-c", "IOPlatformExpertDevice")
+	owner, err := ownerOf(ctx, host, sys, name)
 	if err != nil {
-		return Machine{}, fmt.Errorf("reading IOPlatformUUID: %w", err)
-	}
-	m := platformUUID.FindSubmatch(out)
-	if m == nil {
-		return Machine{}, errors.New("reading IOPlatformUUID: not found in the ioreg output")
+		return Machine{}, err
 	}
 	fp, err := info(ctx)
 	if err != nil {
-		return Machine{}, fmt.Errorf("reading the Docker VM: %w", err)
+		return Machine{}, fmt.Errorf("reading Docker: %w", err)
 	}
 	return Machine{
 		Name:  name,
-		Owner: Owner(name, string(m[1])),
-		Slots: Slots(fp.Mem, fp.CPUs),
+		Owner: owner,
+		Slots: Slots(host, fp.Mem, fp.CPUs),
 		FP:    fp,
 	}, nil
 }
 
-// HostMemory is the Mac's physical memory in bytes, from sysctl hw.memsize.
-func HostMemory() (int64, error) {
+// ownerKey keys the hash of /etc/machine-id: machine-id(5) asks that the id
+// is never used as it is, but hashed with a fixed, application-specific key.
+var ownerKey = []byte("local-ci-pool session owner")
+
+// ownerOf is the session owner: on a Mac from the platform UUID (Owner),
+// elsewhere name plus the first 8 hex of HMAC-SHA256(ownerKey, machine id).
+func ownerOf(ctx context.Context, host Host, sys sys, name string) (string, error) {
+	if host == Darwin {
+		out, err := sys.run(ctx, "ioreg", "-rd1", "-c", "IOPlatformExpertDevice")
+		if err != nil {
+			return "", fmt.Errorf("reading IOPlatformUUID: %w", err)
+		}
+		m := platformUUID.FindSubmatch(out)
+		if m == nil {
+			return "", errors.New("reading IOPlatformUUID: not found in the ioreg output")
+		}
+		return Owner(name, string(m[1])), nil
+	}
+	b, err := sys.readFile("/etc/machine-id")
+	if err != nil {
+		return "", fmt.Errorf("reading /etc/machine-id: %w", err)
+	}
+	id := strings.TrimSpace(string(b))
+	if id == "" {
+		return "", errors.New("reading /etc/machine-id: the file is empty")
+	}
+	mac := hmac.New(sha256.New, ownerKey)
+	mac.Write([]byte(id))
+	return name + "-" + hex.EncodeToString(mac.Sum(nil))[:8], nil
+}
+
+// HostMemory is how a job's memory share reads the host's memory
+// (supervisor.Deps.HostMem): on a Mac sysctl hw.memsize, on a Linux host
+// MemTotal of /proc/meminfo. On WSL it is nil: the memory outside the WSL VM
+// is Windows', and the VM's own would put the host reserve inside the slice.
+func HostMemory(host Host) func() (int64, error) {
+	return hostMemory(host, os.ReadFile)
+}
+
+func hostMemory(host Host, readFile func(string) ([]byte, error)) func() (int64, error) {
+	switch host {
+	case Darwin:
+		return darwinMemory
+	case Linux:
+		return func() (int64, error) {
+			b, err := readFile("/proc/meminfo")
+			if err != nil {
+				return 0, err
+			}
+			return parseMeminfo(string(b))
+		}
+	}
+	return nil
+}
+
+// parseMeminfo is MemTotal in bytes; /proc/meminfo counts it in kB (KiB).
+func parseMeminfo(s string) (int64, error) {
+	for line := range strings.Lines(s) {
+		f := strings.Fields(line)
+		if len(f) == 3 && f[0] == "MemTotal:" && f[2] == "kB" {
+			if n, err := strconv.ParseInt(f[1], 10, 64); err == nil && n > 0 {
+				return n << 10, nil
+			}
+		}
+	}
+	return 0, errors.New("/proc/meminfo: no MemTotal in kB")
+}
+
+func darwinMemory() (int64, error) {
 	out, err := exec.Command("/usr/sbin/sysctl", "-n", "hw.memsize").Output()
 	if err != nil {
 		return 0, fmt.Errorf("sysctl hw.memsize: %w", err)

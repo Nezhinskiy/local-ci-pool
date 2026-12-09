@@ -234,6 +234,8 @@ type Deps struct {
 	Mirror  image.Mirror
 	Clock   Clock
 	Log     *slog.Logger
+	// Host is the kind of machine (machine.HostOf); the zero value is macOS.
+	Host machine.Host
 
 	// Detect derives the machine and the runner architecture
 	// (machine.Detect over Docker's Info).
@@ -249,7 +251,7 @@ type Deps struct {
 	// never root (image.Preflight).
 	Check func(ctx context.Context, ref string, m runnermount.Mount) (string, error)
 	// Caffeinate keeps the Mac awake until stop is called
-	// (caffeinate -i -w <pid>).
+	// (caffeinate -i -w <pid>). Off macOS the default does nothing.
 	Caffeinate func() (stop func(), err error)
 	// Serve, if set, serves the health endpoint on the bound listener until
 	// ctx is cancelled.
@@ -259,10 +261,10 @@ type Deps struct {
 	// whether the file was one the pool could not use, whose last valid
 	// settings stay in force (config.File). Nil: no cap, one docker VM.
 	Settings func() (s Settings, invalid bool)
-	// HostMem reads the Mac's physical memory in bytes (sysctl hw.memsize),
-	// once at start: a job's memory share never counts on more of it than
-	// there is (memoryPerJob). Nil or an error: the share follows the Docker
-	// VM alone.
+	// HostMem reads the host's physical memory in bytes
+	// (machine.HostMemory), once at start: a job's memory share never counts
+	// on more of it than there is (memoryPerJob). Nil or an error: the share
+	// follows Docker alone.
 	HostMem func() (int64, error)
 	// VM runs the docker class's base VMs and job clones (dockerclass.go).
 	// Nil: a docker-class project fails its setup.
@@ -401,6 +403,9 @@ type Supervisor struct {
 	// survivors are the runners of a previous run still running at start, by
 	// runner name (survivors.go).
 	survivors map[string]*survivor
+	// notServed lists the repositories whose docker class was logged as not
+	// served here (firstNotServed).
+	notServed map[string]bool
 	tokenGen  int
 	lastAuth  time.Time
 }
@@ -436,6 +441,7 @@ func New(cfg Config, deps Deps) *Supervisor {
 		projects:  map[string]*project{},
 		public:    map[string]ProjectHealth{},
 		survivors: map[string]*survivor{},
+		notServed: map[string]bool{},
 	}
 	if s.deps.Detect == nil {
 		s.deps.Detect = s.detect
@@ -460,6 +466,9 @@ func New(cfg Config, deps Deps) *Supervisor {
 	}
 	if s.deps.Caffeinate == nil {
 		s.deps.Caffeinate = caffeinate
+		if s.deps.Host != machine.Darwin {
+			s.deps.Caffeinate = func() (func(), error) { return func() {}, nil }
+		}
 	}
 	if s.deps.AdmitStart == nil {
 		s.deps.AdmitStart = admit.StartProc
@@ -509,14 +518,24 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	}
 	m, arch, err := s.deps.Detect(ctx)
 	if errors.Is(err, machine.ErrHostName) {
-		return terminal("%v: set a LocalHostName with letters or digits", err)
+		if s.deps.Host == machine.Darwin {
+			return terminal("%v: set a LocalHostName with letters or digits", err)
+		}
+		return terminal("%v: set a host name with letters or digits (hostnamectl set-hostname, or [network] hostname in /etc/wsl.conf)", err)
 	}
 	if err != nil {
 		return fmt.Errorf("detecting the machine: %w", err)
 	}
 	if m.Slots < 1 {
-		return terminal("Docker gives the pool %.1f GB of memory and %d CPUs, too little for one runner slot: one slot needs 6 GB of memory and 2 CPUs",
-			float64(m.FP.Mem)/(1<<30), m.FP.CPUs)
+		need := "one slot needs 6 GB of memory and 2 CPUs"
+		if s.deps.Host == machine.Linux {
+			need = "on Linux one slot needs 12 GB of memory and 2 CPUs, since 8 GB stays with the host"
+		}
+		return terminal("Docker gives the pool %.1f GB of memory and %d CPUs, too little for one runner slot: %s",
+			float64(m.FP.Mem)/(1<<30), m.FP.CPUs, need)
+	}
+	if err := s.checkLimits(ctx); err != nil {
+		return err
 	}
 	if s.cfg.Probe && s.cfg.OnlyRepo == "" {
 		return terminal("probe mode needs the repository to serve")
@@ -562,7 +581,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	if s.deps.HostMem != nil {
 		mem, err := s.deps.HostMem()
 		if err != nil {
-			s.log.Warn("reading the Mac's memory; a job's memory share follows the Docker VM alone", "error", err.Error())
+			s.log.Warn("reading the host's memory; a job's memory share follows Docker alone", "error", err.Error())
 		}
 		s.mu.Lock()
 		s.hostMem = max(mem, 0)
@@ -777,8 +796,8 @@ func (s *Supervisor) moreVMsGiBLocked() int64 {
 // Slots leaves to Docker itself; of the Mac, room for macOS and its apps. The
 // docker class's VM counts as one of the jobs.
 const (
-	dockerReserveGiB = 2
-	hostReserveGiB   = 8
+	dockerReserveGiB = machine.VMReserveGiB
+	hostReserveGiB   = machine.HostReserveGiB
 	jobMemoryMinGiB  = 4 // what every job had before the share: never less
 )
 
@@ -1122,10 +1141,47 @@ func caffeinate() (func(), error) {
 	}, nil
 }
 
+// firstNotServed reports whether repo's docker class is reported as not served
+// here for the first time in this run.
+func (s *Supervisor) firstNotServed(repo string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	first := !s.notServed[repo]
+	s.notServed[repo] = true
+	return first
+}
+
+// checkLimits refuses a Docker that cannot apply a job's limits (T9): Docker
+// drops --memory and --pids-limit with only a warning when the cgroup
+// controller is missing, and fails every create with --cpus without CPU CFS.
+// No adversary: a precondition like the slots, not a control. It stops the
+// owner's own jobs from running unbounded on a shared host by mistake; its
+// anchor is docker info, which only the daemon's root operator can change.
+// Docker Desktop reports all three.
+func (s *Supervisor) checkLimits(ctx context.Context) error {
+	info, err := s.info(ctx)
+	if err != nil {
+		return fmt.Errorf("reading Docker's limits: %w", err)
+	}
+	var missing []string
+	for _, c := range []struct {
+		name string
+		ok   bool
+	}{{"memory", info.MemoryLimit}, {"pids", info.PidsLimit}, {"CPU quota", info.CPUCfsQuota}} {
+		if !c.ok {
+			missing = append(missing, c.name)
+		}
+	}
+	if len(missing) > 0 {
+		return terminal("Docker cannot apply the job limits: the memory, pids or CPU quota cgroup controller is missing (%s); see the runbook", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
 // detect is the default Deps.Detect.
 func (s *Supervisor) detect(ctx context.Context) (machine.Machine, string, error) {
 	var arch string
-	m, err := machine.Detect(ctx, func(ctx context.Context) (machine.Fingerprint, error) {
+	m, err := machine.Detect(ctx, s.deps.Host, func(ctx context.Context) (machine.Fingerprint, error) {
 		info, err := s.info(ctx)
 		if err != nil {
 			return machine.Fingerprint{}, err

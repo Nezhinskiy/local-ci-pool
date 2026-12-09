@@ -51,7 +51,7 @@ func statusServices(status int, snap supervisor.Snapshot, asked *string) (servic
 		panic(err)
 	}
 	body = append(body, '\n')
-	return services{fetchHealth: func(_ context.Context, addr string) (int, []byte, error) {
+	return services{goos: "darwin", fetchHealth: func(_ context.Context, addr string) (int, []byte, error) {
 		if asked != nil {
 			*asked = addr
 		}
@@ -89,12 +89,20 @@ func TestStatusNamesTheDockerClass(t *testing.T) {
 		{Repo: "example/RNA", Healthy: true},
 		{Repo: "example/RNA", DockerClass: true, Healthy: true, NotInstalled: true},
 	}
-	svc, _ := statusServices(http.StatusOK, snap, nil)
-	_, stdout, _ := do(t, svc, "status")
-	want := "  example/DNA           healthy\n  example/DNA (docker)  unhealthy: docker base: boom\n" +
-		"  example/RNA           healthy\n  example/RNA (docker)  not installed (no limactl)\n"
-	if !strings.Contains(stdout, want) {
-		t.Fatalf("stdout lacks %q:\n%s", want, stdout)
+	// Off macOS the docker class is not served at all. Mutation: the macOS
+	// text on every OS turns the Linux row red.
+	for goos, notInstalled := range map[string]string{
+		"darwin": "not installed (no limactl)",
+		"linux":  "not served here: the docker class runs on macOS only",
+	} {
+		svc, _ := statusServices(http.StatusOK, snap, nil)
+		svc.goos = goos
+		_, stdout, _ := do(t, svc, "status")
+		want := "  example/DNA           healthy\n  example/DNA (docker)  unhealthy: docker base: boom\n" +
+			"  example/RNA           healthy\n  example/RNA (docker)  " + notInstalled + "\n"
+		if !strings.Contains(stdout, want) {
+			t.Fatalf("%s: stdout lacks %q:\n%s", goos, want, stdout)
+		}
 	}
 }
 
@@ -141,20 +149,46 @@ func TestStatusUnhealthyExitsOne(t *testing.T) {
 	}
 }
 
+// A pool that does not answer is looked for where its service manager keeps
+// it: launchd on a Mac, systemd and the journal elsewhere. Mutation: one text
+// for every OS turns one of the rows red.
 func TestStatusNotRunning(t *testing.T) {
-	svc := services{fetchHealth: func(context.Context, string) (int, []byte, error) {
-		return 0, nil, errors.New("dial tcp 127.0.0.1:9999: connect: connection refused")
-	}}
-	code, stdout, stderr := do(t, svc, "status", "--health-addr", "127.0.0.1:9999")
-	if code != exitNotRunning {
-		t.Fatalf("exit %d, want %d", code, exitNotRunning)
+	for goos, hint := range map[string]string{
+		"darwin": "see launchctl print gui/$(id -u)/com.local-ci-pool.pool",
+		"linux":  "see systemctl status local-ci-pool and journalctl -u local-ci-pool",
+	} {
+		svc := services{goos: goos, fetchHealth: func(context.Context, string) (int, []byte, error) {
+			return 0, nil, errors.New("dial tcp 127.0.0.1:9999: connect: connection refused")
+		}}
+		code, stdout, stderr := do(t, svc, "status", "--health-addr", "127.0.0.1:9999")
+		if code != exitNotRunning {
+			t.Fatalf("%s: exit %d, want %d", goos, code, exitNotRunning)
+		}
+		if stdout != "" {
+			t.Errorf("%s: stdout %q, want nothing", goos, stdout)
+		}
+		want := "pool: not running (nothing answers on 127.0.0.1:9999); " + hint + "\n"
+		if stderr != want {
+			t.Fatalf("%s: stderr %q, want %q", goos, stderr, want)
+		}
 	}
-	if stdout != "" {
-		t.Errorf("stdout %q, want nothing", stdout)
+}
+
+// Off macOS the pool's directory is pinned to HOME, whatever XDG_DATA_HOME a
+// shell sets: pool status must find the token the service wrote, and the unit
+// passes no XDG variables. Mutation: reading XDG_DATA_HOME gives /elsewhere.
+func TestSupportDir(t *testing.T) {
+	t.Setenv("HOME", "/home/u")
+	t.Setenv("XDG_DATA_HOME", "/elsewhere")
+	if got := supportDirOn("linux"); got != "/home/u/.local/share/local-ci-pool" {
+		t.Fatalf("linux: %q", got)
 	}
-	const want = "pool: not running (nothing answers on 127.0.0.1:9999); see launchctl print gui/$(id -u)/com.local-ci-pool.pool\n"
-	if stderr != want {
-		t.Fatalf("stderr %q, want %q", stderr, want)
+	cfg, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := supportDirOn("darwin"); got != filepath.Join(cfg, "local-ci-pool") {
+		t.Fatalf("darwin: %q, want the configuration directory's", got)
 	}
 }
 

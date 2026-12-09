@@ -2,9 +2,11 @@ package machine
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io/fs"
 	"regexp"
 	"strings"
 	"testing"
@@ -39,10 +41,39 @@ func TestSlots(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := Slots(tc.mem, tc.cpus); got != tc.want {
+			if got := Slots(Darwin, tc.mem, tc.cpus); got != tc.want {
 				t.Fatalf("Slots(%d, %d) = %d, want %d", tc.mem, tc.cpus, got, tc.want)
 			}
 		})
+	}
+}
+
+// Bare Linux keeps the host reserve (8 GiB) out of the slots; WSL's VM is a
+// slice like Docker Desktop's and keeps the VM reserve (2 GiB). Every row is
+// in whole GiB but one, which rounds. Mutation: the VM reserve on Linux turns
+// the Linux rows red; the host reserve on WSL turns the WSL rows red.
+func TestSlotsByHost(t *testing.T) {
+	cases := []struct {
+		host Host
+		gib  float64
+		cpus int
+		want int
+	}{
+		{Linux, 31, 12, 5},
+		{Linux, 16, 8, 2},
+		{Linux, 15.6, 4, 2},
+		{Linux, 64, 32, 8},
+		{Linux, 11, 8, 0},
+		{Linux, 12, 8, 1},
+		{WSL, 31, 12, 6},
+		{WSL, 8, 4, 1},
+		{WSL, 7, 4, 1},
+		{WSL, 5, 4, 0},
+	}
+	for _, tc := range cases {
+		if got := Slots(tc.host, int64(tc.gib*float64(oneGiB)), tc.cpus); got != tc.want {
+			t.Errorf("Slots(%v, %v GiB, %d) = %d, want %d", tc.host, tc.gib, tc.cpus, got, tc.want)
+		}
 	}
 }
 
@@ -157,7 +188,7 @@ func TestDetectComposesTheMachine(t *testing.T) {
 	info := func(context.Context) (Fingerprint, error) {
 		return Fingerprint{ID: "docker-id", Mem: 18 * oneGiB, CPUs: 10}, nil
 	}
-	m, err := detect(context.Background(), run, info)
+	m, err := detect(context.Background(), Darwin, sys{run: run}, info)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +224,7 @@ func TestDetectReportsEachFailure(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, err := detect(context.Background(), tc.run, tc.info)
+			_, err := detect(context.Background(), Darwin, sys{run: tc.run}, tc.info)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("want an error mentioning %q, got %v", tc.want, err)
 			}
@@ -208,7 +239,7 @@ func TestDetectLeavesZeroSlotsToTheCaller(t *testing.T) {
 		}
 		return []byte(`"IOPlatformUUID" = "00000000-0000-0000-0000-00000000ABCD"`), nil
 	}
-	m, err := detect(context.Background(), run, func(context.Context) (Fingerprint, error) {
+	m, err := detect(context.Background(), Darwin, sys{run: run}, func(context.Context) (Fingerprint, error) {
 		return Fingerprint{Mem: 4 * oneGiB, CPUs: 8}, nil
 	})
 	if err != nil || m.Slots != 0 {
@@ -240,14 +271,14 @@ func TestLocalName(t *testing.T) {
 			return []byte(host), err
 		}
 	}
-	got, err := localName(context.Background(), run("Example-MacBook\n", nil))
+	got, err := localName(context.Background(), Darwin, sys{run: run("Example-MacBook\n", nil)})
 	if err != nil || got != "examplemacbo" {
 		t.Fatalf("localName = %q, %v", got, err)
 	}
-	if _, err := localName(context.Background(), run("", errors.New("x"))); err == nil || !strings.Contains(err.Error(), "LocalHostName") {
+	if _, err := localName(context.Background(), Darwin, sys{run: run("", errors.New("x"))}); err == nil || !strings.Contains(err.Error(), "LocalHostName") {
 		t.Fatalf("scutil failure = %v", err)
 	}
-	if _, err := localName(context.Background(), run("!!!\n", nil)); !errors.Is(err, ErrHostName) {
+	if _, err := localName(context.Background(), Darwin, sys{run: run("!!!\n", nil)}); !errors.Is(err, ErrHostName) {
 		t.Fatalf("bad host name = %v, want ErrHostName", err)
 	}
 }
@@ -260,5 +291,147 @@ func TestParseMemsize(t *testing.T) {
 		if _, err := parseMemsize(bad); err == nil {
 			t.Fatalf("parseMemsize(%q) accepted", bad)
 		}
+	}
+}
+
+// files is a readFile seam over a fixed set of paths; any other path is
+// missing.
+func files(m map[string]string) func(string) ([]byte, error) {
+	return func(path string) ([]byte, error) {
+		s, ok := m[path]
+		if !ok {
+			return nil, fs.ErrNotExist
+		}
+		return []byte(s), nil
+	}
+}
+
+func noRun(t *testing.T) runFunc {
+	return func(_ context.Context, name string, args ...string) ([]byte, error) {
+		t.Errorf("off macOS nothing is run, got %s %v", name, args)
+		return nil, errors.New("unexpected")
+	}
+}
+
+// Off macOS the name is the host name's first DNS label, reduced as on a Mac.
+// Mutation: dropping the cut at the first dot turns "ci-box.lan" into
+// "ciboxlan".
+func TestLocalNameOnLinux(t *testing.T) {
+	good := map[string]string{
+		"ci-box.lan":              "cibox",
+		"Example-Host-0123456789": "examplehost0",
+		"localhost":               "localhost",
+		"examplehost\n":           "examplehost",
+	}
+	for in, want := range good {
+		host := func() (string, error) { return in, nil }
+		got, err := localName(context.Background(), Linux, sys{run: noRun(t), hostname: host})
+		if err != nil || got != want {
+			t.Errorf("localName(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	bad := func() (string, error) { return "---", nil }
+	if _, err := localName(context.Background(), WSL, sys{run: noRun(t), hostname: bad}); !errors.Is(err, ErrHostName) {
+		t.Fatalf("--- = %v, want ErrHostName", err)
+	}
+	failing := func() (string, error) { return "", errors.New("uname failed") }
+	if _, err := localName(context.Background(), Linux, sys{run: noRun(t), hostname: failing}); err == nil || !strings.Contains(err.Error(), "uname failed") {
+		t.Fatalf("hostname failure = %v", err)
+	}
+}
+
+// The Linux owner is an HMAC of /etc/machine-id under the pool's own key,
+// never the id or its plain hash (machine-id(5)). Mutation: hashing the id
+// with plain sha256 makes it equal the plain hash.
+func TestDetectOnLinux(t *testing.T) {
+	const id = "0123456789abcdef0123456789abcdef"
+	s := sys{
+		run:      noRun(t),
+		hostname: func() (string, error) { return "ci-box.lan", nil },
+		readFile: files(map[string]string{"/etc/machine-id": id + "\n"}),
+	}
+	info := func(context.Context) (Fingerprint, error) {
+		return Fingerprint{ID: "d", Mem: 32 * oneGiB, CPUs: 16}, nil
+	}
+	m, err := detect(context.Background(), Linux, s, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mac := hmac.New(sha256.New, ownerKey)
+	mac.Write([]byte(id))
+	// 32 GiB and 16 CPUs give 6 slots on Linux, 7 on a Mac.
+	if want := "cibox-" + hex.EncodeToString(mac.Sum(nil))[:8]; m.Name != "cibox" || m.Owner != want || m.Slots != 6 {
+		t.Fatalf("machine = %+v, want owner %q", m, want)
+	}
+	if m.Owner == Owner("cibox", id) || strings.Contains(m.Owner, id[:8]) {
+		t.Fatalf("owner %q is the plain id or its plain hash", m.Owner)
+	}
+	for name, content := range map[string]*string{"missing": nil, "empty": new(string)} {
+		t.Run(name, func(t *testing.T) {
+			m := map[string]string{}
+			if content != nil {
+				m["/etc/machine-id"] = "\n"
+			}
+			s := s
+			s.readFile = files(m)
+			if _, err := detect(context.Background(), Linux, s, info); err == nil || !strings.Contains(err.Error(), "/etc/machine-id") {
+				t.Fatalf("want an error naming /etc/machine-id, got %v", err)
+			}
+		})
+	}
+}
+
+// WSL is told from Linux by the kernel release; macOS reads no file.
+// Mutation: comparing case-sensitively misses "Microsoft" in older kernels'
+// releases; dropping the check makes the WSL row Linux.
+func TestHostOf(t *testing.T) {
+	cases := []struct {
+		goos, release string
+		want          Host
+	}{
+		{"linux", "6.18.58.1-microsoft-standard-WSL2\n", WSL},
+		{"linux", "4.4.0-19041-Microsoft\n", WSL},
+		{"linux", "6.8.0-49-generic\n", Linux},
+	}
+	for _, tc := range cases {
+		got, err := hostOf(tc.goos, files(map[string]string{"/proc/sys/kernel/osrelease": tc.release}))
+		if err != nil || got != tc.want {
+			t.Errorf("hostOf(%q, %q) = %v, %v; want %v", tc.goos, tc.release, got, err, tc.want)
+		}
+	}
+	if got, err := hostOf("darwin", files(nil)); err != nil || got != Darwin {
+		t.Fatalf("darwin = %v, %v", got, err)
+	}
+	if _, err := hostOf("linux", files(nil)); err == nil {
+		t.Fatal("an unreadable kernel release was accepted")
+	}
+}
+
+// A job's memory share reads the host's memory on a Mac and on bare Linux, and
+// none on WSL, whose memory outside the VM is Windows'. Mutation: returning
+// the meminfo reader for WSL makes its row non-nil.
+func TestHostMemory(t *testing.T) {
+	meminfo := "MemTotal:       32768000 kB\nMemFree:         1000 kB\n"
+	read := hostMemory(Linux, files(map[string]string{"/proc/meminfo": meminfo}))
+	if read == nil {
+		t.Fatal("bare Linux reads no host memory")
+	}
+	if n, err := read(); err != nil || n != 32768000*1024 {
+		t.Fatalf("MemTotal = %d, %v", n, err)
+	}
+	if hostMemory(WSL, files(nil)) != nil {
+		t.Fatal("WSL reads the VM's own memory as the host's")
+	}
+	if hostMemory(Darwin, files(nil)) == nil {
+		t.Fatal("macOS reads no host memory")
+	}
+	for _, bad := range []string{"", "MemFree: 1 kB\n", "MemTotal: lots kB\n", "MemTotal: 0 kB\n", "MemTotal: 12 MB\n"} {
+		read := hostMemory(Linux, files(map[string]string{"/proc/meminfo": bad}))
+		if _, err := read(); err == nil {
+			t.Errorf("meminfo %q accepted", bad)
+		}
+	}
+	if _, err := hostMemory(Linux, files(nil))(); err == nil {
+		t.Fatal("a missing /proc/meminfo was accepted")
 	}
 }

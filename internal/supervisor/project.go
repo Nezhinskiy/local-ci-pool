@@ -163,9 +163,14 @@ func (pr *project) run() {
 			pr.s.fail(err)
 			return
 		}
-		if errors.Is(err, errNotInstalled) {
+		switch {
+		case errors.Is(err, errOffMacOS):
+			if pr.s.firstNotServed(pr.repo) { // once per run: discovery starts the project again on every pass
+				pr.log.Info("not served here: the docker class runs on macOS only")
+			}
+		case errors.Is(err, errNotInstalled):
 			pr.log.Debug("the docker class is not installed here", "error", err.Error())
-		} else {
+		default:
 			pr.log.Error("the project cannot be served", "error", err.Error())
 		}
 		pr.mu.Lock()
@@ -427,7 +432,7 @@ func (pr *project) openSession() (Session, error) {
 			pr.mu.Unlock()
 			waited := clock.Now().Sub(began)
 			if waited >= conflictWindow {
-				return nil, terminal("scale set %s has an active session elsewhere: another pool, or a Mac with the same name", pr.name)
+				return nil, terminal("scale set %s has an active session elsewhere: another pool, or a machine with the same name", pr.name)
 			}
 			pr.log.Info("the scale set has an active session; retrying", "waited", waited.Round(time.Second))
 			if !pr.sleep(min(wait, conflictWindow-waited)) {

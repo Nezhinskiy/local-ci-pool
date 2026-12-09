@@ -14,7 +14,7 @@ import (
 	"github.com/Nezhinskiy/local-ci-pool/internal/supervisor"
 )
 
-// cmdStatus prints the state of the pool that is running on this Mac, read
+// cmdStatus prints the state of the pool that is running on this machine, read
 // from its health endpoint. It exits 0 when the pool is healthy, 1 when the
 // endpoint answers 503 (Docker down or the login lost), and exitNotRunning
 // when nothing answers.
@@ -35,7 +35,7 @@ func cmdStatus(ctx context.Context, args []string, stdout, stderr io.Writer, svc
 
 	status, body, err := svc.fetchHealth(ctx, *addr)
 	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "pool: not running (nothing answers on %s); see launchctl print gui/$(id -u)/com.local-ci-pool.pool\n", *addr)
+		_, _ = fmt.Fprintf(stderr, "pool: not running (nothing answers on %s); %s\n", *addr, notRunningHint(svc.goos))
 		return exitNotRunning
 	}
 	if status != http.StatusOK && status != http.StatusServiceUnavailable {
@@ -62,8 +62,17 @@ func cmdStatus(ctx context.Context, args []string, stdout, stderr io.Writer, svc
 		_, _ = stdout.Write(body)
 		return code
 	}
-	_, _ = io.WriteString(stdout, formatStatus(snap))
+	_, _ = io.WriteString(stdout, formatStatus(snap, svc.goos))
 	return code
+}
+
+// notRunningHint is where a pool that does not answer is looked for: its
+// service manager on this OS.
+func notRunningHint(goos string) string {
+	if goos == "darwin" {
+		return "see launchctl print gui/$(id -u)/com.local-ci-pool.pool"
+	}
+	return "see systemctl status local-ci-pool and journalctl -u local-ci-pool"
 }
 
 // clean makes s safe to print on a terminal: every control character (below
@@ -87,8 +96,8 @@ func clean(s string) string {
 // with the repository column padded to the longest, a line under a docker
 // project for its coreslot gate, and a line under a project for each job that
 // waits too long for a runner. Every string from the
-// snapshot goes through clean.
-func formatStatus(s supervisor.Snapshot) string {
+// snapshot goes through clean. goos is the client's OS, the pool's own.
+func formatStatus(s supervisor.Snapshot, goos string) string {
 	var b strings.Builder
 	docker, login := "ok", "ok"
 	if !s.Docker {
@@ -121,6 +130,9 @@ func formatStatus(s supervisor.Snapshot) string {
 		state := "healthy"
 		if p.NotInstalled {
 			state = "not installed (no limactl)"
+			if goos != "darwin" {
+				state = "not served here: the docker class runs on macOS only"
+			}
 		}
 		if !p.Healthy {
 			state = "unhealthy: " + clean(p.Reason)

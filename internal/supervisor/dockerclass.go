@@ -16,6 +16,7 @@ import (
 
 	"github.com/Nezhinskiy/local-ci-pool/internal/admit"
 	"github.com/Nezhinskiy/local-ci-pool/internal/discovery"
+	"github.com/Nezhinskiy/local-ci-pool/internal/machine"
 	"github.com/Nezhinskiy/local-ci-pool/internal/runner"
 	"github.com/Nezhinskiy/local-ci-pool/internal/runnermount"
 	"github.com/Nezhinskiy/local-ci-pool/internal/vm"
@@ -43,10 +44,13 @@ import (
 // just before the build began.
 var errBuilding = errors.New("docker class: the base is being built")
 
-// errNotInstalled is the docker class's setup on a Mac without limactl: a
-// state of the Mac, not a failure (health's not_installed), tried again on
-// every discovery pass.
-var errNotInstalled = errors.New("docker class: limactl not found")
+// errNotInstalled is the docker class's setup on a Mac without limactl, or on
+// any other OS (errOffMacOS): a state of the machine, not a failure (health's
+// not_installed), tried again on every discovery pass.
+var (
+	errNotInstalled = errors.New("docker class: limactl not found")
+	errOffMacOS     = fmt.Errorf("%w: the docker class runs on macOS only", errNotInstalled)
+)
 
 // dockerKey is the suffix of a docker-class project's key in s.projects.
 const dockerKey = " docker"
@@ -67,6 +71,10 @@ func (s *Supervisor) servesDocker(p discovery.Project) bool {
 // It returns the key and the commit the inputs were read at.
 func (pr *project) baseKey(ctx context.Context, p discovery.Project, m runnermount.Mount) (key, commit string, err error) {
 	s := pr.s
+	// Before the VM backend, which newRealPool builds on macOS only.
+	if s.deps.Host != machine.Darwin {
+		return "", "", errOffMacOS
+	}
 	b := s.deps.VM
 	if b == nil {
 		return "", "", errors.New("docker class: no VM backend")
