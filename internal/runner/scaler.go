@@ -365,16 +365,35 @@ func (s *Scaler) wake(ctx context.Context, name string) {
 	}
 }
 
-// stop removes a parked runner's container or VM and releases it (its hold).
+// stop removes a parked runner's container or VM, retrying every wakeRetry
+// while the runner is held and the scaler neither drains nor aborts, then
+// releases it (its slot and its hold) whatever the removal did.
 func (s *Scaler) stop(name, why string) {
 	s.log.Warn(why, slog.String("runner", name))
-	ctx, cancel := context.WithTimeout(context.Background(), reapTimeout)
-	defer cancel()
-	if err := RemoveContainer(ctx, s.docker, name); err != nil {
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), reapTimeout)
+		err := RemoveContainer(ctx, s.docker, name)
+		cancel()
+		if err == nil || !s.stillStopping(name) {
+			break
+		}
 		s.log.Warn("removing a parked runner", slog.String("runner", name), slog.String("error", err.Error()))
-		return
+		select {
+		case <-s.abort.Done():
+		case <-s.clock.After(wakeRetry):
+			continue
+		}
+		break
 	}
 	s.release(name, false)
+}
+
+// stillStopping reports whether a failed stop of name should try again.
+func (s *Scaler) stillStopping(name string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, held := s.runners[name]
+	return held && !s.draining && s.abort.Err() == nil
 }
 
 // launch mints the runner's JIT configuration and starts its container,

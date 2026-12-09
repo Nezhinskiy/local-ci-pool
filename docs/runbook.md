@@ -356,8 +356,9 @@ container's share for the container class, the VM's memory for the
   of `park.sh --wake` in the container, or `limactl shell <vm> -- sudo -u runner -H park.sh --wake`.
   Each call has a 10-second timeout and its output is discarded. A failed call is retried every 5
   seconds; after 2 minutes of failures the pool logs it and stops the runner (removes the container or
-  deletes the VM), so the job fails visibly instead of holding its room. `pool hold` keeps the room
-  until the runner exits.
+  deletes the VM), so the job fails visibly instead of holding its room. A removal that fails is
+  retried every 5 seconds until it succeeds or the pool drains; the slot and the coreslot request are
+  released either way. `pool hold` keeps the room until the runner exits.
 - **What ends a park.** The admission; `coreslot start <id>` (a forced start) or `coreslot cancel <id>`,
   which wakes the runner without the budget; the run cancelled on GitHub, which ends the runner after
   the job's `cancel-timeout-minutes` (default 5) and withdraws its request; or 6 hours parked, after

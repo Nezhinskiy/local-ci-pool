@@ -700,6 +700,40 @@ func TestParkedGiveUpStopsTheRunner(t *testing.T) {
 	}
 }
 
+// A stop whose removal fails retries until it succeeds, then frees the slot
+// and closes the hold; a draining scaler stops retrying and releases anyway.
+// Mutation: a single try leaves the slot and no Unbind, or one remove.
+func TestFailedStopRetriesTheRemoval(t *testing.T) {
+	for _, c := range []struct {
+		fails, removes int
+		drain          bool
+	}{{3, 4, false}, {1000, 1, true}} {
+		a, w := newFakeAdmit(), &fakeWaker{}
+		h := parkHarness(t, a, w)
+		var mu sync.Mutex
+		fails := c.fails
+		h.docker.removeErr = func(string) error {
+			mu.Lock()
+			defer mu.Unlock()
+			if fails > 0 {
+				fails--
+				return errors.New("daemon unavailable")
+			}
+			return nil
+		}
+		desired(t, h.scaler, 1)
+		name := a.nextBind(t)
+		if c.drain {
+			h.scaler.Drain()
+		}
+		a.answers <- false
+		eventually(t, "the runner is released", func() bool { return h.scaler.slots.InUse() == 0 })
+		if got := h.docker.removed(); len(got) != c.removes || !slices.Equal(a.unbound(), []string{name}) {
+			t.Fatalf("fails %d: removes %v, unbound %v; want %d removes of %s and its Unbind", c.fails, got, a.unbound(), c.removes, name)
+		}
+	}
+}
+
 // A latched gate, or none, parks nothing: no park line, no Bind, no wake.
 // Mutation: Bind every launched runner makes a Bind and a wake.
 func TestNoParkNoBindNoWake(t *testing.T) {
