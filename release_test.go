@@ -167,3 +167,26 @@ func TestRealDockerGuard(t *testing.T) {
 		t.Error("ci.yml: the docker-linux job does not run scripts/real-docker-tests.sh")
 	}
 }
+
+// The release builds darwin and linux for arm64 and amd64, and every archive
+// carries both service templates, each under the path install.sh reads.
+// Mutation: drop linux from goos, or the systemd files entry, and this fails.
+func TestReleaseBuildsLinuxWithTheSystemdTemplate(t *testing.T) {
+	b, err := os.ReadFile(".goreleaser.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`(?m)^    goos:\n      - darwin\n      - linux\n`,
+		`(?m)^    goarch:\n      - arm64\n      - amd64\n`,
+		`(?m)^      - src: launchd/com\.local-ci-pool\.pool\.plist\.tmpl\n        dst: launchd/com\.local-ci-pool\.pool\.plist\.tmpl\n`,
+		`(?m)^      - src: systemd/local-ci-pool\.service\.tmpl\n        dst: systemd/local-ci-pool\.service\.tmpl\n`,
+	} {
+		if !regexp.MustCompile(want).Match(b) {
+			t.Errorf(".goreleaser.yaml lacks %q", want)
+		}
+	}
+	if _, err := os.Stat("systemd/local-ci-pool.service.tmpl"); err != nil {
+		t.Error(err)
+	}
+}

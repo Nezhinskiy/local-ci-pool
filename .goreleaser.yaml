@@ -15,6 +15,7 @@ builds:
       - CGO_ENABLED=0
     goos:
       - darwin
+      - linux
     goarch:
       - arm64
       - amd64
@@ -31,14 +32,19 @@ archives:
     formats:
       - tar.gz
     # Archive names carry the OS and the architecture (darwin_arm64,
-    # darwin_amd64); install.sh selects by those words.
+    # darwin_amd64, linux_arm64, linux_amd64); install.sh selects by those
+    # words.
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
-    # The launchd template travels with the binary it was written for, so the
-    # installer renders a template that has been attested together with it.
+    # The service templates travel with the binary they were written for, so
+    # the installer renders a template that has been attested together with
+    # it. Every archive carries both: install.sh reads launchd/ on macOS and
+    # systemd/ on Linux.
     files:
       - LICENSE
       - src: launchd/com.local-ci-pool.pool.plist.tmpl
         dst: launchd/com.local-ci-pool.pool.plist.tmpl
+      - src: systemd/local-ci-pool.service.tmpl
+        dst: systemd/local-ci-pool.service.tmpl
 
 checksum:
   name_template: checksums.txt

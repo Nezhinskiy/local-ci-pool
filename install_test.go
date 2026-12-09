@@ -2424,3 +2424,19 @@ func TestLinuxInstallInterruptedSaysSystemdDrains(t *testing.T) {
 		t.Errorf("exit %v, output:\n%s", err, out.String())
 	}
 }
+
+// A Linux archive without the systemd template installs nothing. Mutation:
+// drop the template check from fetch and the install goes on to render.
+func TestLinuxInstallRefusesAnArchiveWithoutTheUnit(t *testing.T) {
+	e := linuxEnv(t, false)
+	if err := os.RemoveAll(filepath.Join(e.archive, "systemd")); err != nil {
+		t.Fatal(err)
+	}
+	out, err := e.install()
+	if err == nil || !strings.Contains(out, "the archive has no systemd template") {
+		t.Fatalf("want a refusal, got %v\n%s", err, out)
+	}
+	if exists(e.linuxBin()) || index(e.calls(), "sudo ") >= 0 {
+		t.Errorf("the installer went on: %v", e.calls())
+	}
+}
