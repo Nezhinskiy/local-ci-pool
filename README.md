@@ -233,9 +233,9 @@ the pool v0.7.3 answers on http://127.0.0.1:8737/healthz
 
 If it fails, it says why, and the checks run before it replaces anything: `gh is not logged in`,
 `Docker Engine API … is older than 1.48`, too little Docker memory for one slot, or `the attestation
-… did not verify; nothing was installed`. See [Install](docs/runbook.md#install). A pool that has not
-answered within a minute is only reported: the first start downloads the runner. The installed
-binary is not on your `PATH`, and the pool does not run in your shell; it logs to
+… did not verify; nothing was installed`. See [Install](docs/runbook.md#install). A pool that is not
+ready within a minute is only reported: the first start downloads the runner and builds its image.
+The installed binary is not on your `PATH`, and the pool does not run in your shell; it logs to
 `~/Library/Logs/local-ci-pool/pool.log`.
 
 ### 5. Check the pool and run a job

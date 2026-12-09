@@ -1467,6 +1467,28 @@ func TestInstallRequiresTheNewVersionOnHealthz(t *testing.T) {
 			t.Fatalf("a 503 answer was taken for a ready pool (%d restarts):\n%s", kicks(e.calls()), out)
 		}
 	})
+	t.Run("the new pool gets ready after a 503", func(t *testing.T) {
+		e := newEnv(t)
+		e.vars["STUB_NOT_READY"] = "2"
+		out, err := e.install()
+		if err != nil || kicks(e.calls()) != 0 || !strings.Contains(out, "the pool v0.1.0 answers") {
+			t.Fatalf("a pool still getting ready was not waited for (%d restarts): %v\n%s", kicks(e.calls()), err, out)
+		}
+	})
+	// Mutation: say "does not answer" to a pool that answers 503, or name a
+	// status command that is not on PATH, and this fails.
+	t.Run("the new pool is still getting ready after a minute", func(t *testing.T) {
+		e := newEnv(t)
+		e.vars["STUB_NOT_READY"] = "1000"
+		out, err := e.install()
+		if err != nil || kicks(e.calls()) != 0 {
+			t.Fatalf("a pool still getting ready was restarted or failed (%d restarts): %v\n%s", kicks(e.calls()), err, out)
+		}
+		bin := filepath.Join(e.home, "Library", "Application Support", "local-ci-pool", "bin", "pool")
+		if strings.Contains(out, "does not answer") || !strings.Contains(out, "the pool v0.1.0 runs and is still getting ready") || !strings.Contains(out, bin+" status") {
+			t.Errorf("the message does not say the pool is getting ready, with %s status:\n%s", bin, out)
+		}
+	})
 	t.Run("a job named like a terminal line", func(t *testing.T) {
 		e := newEnv(t)
 		e.vars["STUB_NEW_VERSION"] = "none" // a first start is slow to answer
