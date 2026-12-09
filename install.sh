@@ -864,20 +864,16 @@ remove_unit() {
 }
 
 # choose_journal decides once whether log_since reads the journal with sudo:
-# only when a read without it is refused, never because it printed nothing (an
-# empty log is the normal state while the installer polls). Refused is a
-# non-zero exit, which is what journalctl -q gives when it can open no journal
-# file, or the hint that other users' lines are not shown. With journald's
-# SplitMode=uid a user may read the lines of a unit that runs as that user.
+# only when a read without it is refused, a non-zero exit, which is what
+# journalctl -q gives when it can open no journal file; never because it
+# printed nothing (an empty log is the normal state while the installer
+# polls). With journald's SplitMode=uid a user may read the lines of a unit
+# that runs as that user.
 JOURNAL_SUDO=0
 choose_journal() {
-  local err
-  if ! err="$(journalctl -q -u "$SERVICE" -o cat -n 0 2>&1 > /dev/null)"; then
+  if ! journalctl -q -u "$SERVICE" -o cat -n 0 > /dev/null 2>&1; then
     JOURNAL_SUDO=1
   fi
-  case "$err" in
-    *"not seeing messages from other users"*) JOURNAL_SUDO=1 ;;
-  esac
 }
 
 # log_since EPOCH prints the pool's journal lines since EPOCH.

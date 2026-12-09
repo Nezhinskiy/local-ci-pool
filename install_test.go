@@ -217,16 +217,13 @@ restart) touch "$STUB_LOG.kicked" ;;
 esac
 exit 0
 `,
-	// With STUB_JOURNAL_DENY=exit a read without sudo fails as journalctl
-	// fails when it can open no journal file; with =hint it succeeds but says
-	// that other users' lines are not shown.
+	// With STUB_JOURNAL_DENY set, a read without sudo fails as journalctl -q
+	// fails when it can open no journal file.
 	"journalctl": `#!/bin/sh
 echo "journalctl $*" >> "$STUB_LOG"
-if [ -z "${SUDO_USER:-}" ]; then
-	case "${STUB_JOURNAL_DENY:-}" in
-	exit) echo "No journal files were opened due to insufficient permissions." >&2; exit 1 ;;
-	hint) echo "Hint: You are currently not seeing messages from other users and the system." >&2 ;;
-	esac
+if [ -n "${STUB_JOURNAL_DENY:-}" ] && [ -z "${SUDO_USER:-}" ]; then
+	echo "No journal files were opened due to insufficient permissions." >&2
+	exit 1
 fi
 [ ! -e "$STUB_LOG.loaded" ] || [ -z "${STUB_JOURNAL:-}" ] || echo "$STUB_JOURNAL"
 `,
@@ -2302,7 +2299,7 @@ func TestLinuxStopGivesUpAndSaysSystemdDrains(t *testing.T) {
 // it says in the journal. The journal is read without sudo, and with sudo only
 // when that read is refused; the choice is made once.
 func TestLinuxRestartsOnceAndReadsTheJournal(t *testing.T) {
-	for name, deny := range map[string]string{"readable": "", "refused": "exit", "hint": "hint"} {
+	for name, deny := range map[string]string{"readable": "", "refused": "exit"} {
 		t.Run(name, func(t *testing.T) {
 			e := linuxEnv(t, false)
 			e.vars["STUB_NEW_VERSION"] = "none"
