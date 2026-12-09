@@ -216,13 +216,16 @@ restart) touch "$STUB_LOG.kicked" ;;
 esac
 exit 0
 `,
-	// With STUB_JOURNAL_DENY set, a read without sudo is refused the way
-	// journalctl refuses a user who may not read the journal.
+	// With STUB_JOURNAL_DENY=exit a read without sudo fails as journalctl
+	// fails when it can open no journal file; with =hint it succeeds but says
+	// that other users' lines are not shown.
 	"journalctl": `#!/bin/sh
 echo "journalctl $*" >> "$STUB_LOG"
-if [ -n "${STUB_JOURNAL_DENY:-}" ] && [ -z "${SUDO_USER:-}" ]; then
-	echo "No journal files were opened due to insufficient permissions." >&2
-	exit 1
+if [ -z "${SUDO_USER:-}" ]; then
+	case "${STUB_JOURNAL_DENY:-}" in
+	exit) echo "No journal files were opened due to insufficient permissions." >&2; exit 1 ;;
+	hint) echo "Hint: You are currently not seeing messages from other users and the system." >&2 ;;
+	esac
 fi
 [ ! -e "$STUB_LOG.loaded" ] || [ -z "${STUB_JOURNAL:-}" ] || echo "$STUB_JOURNAL"
 `,
@@ -2298,15 +2301,13 @@ func TestLinuxStopGivesUpAndSaysSystemdDrains(t *testing.T) {
 // it says in the journal. The journal is read without sudo, and with sudo only
 // when that read is refused; the choice is made once.
 func TestLinuxRestartsOnceAndReadsTheJournal(t *testing.T) {
-	for name, deny := range map[string]bool{"readable": false, "refused": true} {
+	for name, deny := range map[string]string{"readable": "", "refused": "exit", "hint": "hint"} {
 		t.Run(name, func(t *testing.T) {
 			e := linuxEnv(t, false)
 			e.vars["STUB_NEW_VERSION"] = "none"
 			e.vars["STUB_KICKED_VERSION"] = "v0.1.0"
 			e.vars["STUB_JOURNAL"] = `time=x level=ERROR msg="terminal: already running"`
-			if deny {
-				e.vars["STUB_JOURNAL_DENY"] = "1"
-			}
+			e.vars["STUB_JOURNAL_DENY"] = deny
 			out, err := e.install()
 			if err != nil {
 				t.Fatalf("%v\n%s", err, out)
@@ -2315,7 +2316,7 @@ func TestLinuxRestartsOnceAndReadsTheJournal(t *testing.T) {
 			if !strings.Contains(calls, "sudo systemctl restart local-ci-pool") || !strings.Contains(out, "terminal: already running") {
 				t.Errorf("no restart on the journal's terminal line:\n%s\n%s", out, calls)
 			}
-			if got := strings.Contains(calls, "sudo journalctl -q -u local-ci-pool -o cat --since @"); got != deny {
+			if got := strings.Contains(calls, "sudo journalctl -q -u local-ci-pool -o cat --since @"); got != (deny != "") {
 				t.Errorf("sudo journalctl used %v, want %v:\n%s", got, deny, calls)
 			}
 			if n := strings.Count(calls, "journalctl -q -u local-ci-pool -o cat -n 0"); n != 1 {
@@ -2366,7 +2367,7 @@ func TestLinuxDryRunListsEverySudo(t *testing.T) {
 			e.vars["STUB_NEW_VERSION"] = "none"
 			e.vars["STUB_KICKED_VERSION"] = "v0.1.0"
 			e.vars["STUB_JOURNAL"] = `msg="terminal: x"`
-			e.vars["STUB_JOURNAL_DENY"] = "1"
+			e.vars["STUB_JOURNAL_DENY"] = "exit"
 			if out, err := e.install(args...); err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
