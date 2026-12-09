@@ -31,9 +31,10 @@ const (
 //
 // The full Snapshot goes only to a request that carries token as a bearer
 // token (pool status reads it from TokenPath). Any other request gets the
-// redacted one (Redact): a job reaches the endpoint through Docker Desktop's
-// host gateway, and a reason can carry another project's build or preflight
-// output. An empty token gives every request the redacted body.
+// redacted one (Redact): a job reaches the endpoint through the host gateway
+// on Docker Desktop and in mirrored WSL (not on Linux with rootful Docker
+// Engine, whose bridge drops packets for loopback), and a reason can carry
+// another project's build or preflight output. An empty token gives every request the redacted body.
 //
 // A request whose Host header is not a loopback name is refused with 403, so a
 // web page cannot read the endpoint through a DNS name that it rebinds to

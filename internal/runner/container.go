@@ -52,10 +52,13 @@ const (
 	stdinTimeout = 30 * time.Second
 )
 
-// extraHosts point Docker Desktop's host aliases at the container itself, so a
-// job cannot reach services on the Mac through those names. The host gateway
-// address itself still reaches the Mac's loopback; SECURITY.md states that
-// residual.
+// extraHosts point the host aliases at the container itself. On Docker Desktop
+// (macOS, and its WSL backend) the names would lead to the host; on Docker
+// Engine they do not exist, and the mapping keeps a job from resolving them
+// through the host's DNS search domains. This is hygiene, not a control: it
+// stops a tool that defaults to host.docker.internal, while a job still reaches
+// the host at the gateway address in its routing table, the residual
+// SECURITY.md states for each setup.
 var extraHosts = []string{"host.docker.internal:127.0.0.1", "gateway.docker.internal:127.0.0.1"}
 
 // Docker is the part of the Docker API this package uses. *client.Client
