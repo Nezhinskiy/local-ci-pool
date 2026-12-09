@@ -19,8 +19,9 @@ import (
 	"github.com/Nezhinskiy/local-ci-pool/internal/supervisor"
 )
 
-// Exit codes. launchd restarts the pool on a non-zero status only
-// (KeepAlive { SuccessfulExit = false }), so a cause that restarting cannot fix
+// Exit codes. The service manager restarts the pool on a non-zero status only
+// (launchd's KeepAlive { SuccessfulExit = false }, systemd's
+// Restart=on-failure), so a cause that restarting cannot fix
 // exits 0: a token GitHub refuses after it was read again, a second pool, too
 // few resources for one slot, a bad host name. A token gh cannot give is none
 // of those: the supervisor waits for it and never returns for it.
@@ -38,7 +39,7 @@ commands:
   run [--probe --only-repo OWNER/NAME [--marker-ref BRANCH] [--health-addr ADDR]]
                  serve the private repositories that opted in
   status [--json] [--health-addr ADDR]  show the running pool's state
-  forget         delete this Mac's heartbeat variable from every repository
+  forget         delete this machine's heartbeat variable from every repository
   version        print the version and the commit
   print-defaults print the built-in defaults as JSON
   hold           (internal) wait as a coreslot request's command
@@ -62,7 +63,7 @@ type varDeleter interface {
 }
 
 // forgetter is what forget consumes: the repositories to look at, the way to
-// delete a variable, and this Mac's machine name.
+// delete a variable, and this machine's name.
 type forgetter struct {
 	source  discovery.Source
 	deleter varDeleter
@@ -78,6 +79,9 @@ type services struct {
 	// returns the status and the body for any answer, and an error only when
 	// nothing answers.
 	fetchHealth func(ctx context.Context, addr string) (status int, body []byte, err error)
+	// goos is the OS the client runs on, the pool's own (runtime.GOOS): status
+	// words its hints for it.
+	goos string
 }
 
 // run executes one command line and returns the process exit code.
@@ -236,7 +240,7 @@ func cmdRun(ctx context.Context, args []string, stderr io.Writer, svc services) 
 		log.Error("terminal: " + runErr.Error())
 		return exitOK
 	}
-	log.Error("exiting so that launchd starts the pool again", "error", runErr.Error())
+	log.Error("exiting so that the service manager starts the pool again", "error", runErr.Error())
 	return exitError
 }
 

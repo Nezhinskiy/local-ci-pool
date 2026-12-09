@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/moby/moby/client"
@@ -24,17 +25,22 @@ import (
 	"github.com/Nezhinskiy/local-ci-pool/internal/vm"
 )
 
-// realServices wires the pool to Docker, GitHub and this Mac. Nothing here
+// realServices wires the pool to Docker, GitHub and this machine. Nothing here
 // talks to either of them yet: the clients connect when first used.
 func realServices() services {
 	return services{
 		newPool:      newRealPool,
 		newForgetter: newRealForgetter,
 		fetchHealth:  fetchHealth,
+		goos:         runtime.GOOS,
 	}
 }
 
 func newRealPool(cfg supervisor.Config, log *slog.Logger) (pool, varWriter, error) {
+	host, err := machine.HostOf(runtime.GOOS)
+	if err != nil {
+		return nil, nil, err
+	}
 	docker, err := newDockerClient()
 	if err != nil {
 		return nil, nil, fmt.Errorf("creating the Docker client: %w", err)
@@ -66,6 +72,7 @@ func newRealPool(cfg supervisor.Config, log *slog.Logger) (pool, varWriter, erro
 		// make time out.
 		Mirror: mirror.Mirror{Root: filepath.Join(cache, "local-ci-pool", "mirror"), Token: tok.Token},
 		Log:    log,
+		Host:   host,
 		Serve:  health.Serve(func() supervisor.Snapshot { return sup.Snapshot() }, supportDir(), log),
 		// The settings file at its default path, read at start and on every
 		// watchdog tick.
@@ -73,15 +80,9 @@ func newRealPool(cfg supervisor.Config, log *slog.Logger) (pool, varWriter, erro
 			s, invalid := settings.Load()
 			return supervisor.Settings{JobsMax: s.JobsMax, DockerVMs: s.DockerVMs}, invalid
 		},
-		// The Mac's memory, which bounds a job's memory share.
-		HostMem: machine.HostMemory,
-		// The docker class's VMs (docs/docker-class.md): [docker] vms at a
-		// time, one unless set; below MinFreeGiB of free disk where Lima keeps
-		// them none.
-		VM: &vm.Backend{
-			Lima: vm.Exec{}, CPUs: 4, MemoryGiB: 6, DiskGiB: 30, MinFreeGiB: 15,
-			FreeGiB: vm.FreeGiBAt(vm.Home(home)),
-		},
+		// The host's memory, which bounds a job's memory share; none on WSL.
+		HostMem:  machine.HostMemory(host),
+		VM:       vmBackend(host, home),
 		StateDir: supportDir(),
 		// A docker VM waits for the installed coreslot to admit its room,
 		// asked through `pool hold`; without coreslot it starts at once.
@@ -90,6 +91,19 @@ func newRealPool(cfg supervisor.Config, log *slog.Logger) (pool, varWriter, erro
 		AdmitStart: admit.StartProc,
 	})
 	return sup, gh, nil
+}
+
+// vmBackend runs the docker class's VMs (docs/docker-class.md) on macOS only:
+// [docker] vms at a time, one unless set; below MinFreeGiB of free disk where
+// Lima keeps them none. Nil elsewhere, where the class is not served.
+func vmBackend(host machine.Host, home string) *vm.Backend {
+	if host != machine.Darwin {
+		return nil
+	}
+	return &vm.Backend{
+		Lima: vm.Exec{}, CPUs: 4, MemoryGiB: 6, DiskGiB: 30, MinFreeGiB: 15,
+		FreeGiB: vm.FreeGiBAt(vm.Home(home)),
+	}
 }
 
 // findCoreslot is the installed coreslot, "" when there is none: the first
@@ -129,15 +143,29 @@ func newDockerClient() (*client.Client, error) {
 	return client.New(opts...)
 }
 
-// supportDir is the pool's directory under Application Support, where the
-// installer puts the binary and the pool its health token; "" when the
-// configuration directory is unknown.
+// supportDir is the pool's directory, where the installer puts the binary and
+// the pool its health token; "" when it is unknown.
 func supportDir() string {
-	dir, err := os.UserConfigDir()
+	return supportDirOn(runtime.GOOS)
+}
+
+// supportDirOn is the directory under Application Support on a Mac, and
+// ~/.local/share/local-ci-pool elsewhere, pinned to HOME rather than
+// XDG_DATA_HOME: the service is given no XDG variables, and pool status run
+// from a shell that sets one must find the token the service wrote.
+func supportDirOn(goos string) string {
+	if goos == "darwin" {
+		dir, err := os.UserConfigDir()
+		if err != nil {
+			return ""
+		}
+		return filepath.Join(dir, "local-ci-pool")
+	}
+	home, err := os.UserHomeDir()
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(dir, "local-ci-pool")
+	return filepath.Join(home, ".local", "share", "local-ci-pool")
 }
 
 // fetchHealth is GET http://<addr>/healthz, with the pool's health token when
