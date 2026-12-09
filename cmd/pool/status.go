@@ -139,12 +139,23 @@ func formatStatus(s supervisor.Snapshot) string {
 	return b.String()
 }
 
-// coreslotLine is a project's coreslot gate: why it is off, or its runners
-// parked and held, and the runners running without the budget with the last
-// reason.
+// offReasons words the reasons a coreslot gate turns off. The reason itself
+// follows in parentheses, as /healthz carries it.
+var offReasons = map[string]string{
+	admit.ReasonTooOld:       "the installed coreslot is too old for the budget",
+	admit.ReasonNotInstalled: "no coreslot was found, or it could not be run",
+	admit.ReasonStart:        "coreslot could not be started",
+}
+
+// coreslotLine is a project's coreslot gate: that it is off and why, or its
+// runners parked and held, and the runners running without the budget with
+// the last reason.
 func coreslotLine(c admit.Health) string {
 	if c.State == "unbudgeted" {
-		return fmt.Sprintf("unbudgeted (%s)", clean(c.Reason))
+		if why, ok := offReasons[c.Reason]; ok {
+			return fmt.Sprintf("off, jobs run without the memory budget: %s (%s)", why, c.Reason)
+		}
+		return fmt.Sprintf("off, jobs run without the memory budget (%s)", clean(c.Reason))
 	}
 	line := fmt.Sprintf("parked %d, held %d", c.Parked, c.Held)
 	if c.Unbudgeted > 0 {
