@@ -13,7 +13,8 @@
 - Tests use a fake GitHub server and a fake Docker; none touches the network.
 - `go test -tags docker ./...` adds the smoke tests against the real Docker daemon. They need Docker
   running and network access: they download the actions/runner release and build the runner image.
-  CI does not run them; run them before a change to the runner mount, the entrypoint or the container
+  CI's `docker-linux` job runs them on Linux (`scripts/real-docker-tests.sh`), and fails if any of
+  them skips; run them on macOS before a change to the runner mount, the entrypoint or the container
   spec.
 
 ## AI-assisted contributions

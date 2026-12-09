@@ -89,7 +89,7 @@ func haveImage(ctx context.Context, cli *client.Client, ref string) bool {
 // TestRealMount builds the runner mount from the real latest actions/runner
 // release (a read-only network use of the GitHub API and of the release
 // download), then uses it in real containers. It needs Docker and `gh`, so it
-// is behind the docker build tag and CI does not run it.
+// is behind the docker build tag; CI's docker-linux job runs it.
 func TestRealMount(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
@@ -164,15 +164,18 @@ func TestRealMount(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "image has no CA bundle") {
 		t.Errorf("preflight of an image without a CA bundle: %v", err)
 	}
-	if haveImage(ctx, cli, playwright) {
+	// A subtest, so that a missing image shows as a SKIP line, which the CI job
+	// counts as a failure.
+	t.Run("playwright preflight", func(t *testing.T) {
+		if !haveImage(ctx, cli, playwright) {
+			t.Skipf("%s is not available locally", playwright)
+		}
 		user, version, err := image.PreflightVersion(ctx, cli, playwright, m)
 		t.Logf("Playwright preflight: user %q, version %q, %v", user, version, err)
 		if err != nil || version != m.Version {
 			t.Errorf("preflight of the Playwright image = %q, %v; want %s", version, err, m.Version)
 		}
-	} else {
-		t.Logf("skipping the Playwright preflight: %s is not available locally", playwright)
-	}
+	})
 
 	// 5. Prune removes an older unused runner image and spares the current one
 	// and any image a container mounts. It also removes the trees an older pool

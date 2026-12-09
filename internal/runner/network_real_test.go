@@ -126,11 +126,12 @@ func TestRealNetworkKeepsJobsApart(t *testing.T) {
 		t.Errorf("a job reached a container on the default bridge at %s:8080", bridgeIP)
 	}
 
-	// Outbound traffic, where the machine has it at all.
+	// Outbound traffic, where the machine has it at all. Without it the test
+	// ends as skipped, a SKIP line the CI job counts as a failure; a check that
+	// failed above still fails it.
 	out := `import socket; socket.create_connection(("1.1.1.1", 443), timeout=5)`
 	if exitOf("bridge", out) != 0 {
-		t.Log("skipping the outbound check: the default bridge has no way out here either")
-		return
+		t.Skip("skipping the outbound check: the default bridge has no way out here either")
 	}
 	if code := exitOf(net, out); code != 0 {
 		t.Errorf("a job on %s cannot reach the internet (exit %d)", net, code)
