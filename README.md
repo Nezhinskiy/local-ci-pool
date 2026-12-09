@@ -442,7 +442,11 @@ the last valid cap staying in force, and reported (`config invalid`); the runboo
 
 Where [coreslot](docs/runbook.md#coreslot) is installed, each job's runner takes its job at once and
 parks before the first step until coreslot admits its memory; `pool status` shows the parked runners
-(`coreslot: parked 1, held 0`). Without coreslot the jobs run at once.
+(`coreslot: parked 1, held 0`). That needs a coreslot whose `coreslot run` accepts `--age` and whose
+`coreslot status --json` has `mem.admits_mib`. With an older coreslot the pool runs as it does
+without coreslot, and `pool status` says so under each class:
+`coreslot: off, jobs run without the memory budget: the installed coreslot is too old for the budget (coreslot-too-old)`.
+Without coreslot the jobs run at once.
 
 
 ## Status

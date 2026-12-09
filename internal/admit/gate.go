@@ -259,7 +259,7 @@ func (g *Gate) admitted(ctx context.Context, runner string, p Proc, grant Grant)
 // ticket) wakes this runner without the budget. Either way it is woken.
 func (g *Gate) endedFirst(runner string, status int) bool {
 	if status == exitUsage {
-		g.latch(ReasonTooOld, fmt.Errorf("coreslot exited %d", status))
+		g.latch(ReasonTooOld, fmt.Errorf("coreslot exited %d: it does not accept the flags the pool passes", status))
 		return true
 	}
 	reason := fmt.Sprintf("exit %d", status)
@@ -320,7 +320,7 @@ func (g *Gate) latch(reason string, err error) {
 	}
 	g.latched, g.reason, g.binary = true, reason, fi
 	g.mu.Unlock()
-	g.log.Error("running runners without the memory budget until coreslot changes",
+	g.log.Error("coreslot is off: jobs run without its memory budget until the coreslot binary changes",
 		slog.String("reason", reason), slog.String("error", err.Error()))
 }
 

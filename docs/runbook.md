@@ -327,9 +327,9 @@ What you see and do:
 - **After the block is removed** the pool stops the class but keeps its base (about 10 GiB) and its key
   file. To reclaim them: `limactl unprotect local-ci-docker-base-main-<identity>`, `limactl delete
   local-ci-docker-base-main-<identity>`, and delete `docker-base-<identity>.key`.
-- **coreslot:** where it is installed, each VM is cloned and booted as soon as GitHub assigns the job,
-  and parks before the job's first step until coreslot admits it; `pool status` adds a `coreslot:` line
-  under the class (see [coreslot](#coreslot)). A base build takes its VM slot without asking coreslot.
+- **coreslot:** where a coreslot [new enough](#coreslot) is installed, each VM is cloned and booted as
+  soon as GitHub assigns the job, and parks before the job's first step until coreslot admits it;
+  `pool status` adds a `coreslot:` line under the class (see [coreslot](#coreslot)). A base build takes its VM slot without asking coreslot.
 
 ## coreslot
 
@@ -337,6 +337,14 @@ coreslot admits work on a Mac by its memory. When it is installed, each job's ru
 once and then **parks** before the job's first step until coreslot admits the job's memory: a
 container's share for the container class, the VM's memory for the
 [docker class](#the-docker-class).
+
+Parking needs a coreslot new enough for it: one whose `coreslot run` accepts `--age` and whose
+`coreslot status --json` has `mem.admits_mib`. With an older coreslot the pool runs as it does without
+coreslot: no job waits for coreslot, coreslot does not cap the free slots, and `pool status` shows, under
+each class, `coreslot: off, jobs run without the memory budget: the installed coreslot is too old for the
+budget (coreslot-too-old)`. The pool notices within 15 seconds, or sooner on a job's first request,
+which coreslot refuses; that job is woken at once. Installing a coreslot new enough turns the budget on
+without a restart (see **Unbudgeted** below).
 
 - **Where the pool looks.** Once, at start, in this order: `~/.local/bin/coreslot`,
   `/opt/homebrew/bin/coreslot`, `/usr/local/bin/coreslot`, then the launchd agent's `PATH`. The pool
@@ -370,8 +378,10 @@ container's share for the container class, the VM's memory for the
   causes turn the budget off for the whole class and wake every parked runner: no coreslot found or the
   found one could not be run (`not-installed`), any other failure to start it (`start`), and a coreslot
   too old for these flags or its status (`coreslot-too-old`). Runners then start unparked, as without
-  coreslot, and `/healthz` shows `"state":"unbudgeted"` with the reason. It turns on again by itself
-  once the coreslot binary the pool found changes; a Mac where none was found needs the restart above.
+  coreslot; `pool status` shows `coreslot: off, jobs run without the memory budget:` with the cause in
+  words and the reason in parentheses, `/healthz` shows `"state":"unbudgeted"` with the reason, and
+  `pool.log` has one error line for each class, `coreslot is off`, with the reason. It turns on again
+  by itself once the coreslot binary the pool found changes; a Mac where none was found needs the restart above.
 - **The free slots.** Every 15 seconds the pool reads `coreslot status --json`; the heartbeat's free
   slots are then no more than coreslot's `admits_mib` holds container jobs. A failed read keeps the
   last value for 60 seconds, then falls back to the free slots alone.
