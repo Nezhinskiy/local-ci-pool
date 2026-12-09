@@ -62,7 +62,7 @@ func cmdStatus(ctx context.Context, args []string, stdout, stderr io.Writer, svc
 		_, _ = stdout.Write(body)
 		return code
 	}
-	_, _ = io.WriteString(stdout, formatStatus(snap))
+	_, _ = io.WriteString(stdout, formatStatus(snap, svc.goos))
 	return code
 }
 
@@ -96,8 +96,8 @@ func clean(s string) string {
 // with the repository column padded to the longest, a line under a docker
 // project for its coreslot gate, and a line under a project for each job that
 // waits too long for a runner. Every string from the
-// snapshot goes through clean.
-func formatStatus(s supervisor.Snapshot) string {
+// snapshot goes through clean. goos is the client's OS, the pool's own.
+func formatStatus(s supervisor.Snapshot, goos string) string {
 	var b strings.Builder
 	docker, login := "ok", "ok"
 	if !s.Docker {
@@ -130,6 +130,9 @@ func formatStatus(s supervisor.Snapshot) string {
 		state := "healthy"
 		if p.NotInstalled {
 			state = "not installed (no limactl)"
+			if goos != "darwin" {
+				state = "not served here: the docker class runs on macOS only"
+			}
 		}
 		if !p.Healthy {
 			state = "unhealthy: " + clean(p.Reason)

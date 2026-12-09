@@ -403,6 +403,9 @@ type Supervisor struct {
 	// survivors are the runners of a previous run still running at start, by
 	// runner name (survivors.go).
 	survivors map[string]*survivor
+	// notServed lists the repositories whose docker class was logged as not
+	// served here (firstNotServed).
+	notServed map[string]bool
 	tokenGen  int
 	lastAuth  time.Time
 }
@@ -438,6 +441,7 @@ func New(cfg Config, deps Deps) *Supervisor {
 		projects:  map[string]*project{},
 		public:    map[string]ProjectHealth{},
 		survivors: map[string]*survivor{},
+		notServed: map[string]bool{},
 	}
 	if s.deps.Detect == nil {
 		s.deps.Detect = s.detect
@@ -1135,6 +1139,16 @@ func caffeinate() (func(), error) {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 	}, nil
+}
+
+// firstNotServed reports whether repo's docker class is reported as not served
+// here for the first time in this run.
+func (s *Supervisor) firstNotServed(repo string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	first := !s.notServed[repo]
+	s.notServed[repo] = true
+	return first
 }
 
 // checkLimits refuses a Docker that cannot apply a job's limits (T9): Docker

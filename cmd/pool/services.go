@@ -81,14 +81,8 @@ func newRealPool(cfg supervisor.Config, log *slog.Logger) (pool, varWriter, erro
 			return supervisor.Settings{JobsMax: s.JobsMax, DockerVMs: s.DockerVMs}, invalid
 		},
 		// The host's memory, which bounds a job's memory share; none on WSL.
-		HostMem: machine.HostMemory(host),
-		// The docker class's VMs (docs/docker-class.md): [docker] vms at a
-		// time, one unless set; below MinFreeGiB of free disk where Lima keeps
-		// them none.
-		VM: &vm.Backend{
-			Lima: vm.Exec{}, CPUs: 4, MemoryGiB: 6, DiskGiB: 30, MinFreeGiB: 15,
-			FreeGiB: vm.FreeGiBAt(vm.Home(home)),
-		},
+		HostMem:  machine.HostMemory(host),
+		VM:       vmBackend(host, home),
 		StateDir: supportDir(),
 		// A docker VM waits for the installed coreslot to admit its room,
 		// asked through `pool hold`; without coreslot it starts at once.
@@ -97,6 +91,19 @@ func newRealPool(cfg supervisor.Config, log *slog.Logger) (pool, varWriter, erro
 		AdmitStart: admit.StartProc,
 	})
 	return sup, gh, nil
+}
+
+// vmBackend runs the docker class's VMs (docs/docker-class.md) on macOS only:
+// [docker] vms at a time, one unless set; below MinFreeGiB of free disk where
+// Lima keeps them none. Nil elsewhere, where the class is not served.
+func vmBackend(host machine.Host, home string) *vm.Backend {
+	if host != machine.Darwin {
+		return nil
+	}
+	return &vm.Backend{
+		Lima: vm.Exec{}, CPUs: 4, MemoryGiB: 6, DiskGiB: 30, MinFreeGiB: 15,
+		FreeGiB: vm.FreeGiBAt(vm.Home(home)),
+	}
 }
 
 // findCoreslot is the installed coreslot, "" when there is none: the first

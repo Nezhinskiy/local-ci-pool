@@ -61,7 +61,7 @@ func TestDocsQuoteStatusOutput(t *testing.T) {
 		}
 		// A block inside a list item is indented with the item; compare
 		// with that indent removed too.
-		want := formatStatus(c.snap)
+		want := formatStatus(c.snap, "darwin")
 		if !strings.Contains(string(doc), want) && !strings.Contains(dedent(string(doc)), want) {
 			t.Errorf("%s does not quote what pool status prints:\n%s", c.file, want)
 		}

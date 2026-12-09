@@ -89,12 +89,20 @@ func TestStatusNamesTheDockerClass(t *testing.T) {
 		{Repo: "example/RNA", Healthy: true},
 		{Repo: "example/RNA", DockerClass: true, Healthy: true, NotInstalled: true},
 	}
-	svc, _ := statusServices(http.StatusOK, snap, nil)
-	_, stdout, _ := do(t, svc, "status")
-	want := "  example/DNA           healthy\n  example/DNA (docker)  unhealthy: docker base: boom\n" +
-		"  example/RNA           healthy\n  example/RNA (docker)  not installed (no limactl)\n"
-	if !strings.Contains(stdout, want) {
-		t.Fatalf("stdout lacks %q:\n%s", want, stdout)
+	// Off macOS the docker class is not served at all. Mutation: the macOS
+	// text on every OS turns the Linux row red.
+	for goos, notInstalled := range map[string]string{
+		"darwin": "not installed (no limactl)",
+		"linux":  "not served here: the docker class runs on macOS only",
+	} {
+		svc, _ := statusServices(http.StatusOK, snap, nil)
+		svc.goos = goos
+		_, stdout, _ := do(t, svc, "status")
+		want := "  example/DNA           healthy\n  example/DNA (docker)  unhealthy: docker base: boom\n" +
+			"  example/RNA           healthy\n  example/RNA (docker)  " + notInstalled + "\n"
+		if !strings.Contains(stdout, want) {
+			t.Fatalf("%s: stdout lacks %q:\n%s", goos, want, stdout)
+		}
 	}
 }
 

@@ -163,9 +163,14 @@ func (pr *project) run() {
 			pr.s.fail(err)
 			return
 		}
-		if errors.Is(err, errNotInstalled) {
+		switch {
+		case errors.Is(err, errOffMacOS):
+			if pr.s.firstNotServed(pr.repo) { // once per run: discovery starts the project again on every pass
+				pr.log.Info("not served here: the docker class runs on macOS only")
+			}
+		case errors.Is(err, errNotInstalled):
 			pr.log.Debug("the docker class is not installed here", "error", err.Error())
-		} else {
+		default:
 			pr.log.Error("the project cannot be served", "error", err.Error())
 		}
 		pr.mu.Lock()

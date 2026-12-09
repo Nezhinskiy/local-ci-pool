@@ -24,6 +24,7 @@ import (
 	"github.com/Nezhinskiy/local-ci-pool/internal/discovery"
 	"github.com/Nezhinskiy/local-ci-pool/internal/github"
 	"github.com/Nezhinskiy/local-ci-pool/internal/image"
+	"github.com/Nezhinskiy/local-ci-pool/internal/machine"
 	"github.com/Nezhinskiy/local-ci-pool/internal/runner"
 	"github.com/Nezhinskiy/local-ci-pool/internal/runnermount"
 	"github.com/Nezhinskiy/local-ci-pool/internal/vm"
@@ -706,6 +707,42 @@ func TestDockerClassWithoutLimactl(t *testing.T) {
 	})
 	if h.actions.ScaleSet(alphaDockerSet) != nil {
 		t.Fatal("a docker scale set without limactl")
+	}
+}
+
+// Off macOS a docker-marked repository is not served here, which is no fault:
+// healthy and not installed, no docker scale set, no Lima, and one Info line
+// however often discovery starts the project again. Deps.VM is nil, as
+// newRealPool leaves it off macOS. Mutation: deciding after the nil-VM check
+// fails the project ("no VM backend"); logging at every start logs the line
+// on every pass.
+func TestDockerClassOffMacOS(t *testing.T) {
+	h := newHarness(t, 2, 1000, "alpha")
+	h.host = machine.Linux
+	h.withDocker("alpha")
+	h.lima = nil
+	h.start()
+	h.eventually("alpha healthy, its docker class not served here", func() bool {
+		p, ok := h.dockerHealth(alphaRepo)
+		return h.healthy(alphaRepo) && ok && p.NotInstalled && p.Healthy && p.Reason == "" && p.Class == ""
+	})
+	h.eventually("four more discovery passes", func() bool {
+		h.gh.mu.Lock()
+		defer h.gh.mu.Unlock()
+		return h.gh.lists >= 5
+	})
+	logs := h.logs.String()
+	var lines []string
+	for line := range strings.Lines(logs) {
+		if strings.Contains(line, "the docker class runs on macOS only") {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) != 1 || !strings.Contains(lines[0], "level=INFO") || strings.Contains(logs, "cannot be served") {
+		t.Fatalf("want one Info line naming macOS only and no failure, got %q", lines)
+	}
+	if h.actions.ScaleSet(alphaDockerSet) != nil {
+		t.Fatal("a docker scale set off macOS")
 	}
 }
 
