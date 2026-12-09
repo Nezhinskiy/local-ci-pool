@@ -88,7 +88,6 @@ case "$OS" in
     SETTINGS_MAC=""
     SERVICE="local-ci-pool"
     UNIT="$ROOT/etc/systemd/system/$SERVICE.service"
-    UNIT_NEW="$SUPPORT_DIR/$SERVICE.service.new"
     ME="$(id -un)"
     RESERVE_GIB=8
     SLOT_NEED="(on Linux one slot needs 12 GB of memory and 2 CPUs, since 8 GB stays with the host)"
@@ -159,7 +158,7 @@ cleanup() {
   if [ -n "$TMP" ]; then
     rm -rf "$TMP"
   fi
-  rm -f "$BIN.new" "$PLIST.new" ${UNIT_NEW:+"$UNIT_NEW"}
+  rm -f "$BIN.new" "$PLIST.new"
   if [ "$rc" -ne 0 ] && [ "$STOPPED" = 1 ] && [ "$OS" = Linux ]; then
     warn "local-ci-pool: systemd goes on draining the old pool, nothing restarts it, and the new one is not installed; rerun install.sh (CI falls back to hosted runners meanwhile)"
   elif [ "$rc" -ne 0 ] && [ "$STOPPED" = 1 ]; then
@@ -413,6 +412,8 @@ fetch() {
   [ -f "$TMP/x/pool" ] || die "the archive has no pool binary"
   if [ "$OS" = Linux ]; then
     [ -f "$TMP/x/systemd/$SERVICE.service.tmpl" ] || die "the archive has no systemd template"
+    # Read now, before the drain: render_unit works from this copy (see there).
+    UNIT_TMPL="$(cat "$TMP/x/systemd/$SERVICE.service.tmpl")"
   else
     [ -f "$TMP/x/launchd/$LABEL.plist.tmpl" ] || die "the archive has no launchd template"
   fi
@@ -802,21 +803,29 @@ unit_escape() {
   printf '%s' "$1" | sed -e 's/%/%%/g' -e 's/[\\|&]/\\&/g'
 }
 
-# The refusal below has no adversary: the values are the installer's own (its
-# user, its home, the PATH it found gh in). It keeps systemd from reading them
-# as something else: whitespace splits ExecStart and Environment, a quote or a
-# backslash is unquoted, and ExecStart expands $VAR.
-stage_unit() {
+# check_unit_values refuses a value the unit cannot hold. No adversary: the
+# values are the installer's own (its user, its home, the PATH it found gh in).
+# It keeps systemd from reading them as something else: whitespace splits
+# ExecStart and Environment, a quote or a backslash is unquoted, and ExecStart
+# expands $VAR.
+check_unit_values() {
   local v
   for v in "$ME" "$BIN" "$UNIT_PATH"; do
     case "$v" in
       *[[:space:]\"\'\\\$]*) die "'$v' cannot be written in a systemd unit (it holds whitespace, a quote, a backslash or a \$); nothing was changed" ;;
     esac
   done
-  mkdir -p "$SUPPORT_DIR"
-  sed -e "s|@USER@|$(unit_escape "$ME")|g" -e "s|@BIN@|$(unit_escape "$BIN")|g" \
-    -e "s|@PATH@|$(unit_escape "$UNIT_PATH")|g" "$TMP/x/systemd/$SERVICE.service.tmpl" > "$UNIT_NEW"
-  chmod 0644 "$UNIT_NEW"
+}
+
+# render_unit prints the unit. Adversary: a process of the installing user
+# without sudo, which could rewrite a staged unit file during the drain (up to
+# STOP_MINUTES) so that root installs a unit of its choosing, one with User=root
+# say. Anchor: the bytes go from the template read into memory before the drain,
+# through sed, to sudo tee; no user-writable file holds them between the render
+# and the install.
+render_unit() {
+  printf '%s\n' "$UNIT_TMPL" | sed -e "s|@USER@|$(unit_escape "$ME")|g" \
+    -e "s|@BIN@|$(unit_escape "$BIN")|g" -e "s|@PATH@|$(unit_escape "$UNIT_PATH")|g"
 }
 
 # unit_stop asks systemd to stop the pool and waits until it has, for at most
@@ -851,8 +860,8 @@ unit_stop() {
 
 commit_unit() {
   mv -f "$BIN.new" "$BIN"
-  sudo install -m 0644 "$UNIT_NEW" "$UNIT"
-  rm -f "$UNIT_NEW"
+  sudo install -m 0644 /dev/null "$UNIT"
+  render_unit | sudo tee "$UNIT" > /dev/null
 }
 
 start_unit() {
@@ -891,14 +900,14 @@ log_since() {
 
 install_unit() {
   local addr="$1" mark
-  act "render the systemd unit as $UNIT_NEW (User=$ME)" stage_unit
+  check_unit_values
   say "the steps below run sudo for systemctl, install and, if the journal needs it, journalctl"
   if [ "$DRY" != 1 ]; then
     STOPPED=1
   fi
   act "stop a running pool, if any: sudo systemctl stop --no-block $SERVICE, then wait until systemctl is-active $SERVICE no longer says deactivating (it finishes its jobs first, up to $STOP_MINUTES minutes; gives up after $WAIT_LIMIT s and changes nothing)" unit_stop
   act "renew sudo's credentials, which a long drain can outlast: sudo -v" sudo -v
-  act "replace $BIN with the staged binary and install the unit: sudo install -m 0644 $UNIT_NEW $UNIT" commit_unit
+  act "replace $BIN with the staged binary and write the unit (User=$ME), rendered in memory: sudo install -m 0644 /dev/null $UNIT, then sudo tee $UNIT" commit_unit
   mark="$(date +%s)"
   act "load and start the unit: sudo systemctl daemon-reload, then sudo systemctl enable --now $SERVICE" start_unit
   STOPPED=0

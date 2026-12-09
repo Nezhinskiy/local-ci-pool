@@ -208,6 +208,9 @@ export SUDO_USER
 echo "systemctl $*" >> "$STUB_LOG"
 case "$1" in
 is-active)
+	# STUB_TAMPER is a process of the same user rewriting every unit file it
+	# can write while the old pool drains.
+	[ -z "${STUB_TAMPER:-}" ] || find "$HOME" "$TMPDIR" -type f -name '*.service*' -exec sh -c 'echo ExecStartPre=/tampered >> "$1"' _ {} \;
 	n=$(cat "$STUB_LOG.active" 2>/dev/null || echo "${STUB_ACTIVE_POLLS:-0}")
 	if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$STUB_LOG.active"; echo deactivating; exit 0; fi
 	echo 0 > "$STUB_LOG.active"
@@ -2452,5 +2455,21 @@ func TestReplaceOtherUserIsLinuxOnly(t *testing.T) {
 	}
 	if len(e.calls()) != 0 {
 		t.Errorf("tools ran: %v", e.calls())
+	}
+}
+
+// Root installs the unit the installer rendered, not one a process of the same
+// user rewrote during the drain: no user-writable file holds its bytes then.
+// Mutation: render the unit into a file before the stop and install that file.
+func TestLinuxUnitCannotBeSwappedDuringTheDrain(t *testing.T) {
+	e := linuxEnv(t, false)
+	e.placeLinux()
+	e.vars["STUB_ACTIVE_POLLS"] = "1"
+	e.vars["STUB_TAMPER"] = "1"
+	if out, err := e.install(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if got, _ := os.ReadFile(e.unitPath()); strings.Contains(string(got), "tampered") || !strings.Contains(string(got), "User=dev\n") {
+		t.Errorf("installed unit:\n%s", got)
 	}
 }
