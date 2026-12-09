@@ -46,11 +46,13 @@ jobs:
       - name: Helpers
         run: |
           cat > "$RUNNER_TEMP/lib.sh" <<'EOF'
-          # grep without -q: an early exit would fail the pipe under pipefail.
-          health() { curl -sS --max-time 2 http://127.0.0.1:8737/healthz 2> /dev/null | grep '"version"' > /dev/null; }
           prop() { systemctl show local-ci-pool -p "$1" --value; }
           inactive() { [ "$(systemctl is-active local-ci-pool)" = inactive ]; }
+          # grep without -q: an early exit would fail the pipe under pipefail.
           logs_has() { sudo journalctl -q -u local-ci-pool -o cat --since "@$1" | grep "$2" > /dev/null; }
+          # /healthz answers as soon as the port is bound, before the pool has
+          # read Docker or built the runner image; this line comes after both.
+          started() { logs_has "$1" 'msg="pool starting"'; }
           wait_for() {
             local secs="$1"; shift
             for _ in $(seq 1 "$secs"); do "$@" && return 0; sleep 1; done
@@ -81,16 +83,17 @@ jobs:
           got="$(systemctl show local-ci-pool -p Restart,RestartUSec,KillMode,TimeoutStopUSec,User,Type | sort)"
           want="$(printf '%s\n' KillMode=mixed Restart=on-failure RestartUSec=30s TimeoutStopUSec=45min Type=exec "User=$(id -un)" | sort)"
           [ "$got" = "$want" ] || { echo "::error::the unit is not the spec's:"; echo "$got"; exit 1; }
-          wait_for 300 health
-          rc=0; ~/.local/share/local-ci-pool/bin/pool status || rc=$?
-          [ "$rc" -le 1 ] || { echo "::error::pool status exited $rc"; exit 1; }
+          wait_for 300 started 0
+          rc=0; out="$(~/.local/share/local-ci-pool/bin/pool status)" || rc=$?
+          echo "$out"
+          if [ "$rc" -gt 1 ] || ! grep 'docker ok' <<< "$out" > /dev/null; then echo "::error::pool status exited $rc"; exit 1; fi
       - name: A SIGKILL is restarted
         run: |
           . "$RUNNER_TEMP/lib.sh"
-          n="$(prop NRestarts)"
+          t="$(date +%s)"; n="$(prop NRestarts)"
           sudo systemctl kill -s KILL local-ci-pool
           wait_for 90 sh -c "[ \"\$(systemctl show local-ci-pool -p NRestarts --value)\" -gt $n ]"
-          wait_for 90 health
+          wait_for 120 started "$t"
           record "after SIGKILL: NRestarts $(prop NRestarts)"
       - name: An exit 1 (Docker stopped) is restarted
         run: |
@@ -99,8 +102,9 @@ jobs:
           sudo systemctl stop docker.socket docker
           wait_for 180 logs_has "$t" 'docker did not answer 3 pings'
           wait_for 60 sh -c "[ \"\$(systemctl show local-ci-pool -p NRestarts --value)\" -gt $n ]"
+          t="$(date +%s)"
           sudo systemctl start docker
-          wait_for 180 health
+          wait_for 180 started "$t"
           record "after Docker stopped: NRestarts $(prop NRestarts)"
       - name: A clean exit is not restarted
         run: |
@@ -119,8 +123,9 @@ jobs:
           inactive && [ "$(prop NRestarts)" = "$n" ] || { echo "::error::restarted after a clean exit: $(systemctl is-active local-ci-pool), NRestarts $(prop NRestarts)"; exit 1; }
           record "after a clean exit: NRestarts $n, still $(systemctl is-active local-ci-pool) 90 s later"
           kill "$holder"; wait "$holder" || true
+          t="$(date +%s)"
           sudo systemctl start local-ci-pool
-          wait_for 120 health
+          wait_for 120 started "$t"
       - name: A stop drains and stays stopped
         run: |
           . "$RUNNER_TEMP/lib.sh"
