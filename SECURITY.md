@@ -39,9 +39,11 @@ container is code from those repositories. It is not a sandbox for untrusted cod
   It runs with `--init`, a memory limit of at least 4 GiB (its share of Docker's memory: the VM on
   macOS and under WSL2, the host on Linux) and a limit of 4096 processes and threads, and is removed
   after its job. It is capped at its share of Docker's CPUs (the CPUs divided by the cap
-  on jobs, or by the slots; the runbook's "Limiting concurrent jobs"). On Linux the pool refuses to
-  start when Docker reports that it cannot apply the memory, pids or CPU-quota limits. The consequence is that nothing inside a job can use Docker (`services:`, a job `container:`,
-  Docker container actions, `docker build`); see [What does not work](README.md#what-does-not-work).
+  on jobs, or by the slots; the runbook's "Limiting concurrent jobs"). With no Docker socket,
+  nothing inside a job can use Docker (`services:`, a job `container:`, Docker container actions,
+  `docker build`); see [What does not work](README.md#what-does-not-work). On Linux the pool refuses
+  to start when `docker info` reports that Docker cannot apply the memory, pids or CPU-quota
+  limits: a precondition for these limits, not a control against a job.
 - A job runs as a non-root user, outside group root. The image's `USER` is kept unless it is root,
   and root is refused in every spelling: `root`, any number Docker reads as 0 (`0`, `00`, `+0`,
   `0000:0`), and a passwd name with uid 0, which the preflight catches by reading the effective uid
@@ -111,7 +113,8 @@ What a job on the pool's network reaches of its host depends on the setup:
   Community 28.0.4: the bridge's `route_localnet` is 0, and a host listener on `0.0.0.0` answers a
   job through the gateway.
 - **WSL2 with Docker Engine in the distro (the default NAT networking).** The same rules as Linux:
-  measured on Ubuntu 24.04 under WSL 3.0.5 with Docker Engine 29.10.1, `route_localnet` is 0 and
+  measured on Ubuntu 24.04 under WSL2 (the PC's `wsl --version` read 3.0.5) with Docker Engine
+  29.10.1, `route_localnet` is 0 and
   `enable_icc` is false, and a connection between two containers on the pool's network timed out.
   Under NAT every distro on the PC shares one network namespace. So the pool is one per PC, not one
   per distro; the pool distro's dockerd writes its iptables rules into the namespace the other
@@ -134,8 +137,9 @@ reasons themselves can quote another project's build or preflight output, so the
 references and the names of stuck jobs go only to a request that carries the pool's health token.
 The pool writes a new random token at each start to `health-<port>.token` (mode 0600) in
 `~/Library/Application Support/local-ci-pool` on macOS and `~/.local/share/local-ci-pool` on Linux,
-which `pool status` reads and no job can. On Linux with rootful Engine a job cannot reach `/healthz`
-at all; the redaction remains for the setups where it can.
+which `pool status` reads and no job can. On Linux, and under WSL2 with NAT networking, with rootful
+Engine a job cannot reach `/healthz` at all. The redaction remains for the setups where it can: a
+Mac, and, both untested, Docker Desktop's WSL backend and WSL2's mirrored networking.
 
 `/healthz` also shows a top-level `jobs` object: the cap on jobs from the settings file (`max`) and,
 while that file is invalid, the error class `config`. It never names the file's path or the error's

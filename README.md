@@ -60,7 +60,7 @@ git checkout "$(gh release view --json tagName --jq .tagName)" && ./install.sh
 |---|---|---|
 | Mac | macOS, awake and logged in (the pool is a per-user launchd agent). Tested on macOS 27 only (the runbook measured 27.0.1); no older release has been tried. Apple silicon is verified; an Intel build (`darwin_amd64`) is released but untested | `sw_vers -productVersion` |
 | Linux | 64-bit, systemd as PID 1, and `sudo` for the installer (the pool runs as a systemd system unit with `User=` set to you). The installer and the service's lifecycle are proven in CI on GitHub's `ubuntu-24.04` image with Docker Engine - Community 28.0.4; no real job has run on bare Linux. Other distributions are untested; SELinux-enforcing ones may need [a label on the binary](docs/runbook.md#linux-and-wsl2) | `systemctl --version` |
-| Windows | WSL2, an Ubuntu distro with `systemd=true` and Docker Engine installed in it. A real job ran on Ubuntu 24.04 under WSL 3.0.5 with Docker Engine 29.10.1. Docker Desktop's WSL backend is untested | `wsl --version` |
+| Windows | WSL2, an Ubuntu distro with `systemd=true` and Docker Engine installed in it. A real job ran on Ubuntu 24.04 under WSL2 (the PC's `wsl --version`: 3.0.5) with Docker Engine 29.10.1. Docker Desktop's WSL backend is untested | `wsl --version` |
 | Docker | Engine 28 or newer, which is Engine API 1.48 (the runner is mounted as an image). On a Mac, Docker Desktop is the verified one; OrbStack and Colima are untested. On Linux and WSL2, rootful Docker Engine with the memory, pids and CPU-quota cgroup controllers; rootless Docker is not supported. One [slot](#slots) needs 6 GB of memory and 2 CPUs in Docker's VM (WSL2: in the WSL VM), or 12 GB and 2 CPUs on a bare Linux host | `docker version --format '{{.Server.Version}} (API {{.Server.APIVersion}})'` |
 | `gh` | 2.68 or newer (the installer verifies the release with `gh attestation verify --source-ref`, which 2.68 introduced), logged in as the account that owns the repositories. The pool's own calls need the `repo` scope; `workflow` lets the same login push the workflow of the Quick Start over HTTPS; `read:org` is part of every `gh` login | `gh auth status` |
 | Repository | private, owned by your personal account, with a [marker](#the-marker) on its default branch. Public and organization-owned repositories are not served | `gh repo view OWNER/NAME --json visibility,owner` |
@@ -251,8 +251,8 @@ The installed binary is not on your `PATH`, and the pool does not run in your sh
 On Linux and WSL2 the same commands install the pool as the systemd unit `local-ci-pool`. The
 installer prints the commands it runs with `sudo` before the first one, and `--dry-run` lists them.
 The binary is `~/.local/share/local-ci-pool/bin/pool`, and the logs are in the journal
-(`journalctl -u local-ci-pool`). The first start prints `the pool … runs and is still getting
-ready` while it builds the runner image. The [runbook](docs/runbook.md#linux-and-wsl2) has the
+(`journalctl -u local-ci-pool`). A first start that is still building the runner image after
+about a minute ends with `the pool … runs and is still getting ready`. The [runbook](docs/runbook.md#linux-and-wsl2) has the
 rest, WSL2's lifetime settings included.
 
 ### 5. Check the pool and run a job
@@ -413,8 +413,9 @@ code: everything a job runs is code from those repositories. In short:
 - Release binaries are built by this repository's CI and carry build provenance, which the installer
   verifies before it places anything.
 - What a job can still reach: services bound to `127.0.0.1` on a Mac (through Docker Desktop's host
-  gateway); on Linux and WSL2, the host's services bound to `0.0.0.0`, and under WSL2 those of every
-  distro on the PC; your LAN and the internet. It can fill Docker's disk, because there is no disk
+  gateway) and, untested, under Docker Desktop's WSL backend and WSL2's mirrored networking; on
+  Linux and WSL2, the host's services bound to `0.0.0.0`, and under WSL2 those of every distro on
+  the PC; your LAN and the internet. It can fill Docker's disk, because there is no disk
   cap.
   Anyone with write access to a repository can set its heartbeat variables and so steer the routing
   (for example, queue jobs for a Mac that is not there); they can already edit its workflows.
@@ -466,8 +467,9 @@ takes effect without a restart; a lowered cap stops no running job. `pool status
 the last valid cap staying in force, and reported (`config invalid`); the runbook has
 [the details](docs/runbook.md#limiting-concurrent-jobs). Nothing writes the file for you.
 
-[coreslot](https://github.com/core-slot/coreslot) is a separate, optional memory guard for macOS and
-Linux; the pool runs without it, and finds it on any OS. Where coreslot is installed
+[coreslot](https://github.com/core-slot/coreslot) is a separate, optional memory guard for macOS
+(Linux experimental); the pool runs without it, and finds it on any OS. The pool has run with it on
+macOS only. Where coreslot is installed
 ([runbook](docs/runbook.md#coreslot)), each job's runner takes its job at once and
 parks before the first step until coreslot admits its memory; `pool status` shows the parked runners
 (`coreslot: parked 1, held 0`). That needs a coreslot whose `coreslot run` accepts `--age` and whose

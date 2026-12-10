@@ -281,8 +281,9 @@ before anything is replaced.
 
 ### Uninstall
 
-`./install.sh --uninstall` stops the pool with `sudo systemctl stop`, which waits for its drain. It
-then disables and removes the unit, runs `pool forget` and removes the binary. It leaves the
+`./install.sh --uninstall` stops the pool with `sudo systemctl stop --no-block local-ci-pool` and
+polls until it has drained. If the pool is still draining after 46 minutes, the installer gives up
+and changes nothing; systemd goes on draining it. Otherwise it disables and removes the unit, runs `pool forget` and removes the binary. It leaves the
 cache in `~/.cache/local-ci-pool`, the journal's lines, the Docker images, the network
 `local-ci-pool-main` and the health token in `~/.local/share/local-ci-pool`. Delete them by hand
 if you want them gone.
@@ -310,8 +311,10 @@ answers. A pool that logs `terminal: …` exits 0 and stays down. Fix the cause,
 own limit. On `ubuntu-24.04` CI read `JobTimeoutUSec=30min` with `JobTimeoutAction=reboot-force`
 on `reboot.target`, and `poweroff-force` on `poweroff.target`. So after 30 minutes systemd forces
 the reboot, and a job still running is lost and needs a re-run. To reboot at once instead, run
-`sudo systemctl kill -s SIGKILL local-ci-pool` first: the pool ends without a drain, and the
-reboot ends its jobs.
+`sudo systemctl kill -s SIGKILL local-ci-pool && sudo reboot`: the pool ends without a drain, and
+the reboot ends its jobs. Reboot within 30 seconds, because `Restart=on-failure` starts the pool
+again after that. To keep it down until a later reboot, use `sudo systemctl stop --no-block local-ci-pool`
+instead, which drains it first.
 
 ### WSL2
 
