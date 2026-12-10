@@ -20,12 +20,16 @@ inputs:
     description: The label to use when a machine has a fresh heartbeat; empty means <identity>-local.
     required: false
     default: ""
+  arch:
+    description: "arm64 or amd64 to count only machines of that architecture; the local label then defaults to <identity>-local-<arch>. Empty counts every machine."
+    required: false
+    default: ""
   mode:
     description: "auto, or hosted to force the hosted label."
     required: false
     default: auto
   fallback:
-    description: "What auto does when no machine has a fresh heartbeat: hosted (the hosted label), wait (the local label, so the jobs wait for a Mac) or skip (the hosted label and skip true)."
+    description: "What auto does when no machine has a fresh heartbeat: hosted (the hosted label), wait (the local label, so the jobs wait for a machine) or skip (the hosted label and skip true)."
     required: false
     default: hosted
 
@@ -54,6 +58,7 @@ runs:
         HOSTED_LABEL: ${{ inputs.hosted-label }}
         HOSTED_SHARDS: ${{ inputs.hosted-shards }}
         LOCAL_LABEL: ${{ inputs.local-label }}
+        ARCH: ${{ inputs.arch }}
         MODE: ${{ inputs.mode }}
         FALLBACK: ${{ inputs.fallback }}
         ACTION_PATH: ${{ github.action_path }}

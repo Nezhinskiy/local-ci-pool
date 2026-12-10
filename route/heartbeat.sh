@@ -2,13 +2,14 @@
 # Heartbeat writer for local-ci-pool's routing action, for runners that are not
 # this pool (deckhand, runscaler, mac-runner, a plain self-hosted runner).
 #
-#   heartbeat.sh --repo OWNER/NAME --machine NAME --slots N [--check CMD]
+#   heartbeat.sh --repo OWNER/NAME --machine NAME --slots N --arch ARCH [--check CMD]
 #
-# It sets the repository variable CI_POOL_HB_<MACHINE> to "<unix epoch> <slots>",
-# the value route.sh accepts as a fresh heartbeat for five minutes (the pool adds a
-# third field, its free slots; route.sh accepts both). Run it every
-# two minutes; when the machine goes quiet the routing falls back to the hosted
-# label by itself. Pair it with the route action's `local-label` input, set to
+# It sets the repository variable CI_POOL_HB_<MACHINE> to
+# "<unix epoch> <slots> 0 <arch>", the value route.sh accepts as a fresh
+# heartbeat for five minutes. The third field, the free slots, is always 0: the
+# script does not know what is in use, so it never holds a pool back in
+# `machines`. Run it every two minutes; when the machine goes quiet the routing
+# falls back to the hosted label by itself. Pair it with the route action's `local-label` input, set to
 # the label your runner registers with.
 #
 # Public repositories are refused, as they are by the pool itself: a fork PR
@@ -18,6 +19,9 @@
 #
 #   --machine NAME  the machine's name; upper-cased, [A-Z0-9]{1,12}
 #   --slots N       how many jobs the machine takes at once, 1-8
+#   --arch ARCH     the architecture its jobs run on: arm64 or amd64 (not
+#                   GitHub's ARM64 or X64); a route step with arch counts it
+#                   only for that architecture
 #   --check CMD     run with `bash -c` first; if it fails nothing is written
 #                   (and the exit status is 0), so a machine whose Docker is
 #                   down or whose runner app has quit stops advertising itself.
@@ -45,6 +49,7 @@
 #     <string>--repo</string><string>OWNER/NAME</string>
 #     <string>--machine</string><string>MYMAC</string>
 #     <string>--slots</string><string>2</string>
+#     <string>--arch</string><string>arm64</string>
 #     <string>--check</string><string>docker info >/dev/null</string>
 #   </array>
 #   <key>EnvironmentVariables</key>
@@ -60,7 +65,7 @@
 #
 #   PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin
 #   GH_TOKEN=github_pat_...
-#   */2 * * * * /path/to/heartbeat.sh --repo OWNER/NAME --machine MYMAC --slots 2 --check 'docker info >/dev/null'
+#   */2 * * * * /path/to/heartbeat.sh --repo OWNER/NAME --machine MYMAC --slots 2 --arch arm64 --check 'docker info >/dev/null'
 #
 # HEARTBEAT_TEST_NOW overrides the clock (tests only), like route.sh's
 # ROUTE_TEST_NOW.
@@ -74,17 +79,19 @@ die() {
 repo=""
 machine=""
 slots=""
+arch=""
 check=""
 have_check=false
 
 while (($# > 0)); do
   case "$1" in
-    --repo | --machine | --slots | --check)
+    --repo | --machine | --slots | --arch | --check)
       (($# >= 2)) || die "$1 needs a value"
       case "$1" in
         --repo) repo="$2" ;;
         --machine) machine="$2" ;;
         --slots) slots="$2" ;;
+        --arch) arch="$2" ;;
         --check)
           check="$2"
           have_check=true
@@ -108,6 +115,7 @@ fi
 [[ "/$repo/" != */./* && "/$repo/" != */../* ]] || die "--repo must be OWNER/NAME, without . or .. segments"
 [[ "$machine" =~ ^[A-Z0-9]{1,12}$ ]] || die "--machine must match [A-Z0-9]{1,12} (case-insensitive)"
 [[ "$slots" =~ ^[1-8]$ ]] || die "--slots must be 1 to 8"
+[[ "$arch" =~ ^(arm64|amd64)$ ]] || die "--arch must be arm64 or amd64"
 [[ "$now" =~ ^[0-9]{1,12}$ ]] || die "HEARTBEAT_TEST_NOW must be a unix time in seconds"
 command -v gh > /dev/null 2>&1 || die "gh is required but was not found on PATH"
 
@@ -131,4 +139,4 @@ if [[ "$have_check" == true ]]; then
   fi
 fi
 
-exec gh variable set "CI_POOL_HB_${machine}" --repo "$repo" --body "$now $slots"
+exec gh variable set "CI_POOL_HB_${machine}" --repo "$repo" --body "$now $slots 0 $arch"

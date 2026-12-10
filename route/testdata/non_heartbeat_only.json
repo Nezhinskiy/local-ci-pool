@@ -1,4 +1,4 @@
 {
   "OTHER_VAR": "1",
-  "CI_POOL_X": "999900 2"
+  "CI_POOL_X": "999900 2 0 arm64"
 }

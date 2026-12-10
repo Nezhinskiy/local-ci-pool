@@ -111,25 +111,28 @@ func (r hbResult) wrote() []string {
 }
 
 func TestHeartbeatScriptWritesTheValueRouteAccepts(t *testing.T) {
-	r := runHeartbeat(t, nil, "--repo", "o/r", "--machine", "m1", "--slots", "3")
+	r := runHeartbeat(t, nil, "--repo", "o/r", "--machine", "m1", "--slots", "2", "--arch", "amd64")
 	if r.exit != 0 {
 		t.Fatalf("exit %d\nstderr: %s", r.exit, r.stderr)
 	}
-	want := "variable|set|CI_POOL_HB_M1|--repo|o/r|--body|1000000 3|"
+	// <free> is 0: the script does not know what is in use, so it never holds
+	// a pool back in machines.
+	want := "variable|set|CI_POOL_HB_M1|--repo|o/r|--body|1000000 2 0 amd64|"
 	if w := r.wrote(); len(w) != 1 || w[0] != want {
 		t.Fatalf("gh variable set calls = %q, want exactly [%q]\nall gh calls: %q", w, want, r.argv)
 	}
-	// What was written is what route.sh accepts as a fresh heartbeat.
+	// What was written is what route.sh accepts as a fresh heartbeat of its
+	// architecture.
 	fields := strings.Split(r.wrote()[0], "|")
 	vars := fmt.Sprintf(`{%q:%q}`, fields[2], fields[6])
-	got := parseOutputs(t, runRoute(t, map[string]string{"VARS_JSON": vars}))
-	if got["local"] != "true" || got["shards"] != "3" {
+	got := parseOutputs(t, runRoute(t, map[string]string{"VARS_JSON": vars, "ARCH": "amd64"}))
+	if got["label"] != "alpha-local-amd64" || got["shards"] != "2" {
 		t.Errorf("route.sh did not take the written heartbeat as fresh: %v (vars %s)", got, vars)
 	}
 }
 
 func TestHeartbeatScriptRefusesPublicRepo(t *testing.T) {
-	r := runHeartbeat(t, map[string]string{"FAKE_GH_PRIVATE": "false"}, "--repo", "o/r", "--machine", "m1", "--slots", "3")
+	r := runHeartbeat(t, map[string]string{"FAKE_GH_PRIVATE": "false"}, "--repo", "o/r", "--machine", "m1", "--slots", "3", "--arch", "arm64")
 	if r.exit != 2 {
 		t.Fatalf("want exit 2, got %d\nstderr: %s", r.exit, r.stderr)
 	}
@@ -142,14 +145,14 @@ func TestHeartbeatScriptRefusesPublicRepo(t *testing.T) {
 }
 
 func TestHeartbeatScriptServesOrgPrivateRepo(t *testing.T) {
-	r := runHeartbeat(t, map[string]string{"FAKE_GH_PRIVATE": "true"}, "--repo", "some-org/app", "--machine", "m1", "--slots", "2")
+	r := runHeartbeat(t, map[string]string{"FAKE_GH_PRIVATE": "true"}, "--repo", "some-org/app", "--machine", "m1", "--slots", "2", "--arch", "arm64")
 	if r.exit != 0 {
 		t.Fatalf("exit %d\nstderr: %s", r.exit, r.stderr)
 	}
 	// Visibility is asked of the same repository that is then written.
 	want := []string{
 		"api|repos/some-org/app|--jq|.private|",
-		"variable|set|CI_POOL_HB_M1|--repo|some-org/app|--body|1000000 2|",
+		"variable|set|CI_POOL_HB_M1|--repo|some-org/app|--body|1000000 2 0 arm64|",
 	}
 	if strings.Join(r.argv, "\n") != strings.Join(want, "\n") {
 		t.Errorf("gh calls = %q, want exactly %q", r.argv, want)
@@ -157,7 +160,7 @@ func TestHeartbeatScriptServesOrgPrivateRepo(t *testing.T) {
 }
 
 func TestHeartbeatScriptStopsWhenVisibilityUnknown(t *testing.T) {
-	r := runHeartbeat(t, map[string]string{"FAKE_GH_API_STATUS": "1"}, "--repo", "o/r", "--machine", "m1", "--slots", "3")
+	r := runHeartbeat(t, map[string]string{"FAKE_GH_API_STATUS": "1"}, "--repo", "o/r", "--machine", "m1", "--slots", "3", "--arch", "arm64")
 	if r.exit != 1 {
 		t.Errorf("want gh's exit status 1, got %d\nstderr: %s", r.exit, r.stderr)
 	}
@@ -166,11 +169,11 @@ func TestHeartbeatScriptStopsWhenVisibilityUnknown(t *testing.T) {
 	}
 	// Any status gh fails with is passed on, and an answer that is not
 	// literally "true" is not taken for private.
-	r = runHeartbeat(t, map[string]string{"FAKE_GH_API_STATUS": "4"}, "--repo", "o/r", "--machine", "m1", "--slots", "3")
+	r = runHeartbeat(t, map[string]string{"FAKE_GH_API_STATUS": "4"}, "--repo", "o/r", "--machine", "m1", "--slots", "3", "--arch", "arm64")
 	if r.exit != 4 || len(r.wrote()) != 0 {
 		t.Errorf("gh status 4: exit %d, writes %q", r.exit, r.wrote())
 	}
-	r = runHeartbeat(t, map[string]string{"FAKE_GH_PRIVATE": "null"}, "--repo", "o/r", "--machine", "m1", "--slots", "3")
+	r = runHeartbeat(t, map[string]string{"FAKE_GH_PRIVATE": "null"}, "--repo", "o/r", "--machine", "m1", "--slots", "3", "--arch", "arm64")
 	if r.exit != 2 || len(r.wrote()) != 0 {
 		t.Errorf("answer null: exit %d, writes %q", r.exit, r.wrote())
 	}
@@ -183,7 +186,7 @@ func TestHeartbeatScriptStopsWhenVisibilityUnknown(t *testing.T) {
 }
 
 func TestHeartbeatScriptSkipsWhenCheckFails(t *testing.T) {
-	r := runHeartbeat(t, nil, "--repo", "o/r", "--machine", "m1", "--slots", "3", "--check", "false")
+	r := runHeartbeat(t, nil, "--repo", "o/r", "--machine", "m1", "--slots", "3", "--arch", "arm64", "--check", "false")
 	if r.exit != 0 {
 		t.Errorf("want exit 0, got %d\nstderr: %s", r.exit, r.stderr)
 	}
@@ -194,7 +197,7 @@ func TestHeartbeatScriptSkipsWhenCheckFails(t *testing.T) {
 		t.Errorf("stderr = %q, want it to contain %q", r.stderr, want)
 	}
 	// A passing check writes.
-	r = runHeartbeat(t, nil, "--repo", "o/r", "--machine", "m1", "--slots", "3", "--check", "true")
+	r = runHeartbeat(t, nil, "--repo", "o/r", "--machine", "m1", "--slots", "3", "--arch", "arm64", "--check", "true")
 	if r.exit != 0 || len(r.wrote()) != 1 {
 		t.Errorf("passing check: exit %d, writes %q", r.exit, r.wrote())
 	}
@@ -211,21 +214,21 @@ func TestHeartbeatScriptCheckRunsWithoutTheToken(t *testing.T) {
 		"GITHUB_ENTERPRISE_TOKEN": "alpha",
 	}
 	const check = `test -z "${GH_TOKEN-}${GITHUB_TOKEN-}${GH_ENTERPRISE_TOKEN-}${GITHUB_ENTERPRISE_TOKEN-}"`
-	r := runHeartbeat(t, tokens, "--repo", "o/r", "--machine", "m1", "--slots", "3", "--check", check)
+	r := runHeartbeat(t, tokens, "--repo", "o/r", "--machine", "m1", "--slots", "3", "--arch", "arm64", "--check", check)
 	if r.exit != 0 || len(r.wrote()) != 1 {
 		t.Fatalf("a token reached the check: exit %d, writes %q\nstderr: %s", r.exit, r.wrote(), r.stderr)
 	}
 }
 
 func TestHeartbeatScriptRejectsBadInput(t *testing.T) {
-	good := map[string]string{"repo": "o/r", "machine": "m1", "slots": "3"}
+	good := map[string]string{"repo": "o/r", "machine": "m1", "slots": "3", "arch": "arm64"}
 	with := func(k, v string) []string {
 		m := map[string]string{}
 		for gk, gv := range good {
 			m[gk] = gv
 		}
 		m[k] = v
-		return []string{"--repo", m["repo"], "--machine", m["machine"], "--slots", m["slots"]}
+		return []string{"--repo", m["repo"], "--machine", m["machine"], "--slots", m["slots"], "--arch", m["arch"]}
 	}
 	cases := map[string][]string{
 		"machine_hyphen":    with("machine", "mac-mini"),
@@ -245,6 +248,10 @@ func TestHeartbeatScriptRejectsBadInput(t *testing.T) {
 		"repo_dot_owner":    with("repo", "./r"),
 		"repo_space":        with("repo", "o/r x"),
 		"repo_newline":      with("repo", "o/r\n"),
+		"arch_missing":      {"--repo", "o/r", "--machine", "m1", "--slots", "3"},
+		"arch_github_x64":   with("arch", "x64"),
+		"arch_github_upper": with("arch", "ARM64"),
+		"arch_empty":        with("arch", ""),
 		"no_args":           nil,
 		"unknown_flag":      append(with("repo", "o/r"), "--force"),
 		"flag_without_arg":  {"--repo", "o/r", "--machine", "m1", "--slots"},
@@ -257,6 +264,9 @@ func TestHeartbeatScriptRejectsBadInput(t *testing.T) {
 			}
 			if !strings.HasPrefix(r.stderr, "heartbeat: ") {
 				t.Errorf("stderr = %q, want a heartbeat: message", r.stderr)
+			}
+			if strings.HasPrefix(name, "arch") && !strings.Contains(r.stderr, "heartbeat: --arch must be arm64 or amd64") {
+				t.Errorf("stderr = %q, want the --arch message", r.stderr)
 			}
 			if len(r.argv) != 0 {
 				t.Errorf("gh was called: %q", r.argv)

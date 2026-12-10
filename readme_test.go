@@ -33,15 +33,22 @@ func TestReadmeQuotesRouteMessages(t *testing.T) {
 	cases := []struct{ name, vars string }{
 		{"no heartbeat", `{}`},
 		// The pool of 2026-10-21 was down for 42 hours: 151200 s before now.
-		{"stale heartbeat", `{"CI_POOL_HB_EXAMPLEMACBO":"848800 4"}`},
-		{"heartbeat from the future", `{"CI_POOL_HB_EXAMPLEMACBO":"1000100 4"}`},
+		{"stale heartbeat", `{"CI_POOL_HB_EXAMPLEMACBO":"848800 4 0 arm64"}`},
+		{"heartbeat from the future", `{"CI_POOL_HB_EXAMPLEMACBO":"1000100 4 0 arm64"}`},
 	}
+	// Three cases, three lines: a value route.sh ignores would read as "no
+	// heartbeat" and quote the notice three times.
+	seen := map[string]string{}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			lines := routeAnnotations(t, hosted, now, c.vars)
 			if len(lines) != 1 {
 				t.Fatalf("route.sh printed %d annotations, want 1: %q", len(lines), lines)
 			}
+			if prev, ok := seen[lines[0]]; ok {
+				t.Fatalf("the %s case prints the same line as the %s case: %s", c.name, prev, lines[0])
+			}
+			seen[lines[0]] = c.name
 			if !strings.Contains(string(readme), lines[0]) {
 				t.Errorf("README.md does not contain the line route.sh prints:\n%s", lines[0])
 			}

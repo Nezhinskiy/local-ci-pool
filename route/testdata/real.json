@@ -1,4 +1,4 @@
 {
-  "CI_POOL_HB_ALPHA": "1 2",
+  "CI_POOL_HB_ALPHA": "1 2 0 arm64",
   "CI_POOL_HB_BETA": "x"
 }

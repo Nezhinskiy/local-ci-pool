@@ -211,7 +211,7 @@ matches); with a label no runner serves, the `test` job waits in the queue witho
 [Routing](#routing)).
 
 You should see, after a push, a green run whose `route` job ends with the notice
-`no Mac heartbeat found; running on ubuntu-24.04-arm` and whose `test` job ran on a GitHub-hosted
+`no heartbeat found; running on ubuntu-24.04-arm` and whose `test` job ran on a GitHub-hosted
 runner.
 
 If it fails: the push of a workflow file over HTTPS needs the `workflow` scope (step 1); a typo in
@@ -373,9 +373,9 @@ When `route` falls back in `auto` mode, it says so in the run, as an annotation 
 The jobs still run, on the hosted label. With the workflow of step 3, the three cases read:
 
 ```
-::notice title=local-ci-pool::no Mac heartbeat found; running on ubuntu-24.04-arm
-::warning title=local-ci-pool::no fresh Mac heartbeat (the newest, CI_POOL_HB_EXAMPLEMACBO, is 1d 18h old); running on ubuntu-24.04-arm
-::warning title=local-ci-pool::no fresh Mac heartbeat (the newest, CI_POOL_HB_EXAMPLEMACBO, is in the future); running on ubuntu-24.04-arm
+::notice title=local-ci-pool::no heartbeat found; running on ubuntu-24.04-arm
+::warning title=local-ci-pool::no fresh heartbeat (the newest, CI_POOL_HB_EXAMPLEMACBO, is 1d 18h old); running on ubuntu-24.04-arm
+::warning title=local-ci-pool::no fresh heartbeat (the newest, CI_POOL_HB_EXAMPLEMACBO, is in the future); running on ubuntu-24.04-arm
 ```
 
 - The notice: the repository has no heartbeat variable at all. No Mac has ever published one, or

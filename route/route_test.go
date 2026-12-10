@@ -225,7 +225,7 @@ func TestRouteSelection(t *testing.T) {
 // The table above fixes the clock with ROUTE_TEST_NOW. These two run the
 // script's real default clock (`date +%s`) against a heartbeat stamped now.
 func TestRouteDefaultClockSeesFreshHeartbeat(t *testing.T) {
-	vars := fmt.Sprintf("{\n  \"CI_POOL_HB_ALPHA\": \"%d 2\"\n}\n", time.Now().Unix())
+	vars := fmt.Sprintf("{\n  \"CI_POOL_HB_ALPHA\": \"%d 2 0 arm64\"\n}\n", time.Now().Unix())
 	for name, extra := range map[string]map[string]string{
 		"clock_override_unset": {},
 		// A caller workflow's own NOW must not skew freshness.
@@ -279,6 +279,9 @@ func TestRouteRejectsBadInputs(t *testing.T) {
 		"local_label_newline":    {"LOCAL_LABEL": "mac\nlocal=true"},
 		"fallback_unknown":       {"FALLBACK": "queue"},
 		"fallback_newline":       {"FALLBACK": "wait\nskip=true"},
+		"arch_github_upper":      {"ARCH": "ARM64"},
+		"arch_github_x64":        {"ARCH": "x64"},
+		"arch_newline":           {"ARCH": "arm64\nlabel=evil"},
 	}
 	for name, env := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -299,7 +302,10 @@ func TestRouteRejectsBadInputs(t *testing.T) {
 			if strings.HasPrefix(name, "fallback") && !strings.Contains(r.stderr, "route: fallback must be hosted, wait or skip") {
 				t.Errorf("want the fallback message on stderr, got %q", r.stderr)
 			}
-			if strings.HasPrefix(name, "local_label") && r.exit != 1 {
+			if strings.HasPrefix(name, "arch") && !strings.Contains(r.stderr, "route: arch must be arm64 or amd64, or empty") {
+				t.Errorf("want the arch message on stderr, got %q", r.stderr)
+			}
+			if (strings.HasPrefix(name, "local_label") || strings.HasPrefix(name, "arch")) && r.exit != 1 {
 				t.Errorf("want exit 1, got %d", r.exit)
 			}
 		})
@@ -339,6 +345,7 @@ func TestActionWiring(t *testing.T) {
 		"MODE":          "inputs.mode",
 		"FALLBACK":      "inputs.fallback",
 		"LOCAL_LABEL":   "inputs.local-label",
+		"ARCH":          "inputs.arch",
 		"ACTION_PATH":   "github.action_path",
 	}
 	for env, expr := range wiring {
@@ -413,9 +420,9 @@ func wantOneAnnotation(t *testing.T, r result, want string) {
 
 func TestRouteWarnsWhenHeartbeatsAreStale(t *testing.T) {
 	r := runRoute(t, map[string]string{
-		"VARS_JSON": `{"CI_POOL_HB_M1":"992800 4","CI_POOL_HB_M2":"900000 2"}`, // newest 7200 s old
+		"VARS_JSON": `{"CI_POOL_HB_M1":"992800 4 0 arm64","CI_POOL_HB_M2":"900000 2 0 amd64"}`, // newest 7200 s old
 	})
-	wantOneAnnotation(t, r, "::warning title=local-ci-pool::no fresh Mac heartbeat (the newest, CI_POOL_HB_M1, is 2h 0m old); running on ubuntu-24.04")
+	wantOneAnnotation(t, r, "::warning title=local-ci-pool::no fresh heartbeat (the newest, CI_POOL_HB_M1, is 2h 0m old); running on ubuntu-24.04")
 	got := parseOutputs(t, r)
 	if got["label"] != hostedLabel || got["local"] != "false" {
 		t.Errorf("got %v, want the hosted label", got)
@@ -424,22 +431,22 @@ func TestRouteWarnsWhenHeartbeatsAreStale(t *testing.T) {
 
 func TestRouteNoticeWhenNoHeartbeats(t *testing.T) {
 	r := runRoute(t, map[string]string{"VARS_JSON": "{}"})
-	wantOneAnnotation(t, r, "::notice title=local-ci-pool::no Mac heartbeat found; running on ubuntu-24.04")
+	wantOneAnnotation(t, r, "::notice title=local-ci-pool::no heartbeat found; running on ubuntu-24.04")
 	if got := parseOutputs(t, r); got["label"] != hostedLabel || got["local"] != "false" {
 		t.Errorf("got %v, want the hosted label", got)
 	}
 }
 
 func TestRouteStaleHeartbeatFromTheFuture(t *testing.T) {
-	r := runRoute(t, map[string]string{"VARS_JSON": `{"CI_POOL_HB_M1":"1000100 4"}`}) // 100 s ahead, beyond the 30 s skew
-	wantOneAnnotation(t, r, "::warning title=local-ci-pool::no fresh Mac heartbeat (the newest, CI_POOL_HB_M1, is in the future); running on ubuntu-24.04")
+	r := runRoute(t, map[string]string{"VARS_JSON": `{"CI_POOL_HB_M1":"1000100 4 0 arm64"}`}) // 100 s ahead, beyond the 30 s skew
+	wantOneAnnotation(t, r, "::warning title=local-ci-pool::no fresh heartbeat (the newest, CI_POOL_HB_M1, is in the future); running on ubuntu-24.04")
 	if got := parseOutputs(t, r); got["label"] != hostedLabel || got["local"] != "false" {
 		t.Errorf("got %v, want the hosted label", got)
 	}
 }
 
 func TestRouteNoAnnotationWhenLocal(t *testing.T) {
-	r := runRoute(t, map[string]string{"VARS_JSON": `{"CI_POOL_HB_M1":"1000000 3"}`})
+	r := runRoute(t, map[string]string{"VARS_JSON": `{"CI_POOL_HB_M1":"1000000 3 1 arm64"}`})
 	if r.exit != 0 {
 		t.Fatalf("exit %d: %s", r.exit, r.stderr)
 	}
@@ -452,7 +459,7 @@ func TestRouteNoAnnotationWhenLocal(t *testing.T) {
 }
 
 func TestRouteNoAnnotationWhenForcedHosted(t *testing.T) {
-	r := runRoute(t, map[string]string{"VARS_JSON": `{"CI_POOL_HB_M1":"1000000 3"}`, "MODE": "hosted"})
+	r := runRoute(t, map[string]string{"VARS_JSON": `{"CI_POOL_HB_M1":"1000000 3 1 arm64"}`, "MODE": "hosted"})
 	if r.exit != 0 {
 		t.Fatalf("exit %d: %s", r.exit, r.stderr)
 	}
@@ -477,15 +484,15 @@ func TestFmtAge(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.want, func(t *testing.T) {
-			vars := fmt.Sprintf(`{"CI_POOL_HB_M1":"%d 2"}`, 1000000-c.age)
+			vars := fmt.Sprintf(`{"CI_POOL_HB_M1":"%d 2 0 arm64"}`, 1000000-c.age)
 			r := runRoute(t, map[string]string{"VARS_JSON": vars})
-			wantOneAnnotation(t, r, "::warning title=local-ci-pool::no fresh Mac heartbeat (the newest, CI_POOL_HB_M1, is "+c.want+" old); running on ubuntu-24.04")
+			wantOneAnnotation(t, r, "::warning title=local-ci-pool::no fresh heartbeat (the newest, CI_POOL_HB_M1, is "+c.want+" old); running on ubuntu-24.04")
 		})
 	}
 }
 
 func TestRouteLocalLabelOverride(t *testing.T) {
-	r := runRoute(t, map[string]string{"LOCAL_LABEL": "mac-runner", "VARS_JSON": `{"CI_POOL_HB_M1":"1000000 3"}`})
+	r := runRoute(t, map[string]string{"LOCAL_LABEL": "mac-runner", "VARS_JSON": `{"CI_POOL_HB_M1":"1000000 3 1 arm64"}`})
 	if r.exit != 0 {
 		t.Fatalf("exit %d: %s", r.exit, r.stderr)
 	}
@@ -501,7 +508,7 @@ func TestRouteLocalLabelDefault(t *testing.T) {
 		"empty": {"LOCAL_LABEL": ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			env["VARS_JSON"] = `{"CI_POOL_HB_M1":"1000000 3"}`
+			env["VARS_JSON"] = `{"CI_POOL_HB_M1":"1000000 3 1 arm64"}`
 			r := runRoute(t, env)
 			if r.exit != 0 {
 				t.Fatalf("exit %d: %s", r.exit, r.stderr)
@@ -513,50 +520,93 @@ func TestRouteLocalLabelDefault(t *testing.T) {
 	}
 }
 
-// The pool writes "<epoch> <slots> <free>", a plain heartbeat.sh "<epoch>
-// <slots>": both count, and only the slots add up. A fourth field or a free
-// count above 8 is no heartbeat.
-func TestRouteAcceptsTwoAndThreeFields(t *testing.T) {
-	for vars, want := range map[string]string{
-		`{"CI_POOL_HB_ALPHA":"1000000 1 1","CI_POOL_HB_BETA":"1000000 2"}`: "3",
-		`{"CI_POOL_HB_ALPHA":"1000000 2 3 4"}`:                             "",
-		`{"CI_POOL_HB_ALPHA":"1000000 2 9"}`:                               "",
+// One value format (spec §3): anything but "<epoch> <slots> <free> <arch>"
+// is no heartbeat, however close.
+func TestRouteIgnoresOtherValueForms(t *testing.T) {
+	for _, v := range []string{
+		"1000000 2", "1000000 2 1", "1000000 2 1 arm64 ", "1000000 2 1 arm64\n",
+		"1000000 2 1 ARM64", "1000000 2 1 x64", "1000000 2 9 arm64", "1000000 2 1 arm64 4",
 	} {
-		r := runRoute(t, map[string]string{"VARS_JSON": vars})
-		got := parseOutputs(t, r)
-		if want == "" {
-			wantOneAnnotation(t, r, "::notice title=local-ci-pool::no Mac heartbeat found; running on ubuntu-24.04")
-			if got["local"] != "false" {
-				t.Errorf("%s: got %v, want the hosted label", vars, got)
-			}
-			continue
-		}
-		if got["label"] != localLabel || got["shards"] != want || got["local"] != "true" {
-			t.Errorf("%s: got %v, want label=%s shards=%s local=true", vars, got, localLabel, want)
+		r := runRoute(t, map[string]string{"VARS_JSON": fmt.Sprintf(`{"CI_POOL_HB_ALPHA":%q}`, v)})
+		wantOneAnnotation(t, r, "::notice title=local-ci-pool::no heartbeat found; running on ubuntu-24.04")
+		if got := parseOutputs(t, r); got["local"] != "false" {
+			t.Errorf("%q: got %v, want the hosted label", v, got)
 		}
 	}
 }
 
-// fallback decides what auto does when no Mac is fresh, and nothing else.
-func TestRouteFallbackModes(t *testing.T) {
-	for _, c := range []struct {
-		fallback, label, shards, local, skip, note string
+// The tie (spec §4): with arch, only machines of that architecture count, the
+// newest in an annotation is one of them, and the annotations name the
+// architecture. Untied, every fresh machine counts. fallback acts only when
+// nothing counted.
+func TestRouteArchMatrix(t *testing.T) {
+	type machine struct{ key, slots, arch string }
+	mac := machine{"CI_POOL_HB_EXAMPLEMAC", "3", "arm64"}
+	pc := machine{"CI_POOL_HB_EXAMPLEPC", "2", "amd64"}
+	hb := func(m machine, epoch int) string {
+		return fmt.Sprintf("%q:\"%d %s 1 %s\"", m.key, epoch, m.slots, m.arch)
+	}
+	for _, tie := range []struct {
+		arch, label, a, both string
+		own, other           machine
 	}{
-		{"hosted", hostedLabel, hostedShards, "false", "false", "no Mac heartbeat found; running on ubuntu-24.04"},
-		{"wait", localLabel, "1", "true", "false", "no fresh Mac; jobs wait for one on alpha-local"},
-		{"skip", hostedLabel, hostedShards, "false", "true", "no fresh Mac; skip is true"},
+		{"", localLabel, "", "4", mac, pc},
+		{"arm64", "alpha-local-arm64", "arm64 ", "3", mac, pc},
+		{"amd64", "alpha-local-amd64", "amd64 ", "2", pc, mac},
 	} {
-		t.Run(c.fallback, func(t *testing.T) {
-			r := runRoute(t, map[string]string{"FALLBACK": c.fallback})
-			wantOneAnnotation(t, r, "::notice title=local-ci-pool::"+c.note)
-			got := parseOutputs(t, r)
-			if got["label"] != c.label || got["shards"] != c.shards || got["local"] != c.local || got["skip"] != c.skip {
-				t.Errorf("no fresh Mac: got %v, want label=%s shards=%s local=%s skip=%s", got, c.label, c.shards, c.local, c.skip)
+		// own is 2 h old, other 1 h: the newest is the other only when untied.
+		staleNewest, staleAge := tie.own.key, "2h 0m"
+		otherLocal := ""
+		if tie.arch == "" {
+			staleNewest, staleAge, otherLocal = tie.other.key, "1h 0m", tie.other.slots
+		}
+		for _, sit := range []struct {
+			name, vars, shards, note string // shards empty: nothing counted
+		}{
+			{"matching_fresh", "{" + hb(tie.own, 999900) + "," + hb(tie.other, 999900) + "}", tie.both, ""},
+			{"other_fresh_only", "{" + hb(tie.other, 999900) + "}", otherLocal,
+				"::notice title=local-ci-pool::no " + tie.a + "heartbeat found; running on ubuntu-24.04"},
+			{"matching_stale", "{" + hb(tie.own, 992800) + "," + hb(tie.other, 996400) + "}", "",
+				"::warning title=local-ci-pool::no fresh " + tie.a + "heartbeat (the newest, " + staleNewest + ", is " + staleAge + " old); running on ubuntu-24.04"},
+			{"none", "{}", "", "::notice title=local-ci-pool::no " + tie.a + "heartbeat found; running on ubuntu-24.04"},
+		} {
+			for _, fallback := range []string{"hosted", "wait", "skip"} {
+				t.Run(tie.arch+"/"+sit.name+"/"+fallback, func(t *testing.T) {
+					r := runRoute(t, map[string]string{"ARCH": tie.arch, "FALLBACK": fallback, "VARS_JSON": sit.vars})
+					if r.exit != 0 {
+						t.Fatalf("exit %d\nstderr: %s", r.exit, r.stderr)
+					}
+					want := map[string]string{"label": tie.label, "shards": sit.shards, "local": "true", "skip": "false"}
+					note := ""
+					switch {
+					case sit.shards != "":
+					case fallback == "wait":
+						want["shards"] = "1"
+						note = "::notice title=local-ci-pool::no fresh " + tie.a + "machine; jobs wait for one on " + tie.label
+					case fallback == "skip":
+						want = map[string]string{"label": hostedLabel, "shards": hostedShards, "local": "false", "skip": "true"}
+						note = "::notice title=local-ci-pool::no fresh " + tie.a + "machine; skip is true"
+					default:
+						want = map[string]string{"label": hostedLabel, "shards": hostedShards, "local": "false", "skip": "false"}
+						note = sit.note
+					}
+					if got := parseOutputs(t, r); fmt.Sprint(got) != fmt.Sprint(want) {
+						t.Errorf("got %v, want %v", got, want)
+					}
+					if got := annotations(r.stdout); note == "" && len(got) != 0 || note != "" && (len(got) != 1 || got[0] != note) {
+						t.Errorf("annotations = %q, want %q", got, note)
+					}
+				})
 			}
-			r = runRoute(t, map[string]string{"FALLBACK": c.fallback, "VARS_JSON": `{"CI_POOL_HB_ALPHA":"1000000 2 0"}`})
-			if got := parseOutputs(t, r); got["label"] != localLabel || got["shards"] != "2" || got["skip"] != "false" || len(annotations(r.stdout)) != 0 {
-				t.Errorf("a fresh Mac: got %v and %q, want the local label, skip=false and no annotation", got, r.stdout)
-			}
-		})
+		}
+	}
+}
+
+// An explicit local-label is used as given with arch, for another runner that
+// publishes its architecture with heartbeat.sh --arch.
+func TestRouteArchKeepsExplicitLocalLabel(t *testing.T) {
+	r := runRoute(t, map[string]string{"ARCH": "arm64", "LOCAL_LABEL": "my-mac", "VARS_JSON": `{"CI_POOL_HB_M1":"1000000 2 0 arm64"}`})
+	if got := parseOutputs(t, r); got["label"] != "my-mac" || got["local"] != "true" {
+		t.Errorf("got %v, want label=my-mac local=true", got)
 	}
 }

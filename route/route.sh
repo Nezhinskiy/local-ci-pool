@@ -8,8 +8,10 @@
 #   VARS_JSON      toJSON(vars)
 #   IDENTITY       repository identity, [a-z0-9-]
 #   HOSTED_LABEL   label to use when no machine is fresh
+#   ARCH           arm64 | amd64 | empty: count only machines of that architecture
 #   LOCAL_LABEL    label to use when a machine is fresh, [a-z0-9.-]{1,64}
-#                  (optional; defaults to <IDENTITY>-local)
+#                  (optional; defaults to <IDENTITY>-local, or
+#                  <IDENTITY>-local-<ARCH> with ARCH)
 #   HOSTED_SHARDS  shard count to use when no machine is fresh
 #   MODE           auto | hosted
 #   FALLBACK       hosted | wait | skip: what auto does when no machine is fresh
@@ -29,7 +31,8 @@ command -v jq > /dev/null 2>&1 || die "jq is required but was not found on PATH"
 identity="${IDENTITY-}"
 hosted_label="${HOSTED_LABEL-}"
 hosted_shards="${HOSTED_SHARDS-}"
-local_label="${LOCAL_LABEL:-${identity}-local}"
+arch="${ARCH-}"
+local_label="${LOCAL_LABEL:-${identity}-local${arch:+-$arch}}"
 mode="${MODE-auto}"
 fallback="${FALLBACK-hosted}"
 now="${ROUTE_TEST_NOW-}"
@@ -38,6 +41,11 @@ if [[ -z "$now" ]]; then
 fi
 
 [[ "$identity" =~ ^[a-z0-9-]{1,40}$ ]] || die "identity must match [a-z0-9-]{1,40}"
+# arch reaches the label and the annotations: a workflow input carrying a
+# newline or "::" would inject an output line or a workflow command, so the
+# fixed tokens are the anchor. GitHub's ARM64 and X64 are refused too: the job
+# fails rather than guessing.
+[[ "$arch" =~ ^(arm64|amd64)?$ ]] || die "arch must be arm64 or amd64, or empty"
 [[ "$hosted_label" =~ ^[a-z0-9.-]{1,64}$ ]] || die "hosted-label must match [a-z0-9.-]{1,64}"
 [[ "$local_label" =~ ^[a-z0-9.-]{1,64}$ ]] || die "local-label must match [a-z0-9.-]{1,64}"
 [[ "$hosted_shards" =~ ^[1-9][0-9]?$ ]] || die "hosted-shards must be a positive integer below 100"
@@ -61,27 +69,31 @@ fmt_age() {
 
 fresh=0
 total=0
-# The newest entry that passed the key/value filters, fresh or not; it names
-# the machine in the fallback annotation.
+# The newest entry that passed the key/value filters and the arch, fresh or
+# not; it names the machine in the fallback annotation.
 newest_epoch=-1
 newest_key=""
 
 if [[ "$mode" == "auto" ]]; then
-  # \A and \z, not ^ and $: with a trailing newline in a key or value, ^...$
-  # still matches.
+  # Any repository writer can set these variables; the key and value patterns
+  # below are the anchor, and anything else is ignored. \A and \z, not ^ and
+  # $: with a trailing newline in a key or value, ^...$ still matches.
   if ! entries="$(printf '%s' "${VARS_JSON-}" | jq -r '
       to_entries[]
       | select(.key | test("\\ACI_POOL_HB_[A-Z0-9]{1,12}\\z"))
       | select(.value | type == "string")
-      | select(.value | test("\\A[0-9]{1,12} [1-8]( [0-8])?\\z"))
+      | select(.value | test("\\A[0-9]{1,12} [1-8] [0-8] (arm64|amd64)\\z"))
       | "\(.key) \(.value)"' 2> /dev/null)"; then
     echo "route: vars-json is not a valid JSON object; treating it as no machines" >&2
     entries=""
   fi
 
   if [[ -n "$entries" ]]; then
-    # A pool's value has a third field, its free slots; the routing needs only the first two.
-    while read -r key epoch slots _; do
+    # "<epoch> <slots> <free> <arch>"; the free slots are the spillover's, not the routing's.
+    while read -r key epoch slots _ hb_arch; do
+      if [[ -n "$arch" && "$hb_arch" != "$arch" ]]; then
+        continue
+      fi
       age=$((10#$now - 10#$epoch))
       if ((10#$epoch > newest_epoch)); then
         newest_epoch=$((10#$epoch))
@@ -116,15 +128,16 @@ else
 fi
 
 # Annotations only when auto mode had to fall back. Every interpolated value is
-# validated above (the key by the jq filter, the label by its input pattern),
-# so no %, : or newline can reach a workflow command.
+# validated above (the key by the jq filter, the label and arch by their input
+# patterns), so no %, : or newline can reach a workflow command.
+a="${arch:+$arch }"
 if [[ "$mode" == "auto" && "$fresh" -eq 0 ]]; then
   if [[ "$fallback" == "wait" ]]; then
-    printf '::notice title=local-ci-pool::no fresh Mac; jobs wait for one on %s\n' "$label"
+    printf '::notice title=local-ci-pool::no fresh %smachine; jobs wait for one on %s\n' "$a" "$label"
   elif [[ "$fallback" == "skip" ]]; then
-    printf '::notice title=local-ci-pool::no fresh Mac; skip is true\n'
+    printf '::notice title=local-ci-pool::no fresh %smachine; skip is true\n' "$a"
   elif [[ -z "$newest_key" ]]; then
-    printf '::notice title=local-ci-pool::no Mac heartbeat found; running on %s\n' "$label"
+    printf '::notice title=local-ci-pool::no %sheartbeat found; running on %s\n' "$a" "$label"
   else
     newest_age=$((10#$now - newest_epoch))
     if ((newest_age < 0)); then
@@ -132,7 +145,7 @@ if [[ "$mode" == "auto" && "$fresh" -eq 0 ]]; then
     else
       newest_desc="is $(fmt_age "$newest_age") old"
     fi
-    printf '::warning title=local-ci-pool::no fresh Mac heartbeat (the newest, %s, %s); running on %s\n' "$newest_key" "$newest_desc" "$label"
+    printf '::warning title=local-ci-pool::no fresh %sheartbeat (the newest, %s, %s); running on %s\n' "$a" "$newest_key" "$newest_desc" "$label"
   fi
 fi
 

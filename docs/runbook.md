@@ -650,9 +650,9 @@ fresh heartbeat, so the question is why this one did not.
    three lines, here for `hosted-label: ubuntu-24.04-arm`:
 
    ```
-   ::notice title=local-ci-pool::no Mac heartbeat found; running on ubuntu-24.04-arm
-   ::warning title=local-ci-pool::no fresh Mac heartbeat (the newest, CI_POOL_HB_EXAMPLEMACBO, is 1d 18h old); running on ubuntu-24.04-arm
-   ::warning title=local-ci-pool::no fresh Mac heartbeat (the newest, CI_POOL_HB_EXAMPLEMACBO, is in the future); running on ubuntu-24.04-arm
+   ::notice title=local-ci-pool::no heartbeat found; running on ubuntu-24.04-arm
+   ::warning title=local-ci-pool::no fresh heartbeat (the newest, CI_POOL_HB_EXAMPLEMACBO, is 1d 18h old); running on ubuntu-24.04-arm
+   ::warning title=local-ci-pool::no fresh heartbeat (the newest, CI_POOL_HB_EXAMPLEMACBO, is in the future); running on ubuntu-24.04-arm
    ```
 
    - The notice: the repository has no heartbeat variable. Check
