@@ -376,9 +376,12 @@ does not tie it to one architecture.
    of a repository's jobs do, add `"arch": ["arm64"]` to its marker (see the
    [README](../README.md#the-marker)); the new machine leaves that repository alone. Where a few
    do, give those jobs their label from a `route` step with `arch: arm64`
-   ([docs/routing.md](routing.md#tie-a-job-to-one-architecture)). A prebuilt image of one
-   platform runs only on machines of that platform; elsewhere the preflight fails and that project
-   is unhealthy, so build from a Dockerfile, which each machine builds for itself, or exclude it.
+   ([docs/routing.md](routing.md#tie-a-job-to-one-architecture)). A prebuilt image is pulled for
+   the machine's own platform. Where the image's reference is a multi-platform index without that
+   platform, the pull fails and the project is unhealthy. An image built for the other architecture
+   alone runs, if at all, only under emulation, which Docker Desktop provides and a plain Docker
+   Engine may lack, and which is slow. So build from a Dockerfile, which each machine builds for
+   itself, or exclude the repository.
 2. **Install** the pool on the new machine (see [Linux and WSL2](#linux-and-wsl2)).
 3. **Check** on any machine, within two minutes, that `pool status --machines` shows the new one
    fresh in `k of k` repositories (see [The fleet](#the-fleet)).
