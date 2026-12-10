@@ -41,7 +41,8 @@ jobs:
 `ubuntu-24.04-arm` runs the same architecture as an Apple silicon Mac, so a job runs on the same
 instructions whether it lands on the Mac or falls back, and it costs less than the x64 label. It was
 available to a private repository of a personal account on 2026-10-28. Where your account has no
-arm runners, or your Mac is an Intel one, pass `hosted-label: ubuntu-24.04` instead.
+arm runners, or the pool runs on an Intel Mac or an amd64 Linux or WSL2 machine, pass
+`hosted-label: ubuntu-24.04` instead; the Linux installer prints the label that matches the machine.
 
 Pin the action by its full commit SHA; Renovate's `github-actions` manager keeps it current. Take the
 SHA of the latest release (v0.4.0 or later has `local-label` and the

@@ -3,12 +3,15 @@
 [![ci](https://github.com/Nezhinskiy/local-ci-pool/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Nezhinskiy/local-ci-pool/actions/workflows/ci.yml?query=branch%3Amain)
 [![Latest release](https://img.shields.io/github/v/release/Nezhinskiy/local-ci-pool)](https://github.com/Nezhinskiy/local-ci-pool/releases/latest)
 
-A pool of ephemeral GitHub Actions runners on the Macs you already own, for private repositories
-on a personal account. A Mac runs each job in a throwaway Docker container while it is awake; when no
-Mac is awake, GitHub-hosted runners take the job, with no token stored in the repository.
+A pool of ephemeral GitHub Actions runners on the Macs you already own, and on Linux machines and
+Windows PCs (through WSL2), for private repositories on a personal account. A machine runs each job
+in a throwaway Docker container while it is awake; when none is, GitHub-hosted runners take the
+job, with no token stored in the repository.
 
-Status: pre-1.0 (v0.8.x), one maintainer. It has run only on Apple silicon Macs with Docker Desktop
-on macOS 27; the other combinations are untested ([Requirements](#requirements)).
+Status: pre-1.0, one maintainer. Jobs have run on Apple silicon with Docker Desktop on macOS 27 and
+on Ubuntu 24.04 under WSL2 on an x86_64 Windows PC; on `ubuntu-24.04` with Docker Engine, CI proves
+the installer and the service, without a real job; other combinations are untested
+([Requirements](#requirements)).
 
 ![Each Mac writes a heartbeat into a repository variable; a hosted route job reads it and sends the jobs to the Mac's label, or to a hosted label when no heartbeat is fresh](docs/img/routing.svg)
 
@@ -48,7 +51,7 @@ gh auth login --scopes repo,workflow,read:org
 # in a private repository you own: commit the marker and the route job (Quick Start steps 2 and 3)
 gh repo clone Nezhinskiy/local-ci-pool && cd local-ci-pool
 git checkout "$(gh release view --json tagName --jq .tagName)" && ./install.sh
-"$HOME/Library/Application Support/local-ci-pool/bin/pool" status
+"$HOME/Library/Application Support/local-ci-pool/bin/pool" status   # Linux: ~/.local/share/local-ci-pool/bin/pool status
 ```
 
 ## Requirements
@@ -56,7 +59,9 @@ git checkout "$(gh release view --json tagName --jq .tagName)" && ./install.sh
 | What | Needs | Check |
 |---|---|---|
 | Mac | macOS, awake and logged in (the pool is a per-user launchd agent). Tested on macOS 27 only (the runbook measured 27.0.1); no older release has been tried. Apple silicon is verified; an Intel build (`darwin_amd64`) is released but untested | `sw_vers -productVersion` |
-| Docker | Engine 28 or newer, which is Engine API 1.48 (the runner is mounted as an image). Docker Desktop is the verified one; OrbStack and Colima are untested. Give it at least 6 GB of memory and 2 CPUs for one [slot](#slots) | `docker version --format '{{.Server.Version}} (API {{.Server.APIVersion}})'` |
+| Linux | 64-bit, systemd as PID 1, and `sudo` for the installer (the pool runs as a systemd system unit with `User=` set to you). The installer and the service's lifecycle are proven in CI on GitHub's `ubuntu-24.04` image with Docker Engine - Community 28.0.4; no real job has run on bare Linux. Other distributions are untested; SELinux-enforcing ones may need [a label on the binary](docs/runbook.md#linux-and-wsl2) | `systemctl --version` |
+| Windows | WSL2, an Ubuntu distro with `systemd=true` and Docker Engine installed in it. A real job ran on Ubuntu 24.04 under WSL 3.0.5 with Docker Engine 29.10.1. Docker Desktop's WSL backend is untested | `wsl --version` |
+| Docker | Engine 28 or newer, which is Engine API 1.48 (the runner is mounted as an image). On a Mac, Docker Desktop is the verified one; OrbStack and Colima are untested. On Linux and WSL2, rootful Docker Engine with the memory, pids and CPU-quota cgroup controllers; rootless Docker is not supported. One [slot](#slots) needs 6 GB of memory and 2 CPUs in Docker's VM (WSL2: in the WSL VM), or 12 GB and 2 CPUs on a bare Linux host | `docker version --format '{{.Server.Version}} (API {{.Server.APIVersion}})'` |
 | `gh` | 2.68 or newer (the installer verifies the release with `gh attestation verify --source-ref`, which 2.68 introduced), logged in as the account that owns the repositories. The pool's own calls need the `repo` scope; `workflow` lets the same login push the workflow of the Quick Start over HTTPS; `read:org` is part of every `gh` login | `gh auth status` |
 | Repository | private, owned by your personal account, with a [marker](#the-marker) on its default branch. Public and organization-owned repositories are not served | `gh repo view OWNER/NAME --json visibility,owner` |
 | Job image | `bash`, glibc, a CA bundle, and a user that is not root (see [the image](#2-mark-a-repository)). A bare `ubuntu:24.04` has no CA bundle | the pool's preflight |
@@ -69,7 +74,9 @@ git checkout "$(gh release view --json tagName --jq .tagName)" && ./install.sh
   `docker build` do not work, because a job container gets no Docker socket. A repository whose
   jobs need Docker opts them into the docker class instead, one throwaway VM per job
   ([docs/docker-class.md](docs/docker-class.md)).
-- Linux jobs only, in the Mac's architecture: arm64 on Apple silicon.
+- Linux jobs only, in the machine's architecture: arm64 on Apple silicon, usually amd64 on Linux and
+  WSL2. Serve a repository from machines of one architecture: they share one label.
+- The docker class runs on macOS only; on Linux it is reported as not served here.
 - Private repositories of a personal account only. A public repository is refused.
 - The job runs in your marker image, not in GitHub's runner image, so the tools GitHub preinstalls
   are not there unless your image has them.
@@ -79,7 +86,9 @@ git checkout "$(gh release view --json tagName --jq .tagName)" && ./install.sh
   the image, not with `sudo apt-get` in a step.
 - Jobs cannot reach each other's ports: every job container of the pool joins one bridge network
   with traffic between containers turned off.
-- A Mac must be awake and logged in.
+- A Mac must be awake and logged in. A WSL2 distro must be running, and WSL stops an idle one; a
+  stopped or shut-down distro cuts a drain to 10 to 30 seconds, and its running jobs are lost
+  ([runbook](docs/runbook.md#wsl2)).
 
 ## Quick Start
 
@@ -195,8 +204,9 @@ jobs:
 Until the pool is up, `route` falls back to the hosted label, so committing this first is safe: the
 run goes green on a hosted runner. The `route` job itself always runs on a hosted runner, and
 GitHub bills each hosted job by the started minute, so every run costs at least one hosted minute.
-Where your account has no arm runners, or your Mac is an Intel one, use `hosted-label: ubuntu-24.04`
-instead; with a label no runner serves, the `test` job waits in the queue without an error (see
+Where your account has no arm runners, or the pool runs on an Intel Mac or an amd64 Linux or WSL2
+machine, use `hosted-label: ubuntu-24.04` instead (the Linux installer prints the label that
+matches); with a label no runner serves, the `test` job waits in the queue without an error (see
 [Routing](#routing)).
 
 You should see, after a push, a green run whose `route` job ends with the notice
@@ -237,6 +247,13 @@ If it fails, it says why, and the checks run before it replaces anything: `gh is
 ready within a minute is only reported: the first start downloads the runner and builds its image.
 The installed binary is not on your `PATH`, and the pool does not run in your shell; it logs to
 `~/Library/Logs/local-ci-pool/pool.log`.
+
+On Linux and WSL2 the same commands install the pool as the systemd unit `local-ci-pool`. The
+installer prints the commands it runs with `sudo` before the first one, and `--dry-run` lists them.
+The binary is `~/.local/share/local-ci-pool/bin/pool`, and the logs are in the journal
+(`journalctl -u local-ci-pool`). The first start prints `the pool … runs and is still getting
+ready` while it builds the runner image. The [runbook](docs/runbook.md#linux-and-wsl2) has the
+rest, WSL2's lifetime settings included.
 
 ### 5. Check the pool and run a job
 
@@ -288,10 +305,10 @@ To remove everything the installer placed, run `./install.sh --uninstall` (see
 ## How it works
 
 1. A repository opts in by committing a marker, `.github/local-ci.json`, on its default branch.
-2. A `pool` program on each Mac registers one scale set per served repository and starts one
+2. A `pool` program on each machine registers one scale set per served repository and starts one
    ephemeral runner container per job, up to the machine's slot limit.
-3. Each Mac publishes a heartbeat as a repository variable. A hosted `route` job reads the
-   heartbeats and decides whether the expensive jobs run on a Mac or on a hosted runner.
+3. Each machine publishes a heartbeat as a repository variable. A hosted `route` job reads the
+   heartbeats and decides whether the expensive jobs run on your machines or on a hosted runner.
 
 ### The marker
 
@@ -321,8 +338,15 @@ slots = min(floor((round(MemTotal / 2^30) - 2) / 4), floor(NCPU / 2), 8)
 ```
 
 `MemTotal` and `NCPU` come from `docker info`. The memory term rounds to the nearest GiB because the
-Docker Desktop VM reports slightly less than its slider value. The pool refuses to start when
-`slots` is below 1. A [cap on jobs](#configuration-optional) can lower it.
+Docker Desktop VM reports slightly less than its slider value. On WSL2 the same formula applies to
+the WSL VM, which `memory=` and `processors=` in `%UserProfile%\.wslconfig` size, and which your
+other distros share. On bare Linux `docker info` is the whole host, so 8 GiB stay with it:
+
+```
+slots = min(floor((round(MemTotal / 2^30) - 8) / 4), floor(NCPU / 2), 8)
+```
+
+The pool refuses to start when `slots` is below 1. A [cap on jobs](#configuration-optional) can lower it.
 
 
 ## Routing
@@ -388,8 +412,10 @@ code: everything a job runs is code from those repositories. In short:
   minute old, that the repository is private; a failed check is a refusal.
 - Release binaries are built by this repository's CI and carry build provenance, which the installer
   verifies before it places anything.
-- What a job can still reach: services bound to `127.0.0.1` on the Mac (through Docker Desktop's host
-  gateway), your LAN and the internet; it can fill the Docker VM's disk, because there is no disk cap.
+- What a job can still reach: services bound to `127.0.0.1` on a Mac (through Docker Desktop's host
+  gateway); on Linux and WSL2, the host's services bound to `0.0.0.0`, and under WSL2 those of every
+  distro on the PC; your LAN and the internet. It can fill Docker's disk, because there is no disk
+  cap.
   Anyone with write access to a repository can set its heartbeat variables and so steer the routing
   (for example, queue jobs for a Mac that is not there); they can already edit its workflows.
 
@@ -404,7 +430,7 @@ pages we read describe no built-in fallback to GitHub-hosted runners.
 
 | Project | Host | Ephemeral | Hosted fallback | Secret needed for fallback | Personal accounts |
 |---|---|---|---|---|---|
-| local-ci-pool | macOS, Docker Engine 28+ | yes, a container per job | built in (`route`, heartbeat variables) | none | yes (only) |
+| local-ci-pool | macOS, Linux, WSL2; Docker Engine 28+ | yes, a container per job | built in (`route`, heartbeat variables) | none | yes (only) |
 | [deckhand](https://github.com/roark-dev/deckhand) | macOS or Linux; Colima, OrbStack, Docker Desktop | yes, a container per job (optional warm runners) | none | n/a | yes (repository scale sets; reuses the `gh` login) |
 | [runscaler](https://github.com/ysya/runscaler) | Linux or macOS | yes (container or Tart macOS VM) | none | n/a | repository or organization |
 | [gharp](https://github.com/muhac/actions-runner-pool) | any Docker host; needs a public HTTPS URL | yes (webhook-driven containers) | none | n/a | yes |
@@ -430,7 +456,7 @@ max = 4      # a whole number, 1 or more
 vms = 2      # docker-class VMs at once, 1 to 4; 1 without it
 ```
 
-The file is `~/.config/local-ci-pool/config.toml`; when only
+The file is `~/.config/local-ci-pool/config.toml`; on a Mac, when only
 `~/Library/Application Support/local-ci-pool/config.toml` exists, the pool reads that one
 ([the exact rule](docs/runbook.md#limiting-concurrent-jobs)). Without the file, or without `max`, the
 slots alone decide. With it, at most `min(slots, max)` container jobs run, and container jobs and the
@@ -440,8 +466,8 @@ takes effect without a restart; a lowered cap stops no running job. `pool status
 the last valid cap staying in force, and reported (`config invalid`); the runbook has
 [the details](docs/runbook.md#limiting-concurrent-jobs). Nothing writes the file for you.
 
-[coreslot](https://github.com/core-slot/coreslot) is a separate, optional tool that admits work on a
-Mac by its memory; the pool runs without it. Where coreslot is installed
+[coreslot](https://github.com/core-slot/coreslot) is a separate, optional memory guard for macOS and
+Linux; the pool runs without it, and finds it on any OS. Where coreslot is installed
 ([runbook](docs/runbook.md#coreslot)), each job's runner takes its job at once and
 parks before the first step until coreslot admits its memory; `pool status` shows the parked runners
 (`coreslot: parked 1, held 0`). That needs a coreslot whose `coreslot run` accepts `--age` and whose
@@ -455,9 +481,10 @@ Without coreslot the jobs run at once.
 
 The latest release is the one `install.sh` installs, and `pool version` prints it; the
 [releases page](https://github.com/Nezhinskiy/local-ci-pool/releases) lists them, each with notes on
-what changed. A release has `darwin_arm64` and `darwin_amd64` archives, their checksums and build
-provenance. Of those, only Apple silicon with Docker Desktop on macOS 27 has run the pool; the other
-combinations are untested ([Requirements](#requirements)).
+what changed. A release has `darwin_arm64`, `darwin_amd64`, `linux_amd64` and `linux_arm64`
+archives, their checksums and build provenance. Jobs have run on `darwin_arm64` with Docker Desktop
+on macOS 27 and on `linux_amd64` under WSL2; CI runs `linux_amd64` as a service on `ubuntu-24.04`;
+`darwin_amd64` and `linux_arm64` are untested ([Requirements](#requirements)).
 
 Supported upstream: `actions/scaleset v0.5.0`, pinned exactly.
 
