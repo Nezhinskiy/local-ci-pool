@@ -17,17 +17,27 @@ import (
 // cmdStatus prints the state of the pool that is running on this machine, read
 // from its health endpoint. It exits 0 when the pool is healthy, 1 when the
 // endpoint answers 503 (Docker down or the login lost), and exitNotRunning
-// when nothing answers.
+// when nothing answers. With --machines it shows the fleet instead, read
+// from GitHub (fleet.go).
 func cmdStatus(ctx context.Context, args []string, stdout, stderr io.Writer, svc services) int {
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	asJSON := fs.Bool("json", false, "print the endpoint's body as it is")
 	addr := fs.String("health-addr", supervisor.DefaultHealthAddr, "the pool's health endpoint address")
+	machines := fs.Bool("machines", false, "show every machine of the pool, from the repositories' heartbeats")
 	if err := fs.Parse(args); err != nil {
 		return usageError(stderr, err.Error())
 	}
 	if fs.NArg() != 0 {
 		return usageError(stderr, fmt.Sprintf("unexpected argument %q", fs.Arg(0)))
+	}
+	if *machines {
+		addrSet := false
+		fs.Visit(func(f *flag.Flag) { addrSet = addrSet || f.Name == "health-addr" })
+		if addrSet {
+			return usageError(stderr, "--machines reads GitHub, not a health endpoint: drop --health-addr")
+		}
+		return cmdFleet(ctx, *asJSON, stdout, stderr, svc)
 	}
 	if err := checkHealthAddr(*addr); err != nil {
 		return usageError(stderr, err.Error())

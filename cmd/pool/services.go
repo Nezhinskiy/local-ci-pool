@@ -33,6 +33,7 @@ func realServices() services {
 		newForgetter: newRealForgetter,
 		fetchHealth:  fetchHealth,
 		goos:         runtime.GOOS,
+		now:          time.Now,
 	}
 }
 
@@ -126,7 +127,7 @@ func findCoreslot(home string) string {
 
 func newRealForgetter(*slog.Logger) (forgetter, error) {
 	gh := github.New(ghauth.NewSource(nil), "")
-	return forgetter{source: gh, deleter: gh, machine: machine.LocalName}, nil
+	return forgetter{source: gh, deleter: gh, vars: gh, machine: machine.LocalName}, nil
 }
 
 // newDockerClient connects the way the docker CLI does: under launchd

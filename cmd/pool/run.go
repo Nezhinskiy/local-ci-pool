@@ -12,6 +12,7 @@ import (
 	"os"
 	"sort"
 	"strconv"
+	"time"
 
 	"github.com/Nezhinskiy/local-ci-pool/internal/discovery"
 	"github.com/Nezhinskiy/local-ci-pool/internal/health"
@@ -39,6 +40,8 @@ commands:
   run [--probe --only-repo OWNER/NAME [--marker-ref BRANCH] [--health-addr ADDR]]
                  serve the private repositories that opted in
   status [--json] [--health-addr ADDR]  show the running pool's state
+  status --machines [--json]
+                 show every machine of the pool, from the repositories' heartbeats
   forget         delete this machine's heartbeat variable from every repository
   version        print the version and the commit
   print-defaults print the built-in defaults as JSON
@@ -62,11 +65,17 @@ type varDeleter interface {
 	DeleteVariable(ctx context.Context, repo, name string) error
 }
 
-// forgetter is what forget consumes: the repositories to look at, the way to
-// delete a variable, and this machine's name.
+// varReader reads a repository's variables. *github.Client satisfies it.
+type varReader interface {
+	Variables(ctx context.Context, repo string) (map[string]string, error)
+}
+
+// forgetter is what forget and the fleet view consume: the repositories to
+// look at, the way to delete and to read variables, and this machine's name.
 type forgetter struct {
 	source  discovery.Source
 	deleter varDeleter
+	vars    varReader
 	machine func(ctx context.Context) (string, error)
 }
 
@@ -82,6 +91,8 @@ type services struct {
 	// goos is the OS the client runs on, the pool's own (runtime.GOOS): status
 	// words its hints for it.
 	goos string
+	// now is the time the fleet view judges heartbeats at.
+	now func() time.Time
 }
 
 // run executes one command line and returns the process exit code.
