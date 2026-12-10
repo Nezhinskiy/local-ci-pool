@@ -123,8 +123,15 @@ What a job on the pool's network reaches of its host depends on the setup:
   Windows and Hyper-V firewalls. With WSL's mirrored networking, assume that a job reaches the
   Windows services on the host's addresses; how it treats loopback differs across WSL and Docker
   versions. Mirrored mode is untested.
-- **Docker Desktop's WSL backend.** Untested. Expect what the Mac has: the host gateway leads to
-  Windows' loopback.
+- **Docker Desktop's WSL backend.** What the Mac has. Measured with Docker Desktop 4.102.0 (Engine
+  29.10.1) on WSL2 kernel 6.18.58.1, its WSL integration turned on for an Ubuntu 24.04 distro with
+  no Docker Engine of its own: `host.docker.internal` resolves to `192.168.65.254` in a plain
+  container, and from a container on the pool's network that address reached the pool's own
+  `/healthz`, bound to `127.0.0.1` in the WSL distro, and a listener on Windows (an SSH server on
+  port 22). `ExtraHosts` closes the two host names, as on the Mac, not the address. The pool's
+  bridge lives in Docker Desktop's VM, not in the distro's network namespace, and its
+  `route_localnet` is 1, where Docker Engine's is 0. `enable_icc` is false, and a connection
+  between two containers on the pool's network timed out.
 
 Mitigation is owner discipline: run on the host only the network services you would let your own
 repositories' jobs use, and give the ones that matter their own authentication. On a cloud VM, close
@@ -138,8 +145,8 @@ references and the names of stuck jobs go only to a request that carries the poo
 The pool writes a new random token at each start to `health-<port>.token` (mode 0600) in
 `~/Library/Application Support/local-ci-pool` on macOS and `~/.local/share/local-ci-pool` on Linux,
 which `pool status` reads and no job can. On Linux, and under WSL2 with NAT networking, with rootful
-Engine a job cannot reach `/healthz` at all. The redaction remains for the setups where it can: a
-Mac, and, both untested, Docker Desktop's WSL backend and WSL2's mirrored networking.
+Docker Engine a job cannot reach `/healthz` at all. The redaction remains for the setups where it
+can: a Mac, Docker Desktop's WSL backend, and, untested, WSL2's mirrored networking.
 
 `/healthz` also shows a top-level `jobs` object: the cap on jobs from the settings file (`max`) and,
 while that file is invalid, the error class `config`. It never names the file's path or the error's

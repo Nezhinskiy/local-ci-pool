@@ -319,8 +319,12 @@ instead, which drains it first.
 ### WSL2
 
 - **systemd.** Add `[boot]` `systemd=true` to `/etc/wsl.conf` and restart the distro; the installer
-  refuses to run without it. Install Docker Engine inside the distro. Docker Desktop's WSL
-  integration reaches the pool through the same socket, but it is untested.
+  refuses to run without it. Install Docker Engine inside the distro, or turn on Docker Desktop's
+  WSL integration for it; both ran a real job, the second with Docker Desktop 4.102.0. Under Docker
+  Desktop a job reaches the pool's `/healthz` (see [SECURITY.md](../SECURITY.md)), and quitting
+  Docker Desktop is Docker going away: the pool exits after 3 missed pings 30 seconds apart,
+  systemd starts it every 30 seconds, and it was healthy about 90 seconds after Docker Desktop
+  started again.
 - **Lifetime.** WSL stops an idle distro after about 15 seconds, even while systemd services run.
   Set `instanceIdleTimeout=-1` under `[general]` in `%UserProfile%\.wslconfig` (it applies to every
   distro), and start the distro at Windows start-up, for example with a scheduled task that runs
