@@ -85,7 +85,7 @@ Run `./install.sh --dry-run` first if you want to see what it would do. The inst
    requiring that it was signed by this repository's `release.yml` workflow for the very tag it
    downloaded (and, when this `gh` supports `--deny-self-hosted-runners`, on a GitHub-hosted
    runner). If the verification fails, nothing is installed;
-3. stages the new binary as `pool.new` beside the old one, and renders the agent to
+3. stages the new binary as `shuntman.new` beside the old one, and renders the agent to
    `io.github.shuntman.plist.new` (logs go to `~/Library/Logs/shuntman/shuntman.log`), checking it
    with `plutil -lint`. Everything that can fail does so here, while the running pool is untouched;
 4. stops a running pool itself: it reads the pool's pid from

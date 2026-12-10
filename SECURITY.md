@@ -69,8 +69,9 @@ container is code from those repositories. It is not a sandbox for untrusted cod
   `br_netfilter`, which rootful Docker loads. The network takes the default bridge's MTU, where
   Docker puts a daemon-wide `mtu`. A job can still reach the internet, your LAN, and services on the
   host (see the residual below).
-- Release binaries are built by this repository's CI and carry build provenance. Verify one with
-  `gh attestation verify` before you run it.
+- Release binaries are built by this repository's CI and carry build provenance. `install.sh`
+  verifies each archive against `shuntman/shuntman`, whose release workflow signs it; verify one
+  by hand with `gh attestation verify --repo shuntman/shuntman` before you run it.
 
 ## The routing and the heartbeat variables
 
