@@ -8,7 +8,7 @@ The class runs on macOS only. A pool on Linux or WSL2 serves the repository's co
 `<identity>-docker` scale set and reports the class as not served here:
 
 ```
-pool v0.8.0 (3c36939) on examplehost: docker ok, login ok, 6 slots, 0 in use
+pool v0.9.0 (9a7290a) on examplehost: docker ok, login ok, 6 slots, 0 in use
   alice/alpha           healthy
   alice/alpha (docker)  not served here: the docker class runs on macOS only
 ```
