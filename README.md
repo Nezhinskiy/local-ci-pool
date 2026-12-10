@@ -62,7 +62,7 @@ git checkout "$(gh release view --json tagName --jq .tagName)" && ./install.sh
 | Mac | macOS, awake and logged in (the pool is a per-user launchd agent). Tested on macOS 27 only (the runbook measured 27.0.1); no older release has been tried. Apple silicon is verified; an Intel build (`darwin_amd64`) is released but untested | `sw_vers -productVersion` |
 | Linux | 64-bit, systemd as PID 1, and `sudo` for the installer (the pool runs as a systemd system unit with `User=` set to you). The installer and the service's lifecycle are proven in CI on GitHub's `ubuntu-24.04` image with Docker Engine - Community 28.0.4; no real job has run on bare Linux. Other distributions are untested; SELinux-enforcing ones may need [a label on the binary](docs/runbook.md#linux-and-wsl2) | `systemctl --version` |
 | Windows | WSL2, an Ubuntu distro with `systemd=true` and either Docker Engine installed in it or Docker Desktop's WSL integration turned on for it. A real job ran on Ubuntu 24.04 under WSL2 (the PC's `wsl --version`: 3.0.5) with Docker Engine 29.10.1, and with Docker Desktop 4.102.0 (Engine 29.10.1, WSL2 kernel 6.18.58.1) and no Docker Engine in the distro | `wsl --version` |
-| Docker | Engine 28 or newer, which is Engine API 1.48 (the runner is mounted as an image). On a Mac, Docker Desktop is the verified one; OrbStack and Colima are untested. On Linux and WSL2, rootful Docker Engine with the memory, pids and CPU-quota cgroup controllers; rootless Docker is not supported. One [slot](#slots) needs 6 GB of memory and 2 CPUs in Docker's VM (WSL2: in the WSL VM), or 12 GB and 2 CPUs on a bare Linux host | `docker version --format '{{.Server.Version}} (API {{.Server.APIVersion}})'` |
+| Docker | Engine 28 or newer, which is Engine API 1.48 (the runner is mounted as an image). On a Mac, Docker Desktop is the verified one; OrbStack and Colima are untested. On Linux and WSL2, rootful Docker Engine with the memory, pids and CPU-quota cgroup controllers, or on WSL2 Docker Desktop's WSL integration in its place; rootless Docker is not supported. One [slot](#slots) needs 6 GB of memory and 2 CPUs in Docker's VM (WSL2: in the WSL VM), or 12 GB and 2 CPUs on a bare Linux host | `docker version --format '{{.Server.Version}} (API {{.Server.APIVersion}})'` |
 | `gh` | 2.68 or newer (the installer verifies the release with `gh attestation verify --source-ref`, which 2.68 introduced), logged in as the account that owns the repositories. The pool's own calls need the `repo` scope; `workflow` lets the same login push the workflow of the Quick Start over HTTPS; `read:org` is part of every `gh` login | `gh auth status` |
 | Repository | private, owned by your personal account, with a [marker](#the-marker) on its default branch. Public and organization-owned repositories are not served | `gh repo view OWNER/NAME --json visibility,owner` |
 | Job image | `bash`, glibc, a CA bundle, and a user that is not root (see [the image](#2-mark-a-repository)). A bare `ubuntu:24.04` has no CA bundle | the pool's preflight |
@@ -414,8 +414,10 @@ code: everything a job runs is code from those repositories. In short:
 - Release binaries are built by this repository's CI and carry build provenance, which the installer
   verifies before it places anything.
 - What a job can still reach: services bound to `127.0.0.1` on a Mac (through Docker Desktop's host
-  gateway); under Docker Desktop's WSL backend, through the same gateway, those bound to `127.0.0.1`
-  in the WSL distro and listeners on Windows; untested, under WSL2's mirrored networking; on
+  gateway); under Docker Desktop's WSL backend, through the same gateway, the pool's `/healthz`
+  bound to `127.0.0.1` in the WSL distro and a Windows listener on port 22 (whether Windows
+  services bound only to loopback are reachable was not measured); untested, under WSL2's mirrored
+  networking; on
   Linux and WSL2, the host's services bound to `0.0.0.0`, and under WSL2 those of every distro on
   the PC; your LAN and the internet. It can fill Docker's disk, because there is no disk
   cap.

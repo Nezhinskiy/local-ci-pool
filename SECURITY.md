@@ -123,15 +123,16 @@ What a job on the pool's network reaches of its host depends on the setup:
   Windows and Hyper-V firewalls. With WSL's mirrored networking, assume that a job reaches the
   Windows services on the host's addresses; how it treats loopback differs across WSL and Docker
   versions. Mirrored mode is untested.
-- **Docker Desktop's WSL backend.** What the Mac has. Measured with Docker Desktop 4.102.0 (Engine
-  29.10.1) on WSL2 kernel 6.18.58.1, its WSL integration turned on for an Ubuntu 24.04 distro with
-  no Docker Engine of its own: `host.docker.internal` resolves to `192.168.65.254` in a plain
-  container, and from a container on the pool's network that address reached the pool's own
-  `/healthz`, bound to `127.0.0.1` in the WSL distro, and a listener on Windows (an SSH server on
-  port 22). `ExtraHosts` closes the two host names, as on the Mac, not the address. The pool's
-  bridge lives in Docker Desktop's VM, not in the distro's network namespace, and its
-  `route_localnet` is 1, where Docker Engine's is 0. `enable_icc` is false, and a connection
-  between two containers on the pool's network timed out.
+- **Docker Desktop's WSL backend.** Measured with Docker Desktop 4.102.0 (Engine 29.10.1) on WSL2
+  kernel 6.18.58.1, its WSL integration turned on for an Ubuntu 24.04 distro with no Docker Engine
+  of its own: `host.docker.internal` resolves to `192.168.65.254` in a plain container, and from a
+  container on the pool's network that address reached the pool's own `/healthz`, bound to
+  `127.0.0.1` in the WSL distro, and an SSH server on Windows on port 22. Whether Windows services
+  bound only to loopback are reachable was not measured. The pool's bridge lives in Docker
+  Desktop's VM, not in the distro's network namespace, and its `route_localnet` is 1, where Docker
+  Engine's is 0. `enable_icc` is false, and a connection between two containers on the pool's
+  network timed out. As on the Mac, the pool's `ExtraHosts` (see `internal/runner/container.go`)
+  points the two host names at the container's own loopback, but does not close the address.
 
 Mitigation is owner discipline: run on the host only the network services you would let your own
 repositories' jobs use, and give the ones that matter their own authentication. On a cloud VM, close
