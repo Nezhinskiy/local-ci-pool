@@ -13,7 +13,8 @@ import (
 // `pool status` prints. A reader compares their own output with those blocks,
 // so each must be what formatStatus prints for the state it describes,
 // character for character. The quickstart's pool runs without a cap on jobs,
-// which is what a plain ./install.sh gives.
+// which is what a plain ./install.sh gives. docker-class.md quotes a Linux
+// pool, where the docker class is not served.
 func TestDocsQuoteStatusOutput(t *testing.T) {
 	base := func() supervisor.Snapshot {
 		return supervisor.Snapshot{
@@ -47,13 +48,21 @@ func TestDocsQuoteStatusOutput(t *testing.T) {
 		}},
 	}
 
+	linux := base()
+	linux.Machine, linux.Slots = "examplehost", 6
+	linux.Projects = []supervisor.ProjectHealth{
+		{Repo: "alice/alpha", Healthy: true},
+		{Repo: "alice/alpha", DockerClass: true, NotInstalled: true, Healthy: true},
+	}
+
 	for _, c := range []struct {
-		file string
-		snap supervisor.Snapshot
+		file, goos string
+		snap       supervisor.Snapshot
 	}{
-		{"README.md", quickstart},
-		{"README.md", starting},
-		{filepath.Join("docs", "runbook.md"), hosted},
+		{"README.md", "darwin", quickstart},
+		{"README.md", "darwin", starting},
+		{filepath.Join("docs", "runbook.md"), "darwin", hosted},
+		{filepath.Join("docs", "docker-class.md"), "linux", linux},
 	} {
 		doc, err := os.ReadFile(filepath.Join("..", "..", c.file))
 		if err != nil {
@@ -61,7 +70,7 @@ func TestDocsQuoteStatusOutput(t *testing.T) {
 		}
 		// A block inside a list item is indented with the item; compare
 		// with that indent removed too.
-		want := formatStatus(c.snap, "darwin")
+		want := formatStatus(c.snap, c.goos)
 		if !strings.Contains(string(doc), want) && !strings.Contains(dedent(string(doc)), want) {
 			t.Errorf("%s does not quote what pool status prints:\n%s", c.file, want)
 		}

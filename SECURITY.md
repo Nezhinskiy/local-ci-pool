@@ -24,6 +24,11 @@ container is code from those repositories. It is not a sandbox for untrusted cod
   login's rights over every repository the account owns. The token is read from `gh auth token`,
   never written to disk, never logged and never passed to a container. The `git` calls that fetch a
   project's image inputs get it in their environment, never in an argument or a git config file.
+  On a Linux host without a keyring, `gh` itself keeps the token in `~/.config/gh/hosts.yml` (mode
+  0600), the file the installer's check expects the service to read.
+- On Linux the pool's user is in group `docker`, and group `docker` is root on the host: a process
+  that can use the rootful socket can become root. Jobs never get the socket, but the pool process,
+  and anything that runs as its user, can. On a Mac the socket leads into Docker Desktop's VM.
 - Jobs never see that token. A job sees the `GITHUB_TOKEN` its workflow grants it. By default, keep
   jobs that need `contents: write` on hosted runners, so that no token that can move a default branch
   reaches the Mac. A repository may opt such jobs onto the pool all the same, as its owner's decision:
@@ -31,10 +36,14 @@ container is code from those repositories. It is not a sandbox for untrusted cod
   and the Mac already holds the owner's own `gh` login, which can do more. Record the decision in the
   repository that makes it.
 - A job container mounts only the runner image mount, read-only: no host volumes and no Docker socket.
-  It runs with `--init`, a memory limit of at least 4 GiB (its share of the VM's memory) and a limit
-  of 4096 processes and threads, and is removed after its job. It is capped at its share of the VM's CPUs (the CPUs divided by the cap
-  on jobs, or by the slots; the runbook's "Limiting concurrent jobs"). The consequence is that nothing inside a job can use Docker (`services:`, a job `container:`,
-  Docker container actions, `docker build`); see [What does not work](README.md#what-does-not-work).
+  It runs with `--init`, a memory limit of at least 4 GiB (its share of Docker's memory: the VM on
+  macOS and under WSL2, the host on Linux) and a limit of 4096 processes and threads, and is removed
+  after its job. It is capped at its share of Docker's CPUs (the CPUs divided by the cap
+  on jobs, or by the slots; the runbook's "Limiting concurrent jobs"). With no Docker socket,
+  nothing inside a job can use Docker (`services:`, a job `container:`, Docker container actions,
+  `docker build`); see [What does not work](README.md#what-does-not-work). On Linux the pool refuses
+  to start when `docker info` reports that Docker cannot apply the memory, pids or CPU-quota
+  limits: a precondition for these limits, not a control against a job.
 - A job runs as a non-root user, outside group root. The image's `USER` is kept unless it is root,
   and root is refused in every spelling: `root`, any number Docker reads as 0 (`0`, `00`, `+0`,
   `0000:0`), and a passwd name with uid 0, which the preflight catches by reading the effective uid
@@ -55,8 +64,11 @@ container is code from those repositories. It is not a sandbox for untrusted cod
   It is not one network per project. Traffic between the containers on it is off
   (`com.docker.network.bridge.enable_icc=false`), so a job cannot reach a port that another job
   opened, of its own repository or another, and cannot reach containers on Docker's default bridge
-  either. The network takes the default bridge's MTU, where Docker puts a daemon-wide `mtu`. It can still reach the internet, your LAN through the Docker VM, and
-  services on the Mac itself (see the residual below).
+  either. The rule is the host's netfilter rules, which the root daemon installs; a job without
+  `CAP_NET_ADMIN` on the host changes none of them. On Linux it relies on the kernel's
+  `br_netfilter`, which rootful Docker loads. The network takes the default bridge's MTU, where
+  Docker puts a daemon-wide `mtu`. A job can still reach the internet, your LAN, and services on the
+  host (see the residual below).
 - Release binaries are built by this repository's CI and carry build provenance. Verify one with
   `gh attestation verify` before you run it.
 
@@ -80,31 +92,58 @@ private (`chmod 600`). `heartbeat.sh` refuses a public repository (exit 2), as t
 pull request from a fork would run on your machine. The check is the repository's visibility, not
 its owner, so a private repository owned by an organization is served.
 
-## Residual risk: Mac loopback services are reachable from jobs
+## Residual risk: host services are reachable from jobs
 
-`ExtraHosts` points the two host names `host.docker.internal` and `gateway.docker.internal` at the
-container's own loopback, so those names do not lead to the Mac. It does not close the Docker Desktop
-host gateway address itself (`192.168.65.254` on current releases): a job that connects to that
-address reaches every port bound to `127.0.0.1` on the Mac. That includes the pool's own `/healthz`,
-which answers a forged loopback `Host` header, and any other development service you run on
-loopback.
+What a job on the pool's network reaches of its host depends on the setup:
+
+- **macOS with Docker Desktop.** `ExtraHosts` points the two host names `host.docker.internal` and
+  `gateway.docker.internal` at the container's own loopback, so those names do not lead to the Mac.
+  It does not close the Docker Desktop host gateway address itself (`192.168.65.254` on current
+  releases): a job that connects to that address reaches every port bound to `127.0.0.1` on the
+  Mac. That includes the pool's own `/healthz`, which answers a forged loopback `Host` header, and
+  any other development service you run on loopback.
+- **Linux with rootful Docker Engine.** Services bound to `127.0.0.1` are out of reach: the kernel
+  drops packets for 127/8 that arrive on the bridge while its `route_localnet` is 0, its default
+  under Docker's default `userland-proxy=true`. Only root changes that (`userland-proxy=false` in
+  `/etc/docker/daemon.json` sets it to 1, and then loopback services are in reach). Services bound
+  to `0.0.0.0` or `::`, the host's LAN address and the bridge gateway are in reach: Docker does not
+  filter a container's traffic to its own host. These are your real machine's services, not a VM's.
+  On a cloud VM a job also reaches the provider's metadata service (169.254.169.254), which can
+  hand out the instance's credentials. CI measures this on `ubuntu-24.04` with Docker Engine -
+  Community 28.0.4: the bridge's `route_localnet` is 0, and a host listener on `0.0.0.0` answers a
+  job through the gateway.
+- **WSL2 with Docker Engine in the distro (the default NAT networking).** The same rules as Linux:
+  measured on Ubuntu 24.04 under WSL2 (the PC's `wsl --version` read 3.0.5) with Docker Engine
+  29.10.1, `route_localnet` is 0 and
+  `enable_icc` is false, and a connection between two containers on the pool's network timed out.
+  Under NAT every distro on the PC shares one network namespace. So the pool is one per PC, not one
+  per distro; the pool distro's dockerd writes its iptables rules into the namespace the other
+  distros use; and a job reaches services that any distro binds to `0.0.0.0`, not only the pool
+  distro's. Windows services bound to `0.0.0.0` are in reach through the WSL gateway, subject to the
+  Windows and Hyper-V firewalls. With WSL's mirrored networking, assume that a job reaches the
+  Windows services on the host's addresses; how it treats loopback differs across WSL and Docker
+  versions. Mirrored mode is untested.
+- **Docker Desktop's WSL backend.** Untested. Expect what the Mac has: the host gateway leads to
+  Windows' loopback.
+
+Mitigation is owner discipline: run on the host only the network services you would let your own
+repositories' jobs use, and give the ones that matter their own authentication. On a cloud VM, close
+the metadata service to containers (on AWS, IMDSv2 with a hop limit of 1). Real egress filtering
+would need root inside the job container or a host firewall, and is out of scope for this pool.
 
 What a job reads from `/healthz` is the redacted body: the pool's state, the repositories it serves,
 whether each is healthy, and a fixed class for why one is not (`setup`, `image`, `preflight`, …). The
 reasons themselves can quote another project's build or preflight output, so they, the image
 references and the names of stuck jobs go only to a request that carries the pool's health token.
-The pool writes a new random token at each start to
-`~/Library/Application Support/local-ci-pool/health-<port>.token` (mode 0600), which `pool status`
-reads and no job can.
+The pool writes a new random token at each start to `health-<port>.token` (mode 0600) in
+`~/Library/Application Support/local-ci-pool` on macOS and `~/.local/share/local-ci-pool` on Linux,
+which `pool status` reads and no job can. On Linux, and under WSL2 with NAT networking, with rootful
+Engine a job cannot reach `/healthz` at all. The redaction remains for the setups where it can: a
+Mac, and, both untested, Docker Desktop's WSL backend and WSL2's mirrored networking.
 
 `/healthz` also shows a top-level `jobs` object: the cap on jobs from the settings file (`max`) and,
 while that file is invalid, the error class `config`. It never names the file's path or the error's
 text.
-
-Mitigation is owner discipline: run on the Mac only loopback services you would let your own
-repositories' jobs use, and give the ones that matter their own authentication. Real egress
-filtering would need root inside the job container (or a firewall in the Docker VM) and is out of
-scope for this pool.
 
 A docker-class job ([docs/docker-class.md](docs/docker-class.md)) is root inside its own throwaway
 Lima VM, which holds no other runner, no pool credentials and no host mounts. It reaches the same: Lima's user-mode gateway `192.168.5.2` (`host.lima.internal`) leads to the Mac's
@@ -124,7 +163,9 @@ every project, the pool's image builds and Docker itself then fail until the job
 container is removed. There is no per-container cap on Docker Desktop: with its containerd image
 store, `--storage-opt size=` is accepted and ignored (measured on Docker Desktop with Engine 29.9: a
 300 MB write passed a 100 MB cap). Size the VM disk under Docker Desktop > Settings > Resources with
-room for the largest job, and `docker system df` shows what takes it.
+room for the largest job, and `docker system df` shows what takes it. On Linux, Docker's data root
+is usually on the host's root filesystem, so a job that fills it fills the host, not a VM disk. Put
+`/var/lib/docker` on a filesystem of its own where that matters.
 
 ## Residual risk: the JIT configuration on the same UID
 

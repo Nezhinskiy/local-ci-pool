@@ -4,6 +4,17 @@ Status: wired. The marker's `docker` block is parsed and validated (`internal/di
 builds a base and runs a job in a clone of it (`internal/vm`), and the supervisor serves the class
 (`internal/supervisor/dockerclass.go`). What the owner sees and does: [the runbook](runbook.md#the-docker-class).
 
+The class runs on macOS only. A pool on Linux or WSL2 serves the repository's container jobs, registers no
+`<identity>-docker` scale set and reports the class as not served here:
+
+```
+pool v0.8.0 (3c36939) on examplehost: docker ok, login ok, 6 slots, 0 in use
+  alice/alpha           healthy
+  alice/alpha (docker)  not served here: the docker class runs on macOS only
+```
+
+Its `<identity>-docker` jobs wait for a Mac that serves the class.
+
 A pool job runs in a container on Docker Desktop's VM, as a non-root user, with no Docker socket
 ([SECURITY.md](../SECURITY.md)). A job that needs a Docker daemon of its own, for example to build images or to
 run containers under gVisor, cannot run there. Mounting the socket would hand that job root over every other

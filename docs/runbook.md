@@ -1,6 +1,7 @@
 # Runbook
 
-How to install, run and repair the pool on a Mac. Read [SECURITY.md](../SECURITY.md) first: the pool
+How to install, run and repair the pool on a Mac; [Linux and WSL2](#linux-and-wsl2) has what differs
+there. Read [SECURITY.md](../SECURITY.md) first: the pool
 holds your `gh` login and runs the code of your private repositories.
 
 ## Concepts you will meet
@@ -8,7 +9,7 @@ holds your `gh` login and runs the code of your private repositories.
 - **Identity.** A repository's name reduced to `[a-z0-9-]`, for example `alpha`.
 - **Machine.** This Mac's `LocalHostName`, lower-cased and cut to its letters and digits, at most 12
   characters. `Example-MacBook` is `examplemacbo`. Change it in System Settings > General > Sharing >
-  Local hostname.
+  Local hostname. On Linux it is the host name's first label, reduced the same way.
 - **Labels.** Workflows target the shared label `<identity>-local`. Each Mac registers its own scale
   set, `<identity>-<machine>`, and every scale set also carries the shared label, so GitHub gives a job
   to any Mac that is up. In probe mode both names carry a `probe-` prefix.
@@ -227,6 +228,116 @@ Runners for a leftover `<identity>-<machine>` scale set and remove it there.
 
 `gh auth logout` without revoking the token does not stop a running pool: it keeps the token it
 read until it restarts. Restart it (or uninstall it), or revoke the token, to cut it off at once.
+
+## Linux and WSL2
+
+The sections above describe a Mac. On Linux and on Windows through WSL2 the pool is the systemd
+system unit `local-ci-pool`, which runs as the user who ran the installer. This section has what
+differs.
+
+### Install and upgrade
+
+Needed: a 64-bit Linux with systemd as PID 1, `sudo`, rootful Docker Engine 28 or newer whose
+`docker info` reports the memory, pids and CPU-quota controllers (the pool refuses to start
+without them), and your user in group `docker`, which is root on the host
+([SECURITY.md](../SECURITY.md)). Rootless Docker is not supported.
+
+`./install.sh` runs as on a Mac, as your user, never as root. Before it downloads anything it checks
+systemd, `gh`, Docker and the slots. It prints the hosted label that matches the machine
+(`ubuntu-24.04` on amd64, `ubuntu-24.04-arm` on arm64) and the commands it will run with `sudo`.
+It installs the `linux_<arch>` archive, verified as on a Mac, to
+`~/.local/share/local-ci-pool/bin/pool`, writes `/etc/systemd/system/local-ci-pool.service`
+(`Restart=on-failure` every 30 seconds, `KillMode=mixed`, `TimeoutStopSec=45min`) and runs
+`sudo systemctl enable --now local-ci-pool`. It then waits until `/healthz` answers 200 with the new
+version. A first start that is still building the runner image after a minute ends with
+`the pool … runs and is still getting ready`; `pool status` shows the progress.
+
+An upgrade stops the old pool with `sudo systemctl stop --no-block local-ci-pool` and waits for its
+drain, as on a Mac. If the drain outlasts the installer's bound, nothing is replaced, and systemd
+goes on draining. After the wait the installer runs `sudo true`. A drain can outlast sudo's
+credential cache (15 minutes on Ubuntu), so where sudo asks for a password, the prompt comes there,
+before anything is replaced.
+
+- **`gh` under a service.** A system unit cannot read a token in a desktop keyring. The installer
+  checks this as the unit will run and stops with "log in again with gh auth login
+  --insecure-storage", which keeps the token in `~/.config/gh/hosts.yml` (mode 0600). On a host
+  without a keyring `gh` does that already.
+- **A fine-grained token.** If you log `gh` in with one, select under *Repository access* every
+  repository to serve. A token without them lists no repository, and the pool serves nothing
+  without saying why. Give it *Administration: read and write* (the scale sets' runners),
+  *Variables: read and write* (the heartbeat), *Contents: read* (the marker and the image inputs),
+  *Actions: read* (the queued-job count) and *Metadata: read*.
+- **One pool per host.** The unit's name is fixed. If another user's pool is installed, the
+  installer stops, unless `--replace-other-user` tells it to drain and replace that pool.
+- **Host names.** The machine name is the host name's first label, reduced as on a Mac. Generic
+  host names (`ubuntu`, `localhost`, `debian`) collide across machines on one scale set, and the
+  second pool exits with a terminal error. Set another name with `sudo hostnamectl set-hostname`,
+  or under WSL2 with `[network]` `hostname=` in `/etc/wsl.conf`.
+- **SELinux** (Fedora, RHEL; untested). systemd may refuse to run a binary under your home
+  (`status=203/EXEC`). Label it with
+  `sudo chcon -t bin_t ~/.local/share/local-ci-pool/bin/pool`, again after every upgrade.
+- **A cloud VM.** A job reaches the provider's metadata service. Close it to containers; on AWS,
+  require IMDSv2 with a hop limit of 1.
+
+### Uninstall
+
+`./install.sh --uninstall` stops the pool with `sudo systemctl stop --no-block local-ci-pool` and
+polls until it has drained. If the pool is still draining after 46 minutes, the installer gives up
+and changes nothing; systemd goes on draining it. Otherwise it disables and removes the unit, runs `pool forget` and removes the binary. It leaves the
+cache in `~/.cache/local-ci-pool`, the journal's lines, the Docker images, the network
+`local-ci-pool-main` and the health token in `~/.local/share/local-ci-pool`. Delete them by hand
+if you want them gone.
+
+### Health and logs
+
+```sh
+~/.local/share/local-ci-pool/bin/pool status
+systemctl status local-ci-pool
+journalctl -u local-ci-pool -f
+```
+
+`journalctl` works without `sudo` when your user is in group `adm` or `systemd-journal`. That is
+how it read in CI, where the user is in both, and Ubuntu puts its first user in `adm`. Otherwise
+use `sudo journalctl`. The installer reads without `sudo` first, and with it only when that read
+is refused. The health token is `~/.local/share/local-ci-pool/health-8737.token`.
+
+systemd restarts a pool that fails 30 seconds later. That covers a crash, a `SIGKILL`, and Docker
+going away: the pool logs `docker did not answer 3 pings`, exits 1 and starts again until Docker
+answers. A pool that logs `terminal: …` exits 0 and stays down. Fix the cause, then run
+`sudo systemctl restart local-ci-pool`. CI measures these three cases on `ubuntu-24.04`.
+`sudo systemctl stop local-ci-pool` drains the pool first, up to 45 minutes.
+
+**Reboot and poweroff.** A reboot waits for the drain too, but no longer than the shutdown job's
+own limit. On `ubuntu-24.04` CI read `JobTimeoutUSec=30min` with `JobTimeoutAction=reboot-force`
+on `reboot.target`, and `poweroff-force` on `poweroff.target`. So after 30 minutes systemd forces
+the reboot, and a job still running is lost and needs a re-run. To reboot at once instead, run
+`sudo systemctl kill -s SIGKILL local-ci-pool && sudo reboot`: the pool ends without a drain, and
+the reboot ends its jobs. Reboot within 30 seconds, because `Restart=on-failure` starts the pool
+again after that. To keep it down until a later reboot, use `sudo systemctl stop --no-block local-ci-pool`
+instead, which drains it first.
+
+### WSL2
+
+- **systemd.** Add `[boot]` `systemd=true` to `/etc/wsl.conf` and restart the distro; the installer
+  refuses to run without it. Install Docker Engine inside the distro. Docker Desktop's WSL
+  integration reaches the pool through the same socket, but it is untested.
+- **Lifetime.** WSL stops an idle distro after about 15 seconds, even while systemd services run.
+  Set `instanceIdleTimeout=-1` under `[general]` in `%UserProfile%\.wslconfig` (it applies to every
+  distro), and start the distro at Windows start-up, for example with a scheduled task that runs
+  `wsl.exe -d <distro> --exec /bin/true`. The installer prints both.
+- **Sleep.** When Windows sleeps, the WSL VM stops with it. The heartbeat goes stale within 5
+  minutes, and `route` falls back to the hosted label.
+- **The drain.** `wsl --terminate` and `wsl --shutdown` give the distro 10 to 30 seconds, whatever
+  the unit says. The job containers die with the VM, and their jobs need a re-run. Run
+  `sudo systemctl stop local-ci-pool` first to let the jobs finish.
+- **One pool per PC.** Under WSL's default NAT networking every distro shares one network
+  namespace, and with it the health port that is the pool's lock. A pool in a second distro
+  exits with `terminal: already running` (see [SECURITY.md](../SECURITY.md) for what a job reaches
+  there).
+- **Slots.** `memory=` and `processors=` under `[wsl2]` in `.wslconfig` size the WSL VM, and the
+  slots follow the Mac's formula over it. Every distro shares that VM.
+- **The machine name.** WSL's default host name is the Windows computer name; `[network]`
+  `hostname=` in `/etc/wsl.conf` changes it.
 
 ## Adding a machine
 
