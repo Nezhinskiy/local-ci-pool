@@ -16,10 +16,6 @@ the installer and the service, without a real job; other combinations are untest
 
 ![Each Mac writes a heartbeat into a repository variable; a hosted route job reads it and sends the jobs to the Mac's label, or to a hosted label when no heartbeat is fresh](docs/img/routing.svg)
 
-![shuntman status, then route: a Mac with a fresh heartbeat gets the job, a sleeping one falls back to hosted](docs/demo/demo.gif)
-
-*Recorded against fixtures with the real `shuntman` and `route.sh`; see [docs/demo](docs/demo).*
-
 ## Why
 
 - **Past the plan's included usage, hosted minutes cost money; a Mac you already own does not.**

@@ -36,7 +36,7 @@ Sleep 4s
 
 Type "# Its heartbeat is a repository variable: unix time and slots. This one is 60 s old." Enter
 Sleep 600ms
-Type `VARS_JSON='{"SHUNTMAN_HB_EXAMPLEMAC":"1792999940 7"}' ./route.sh` Enter
+Type `VARS_JSON='{"SHUNTMAN_HB_EXAMPLEMAC":"1792999940 7 7 arm64"}' ./route.sh` Enter
 Sleep 5s
 
 Hide
@@ -50,7 +50,7 @@ Sleep 4s
 
 Type "# Ten minutes on, the last heartbeat is stale." Enter
 Sleep 600ms
-Type `VARS_JSON='{"SHUNTMAN_HB_EXAMPLEMAC":"1792999400 7"}' ./route.sh` Enter
+Type `VARS_JSON='{"SHUNTMAN_HB_EXAMPLEMAC":"1792999400 7 7 arm64"}' ./route.sh` Enter
 Sleep 7s
 
 Hide
