@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/Nezhinskiy/local-ci-pool/internal/github"
 )
@@ -600,6 +601,42 @@ func TestCacheReadsAgainWhenPushedOrAfterAnHour(t *testing.T) {
 	pass(t, src, c)
 	if strings.Join(src.readCalls, ",") != "o/alpha@main,o/beta@main,o/gamma@main" {
 		t.Fatalf("after an hour: reads %v, want all three", src.readCalls)
+	}
+}
+
+// slept is t with its wall clock d ahead and its monotonic reading unchanged:
+// t after a machine slept for d, since the monotonic clock stops in sleep.
+// time.Time's second word is the monotonic reading; the result is checked, so
+// a change of that layout fails the test instead of passing it.
+func slept(tb testing.TB, t time.Time, d time.Duration) time.Time {
+	u := t.Add(d)
+	*(*int64)(unsafe.Add(unsafe.Pointer(&u), 8)) = *(*int64)(unsafe.Add(unsafe.Pointer(&t), 8))
+	if u.Sub(t) != 0 || u.Round(0).Sub(t.Round(0)) != d {
+		tb.Fatalf("could not forge a slept time: monotonic %v, wall %v", u.Sub(t), u.Round(0).Sub(t.Round(0)))
+	}
+	return u
+}
+
+// The hour is wall time: an hour of sleep counts, though the monotonic clock
+// stood still, and a wall clock set back reads the marker again.
+func TestCacheHourIsWallTime(t *testing.T) {
+	for name, move := range map[string]func(time.Time) time.Time{
+		"slept an hour":       func(t0 time.Time) time.Time { return slept(t, t0, time.Hour+time.Second) },
+		"wall clock set back": func(t0 time.Time) time.Time { return t0.Round(0).Add(-time.Minute) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			src, _, _ := cached()
+			t0 := time.Now()
+			now := t0
+			c := NewCache(func() time.Time { return now })
+			pass(t, src, c)
+			src.reset()
+			now = move(t0)
+			pass(t, src, c)
+			if strings.Join(src.readCalls, ",") != "o/alpha@main,o/beta@main,o/gamma@main" {
+				t.Fatalf("reads %v, want all three read again", src.readCalls)
+			}
+		})
 	}
 }
 

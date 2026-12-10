@@ -339,7 +339,10 @@ func (c *Cache) readMarker(ctx context.Context, src Source, repo, ref, branch st
 	key := cacheKey{repo, ref}
 	if c != nil {
 		e, ok := c.entries[key]
-		if ok && e.pushedAt.Equal(pushedAt) && e.defaultBranch == branch && c.now().Sub(e.readAt) < cacheMaxAge {
+		// By wall clock: the monotonic clock stops while the machine sleeps.
+		// A negative age (the wall clock set back) is stale.
+		age := c.now().Round(0).Sub(e.readAt.Round(0))
+		if ok && e.pushedAt.Equal(pushedAt) && e.defaultBranch == branch && age >= 0 && age < cacheMaxAge {
 			return e.raw, nil
 		}
 		delete(c.entries, key)
