@@ -25,7 +25,7 @@ import (
 // systemctl and journalctl. HOME is a temporary directory, so nothing is
 // written under the real ~/Library, and no test reaches the real launchctl or
 // systemctl. On Linux the files the installer reads and writes outside HOME
-// live under a test root (LOCAL_CI_INSTALL_ROOT).
+// live under a test root (SHUNTMAN_INSTALL_ROOT).
 
 // stubUID is what the stub id prints: not 0, whoever runs the tests.
 const stubUID = "501"
@@ -359,8 +359,8 @@ func (e *env) install(args ...string) (string, error) {
 		"PATH=" + e.stubs + ":/usr/bin:/bin",
 		"STUB_LOG=" + e.log,
 		"STUB_ARCHIVE_SRC=" + e.archive,
-		"LOCAL_CI_INSTALL_POLL=0.05",
-		"LOCAL_CI_INSTALL_HEALTH_POLL=0.05",
+		"SHUNTMAN_INSTALL_POLL=0.05",
+		"SHUNTMAN_INSTALL_HEALTH_POLL=0.05",
 		"TMPDIR=" + e.t.TempDir(),
 	}
 	for k, v := range e.vars {
@@ -766,7 +766,7 @@ func TestUninstallGivesUpWhenThePoolNeverLeaves(t *testing.T) {
 	e := newEnv(t)
 	e.placeInstalled()
 	e.vars["STUB_PRINT_SUCCESSES"] = "1000000"
-	e.vars["LOCAL_CI_INSTALL_WAIT_LIMIT"] = "1"
+	e.vars["SHUNTMAN_INSTALL_WAIT_LIMIT"] = "1"
 	out, err := e.install("--uninstall")
 	if err == nil || !strings.Contains(out, "launchd still has") {
 		t.Fatalf("want a refusal, got %v\n%s", err, out)
@@ -1006,7 +1006,7 @@ func installerWaitLimit(t *testing.T) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := regexp.MustCompile(`(?m)^WAIT_LIMIT="\$\{LOCAL_CI_INSTALL_WAIT_LIMIT:-([0-9]+)\}"$`).FindSubmatch(b)
+	m := regexp.MustCompile(`(?m)^WAIT_LIMIT="\$\{SHUNTMAN_INSTALL_WAIT_LIMIT:-([0-9]+)\}"$`).FindSubmatch(b)
 	if m == nil {
 		t.Fatal("install.sh has no WAIT_LIMIT default")
 	}
@@ -1111,8 +1111,8 @@ func TestInstallWaitsForTheDrainedAgentBeforeReplacingAndBootstrapping(t *testin
 func TestInstallGivesUpWhenLaunchdKeepsThePool(t *testing.T) {
 	e := newEnv(t)
 	e.vars["STUB_PRINT_SUCCESSES"] = "1000000"
-	e.vars["LOCAL_CI_INSTALL_WAIT_LIMIT"] = "3"
-	e.vars["LOCAL_CI_INSTALL_PROGRESS"] = "1"
+	e.vars["SHUNTMAN_INSTALL_WAIT_LIMIT"] = "3"
+	e.vars["SHUNTMAN_INSTALL_PROGRESS"] = "1"
 	out, err := e.install()
 	if err == nil || !strings.Contains(out, "launchd still has") {
 		t.Fatalf("want a refusal, got %v\n%s", err, out)
@@ -1269,7 +1269,7 @@ func TestInstallStoppedLineOnlyWhenTrue(t *testing.T) {
 	// "stopped"
 	e = newEnv(t)
 	e.startPool(-1)
-	e.vars["LOCAL_CI_INSTALL_WAIT_LIMIT"] = "1"
+	e.vars["SHUNTMAN_INSTALL_WAIT_LIMIT"] = "1"
 	out, err = e.install()
 	if err == nil || strings.Contains(out, "is stopped") || !strings.Contains(out, "is still finishing its jobs") {
 		t.Fatalf("timeout: %v\n%s", err, out)
@@ -1277,7 +1277,7 @@ func TestInstallStoppedLineOnlyWhenTrue(t *testing.T) {
 	// launchd keeps the agent after the bootout: the message says so itself
 	e = newEnv(t)
 	e.vars["STUB_PRINT_SUCCESSES"] = "1000000"
-	e.vars["LOCAL_CI_INSTALL_WAIT_LIMIT"] = "1"
+	e.vars["SHUNTMAN_INSTALL_WAIT_LIMIT"] = "1"
 	out, err = e.install()
 	if err == nil || strings.Contains(out, "is stopped") || !strings.Contains(out, "launchd still has") {
 		t.Fatalf("launchd timeout: %v\n%s", err, out)
@@ -1286,7 +1286,7 @@ func TestInstallStoppedLineOnlyWhenTrue(t *testing.T) {
 	e = newEnv(t)
 	e.placeInstalled()
 	e.startPool(-1)
-	e.vars["LOCAL_CI_INSTALL_WAIT_LIMIT"] = "1"
+	e.vars["SHUNTMAN_INSTALL_WAIT_LIMIT"] = "1"
 	if out, err := e.install("--uninstall"); err == nil || strings.Contains(out, "is stopped") {
 		t.Fatalf("uninstall timeout: %v\n%s", err, out)
 	}
@@ -1366,8 +1366,8 @@ func TestInstallGivesUpWhenTheAddressStaysTaken(t *testing.T) {
 	e.placeInstalled()
 	oldBin, _ := os.ReadFile(e.binPath())
 	e.vars["STUB_PORT_BUSY"] = "1000000"
-	e.vars["LOCAL_CI_INSTALL_WAIT_LIMIT"] = "2"
-	e.vars["LOCAL_CI_INSTALL_PROGRESS"] = "1"
+	e.vars["SHUNTMAN_INSTALL_WAIT_LIMIT"] = "2"
+	e.vars["SHUNTMAN_INSTALL_PROGRESS"] = "1"
 	out, err := e.install()
 	if err == nil || !strings.Contains(out, "something still answers on 127.0.0.1:8737") {
 		t.Fatalf("want a refusal, got %v\n%s", err, out)
@@ -1531,7 +1531,7 @@ func TestInstallInterruptedAfterTheStopSaysSo(t *testing.T) {
 			e := newEnv(t)
 			e.placeInstalled()
 			e.vars["STUB_PRINT_SUCCESSES"] = "1000000"
-			e.vars["LOCAL_CI_INSTALL_WAIT_LIMIT"] = "100000"
+			e.vars["SHUNTMAN_INSTALL_WAIT_LIMIT"] = "100000"
 			cmd, out := e.startInstall()
 			deadline := time.Now().Add(20 * time.Second)
 			for index(e.calls(), "launchctl print ") < 0 {
@@ -1622,8 +1622,8 @@ func (e *env) startInstall(args ...string) (*exec.Cmd, *syncBuffer) {
 		"PATH=" + e.stubs + ":/usr/bin:/bin",
 		"STUB_LOG=" + e.log,
 		"STUB_ARCHIVE_SRC=" + e.archive,
-		"LOCAL_CI_INSTALL_POLL=0.05",
-		"LOCAL_CI_INSTALL_HEALTH_POLL=0.05",
+		"SHUNTMAN_INSTALL_POLL=0.05",
+		"SHUNTMAN_INSTALL_HEALTH_POLL=0.05",
 		"TMPDIR=" + e.t.TempDir(),
 	}
 	for k, v := range e.vars {
@@ -1730,7 +1730,7 @@ func TestUpgradeSignalsThePoolItselfBeforeTheBootout(t *testing.T) {
 	e := newEnv(t)
 	e.placeInstalled()
 	e.startPool(15) // drains for 0.3 s, several of the installer's 50 ms polls
-	e.vars["LOCAL_CI_INSTALL_WAIT_LIMIT"] = "20"
+	e.vars["SHUNTMAN_INSTALL_WAIT_LIMIT"] = "20"
 	out, err := e.install()
 	if err != nil {
 		t.Fatalf("install failed: %v\n%s", err, out)
@@ -1757,7 +1757,7 @@ func TestUninstallSignalsThePoolItselfBeforeTheBootout(t *testing.T) {
 	e := newEnv(t)
 	e.placeInstalled()
 	e.startPool(15)
-	e.vars["LOCAL_CI_INSTALL_WAIT_LIMIT"] = "20"
+	e.vars["SHUNTMAN_INSTALL_WAIT_LIMIT"] = "20"
 	out, err := e.install("--uninstall")
 	if err != nil {
 		t.Fatalf("uninstall failed: %v\n%s", err, out)
@@ -1785,8 +1785,8 @@ func TestStopGivesUpWhenThePoolKeepsDraining(t *testing.T) {
 			e.placeInstalled()
 			oldBin, _ := os.ReadFile(e.binPath())
 			e.startPool(-1)
-			e.vars["LOCAL_CI_INSTALL_WAIT_LIMIT"] = "2"
-			e.vars["LOCAL_CI_INSTALL_PROGRESS"] = "1"
+			e.vars["SHUNTMAN_INSTALL_WAIT_LIMIT"] = "2"
+			e.vars["SHUNTMAN_INSTALL_PROGRESS"] = "1"
 			out, err := e.install(args...)
 			if err == nil || !strings.Contains(out, "is still finishing its jobs") || !strings.Contains(out, "Nothing was replaced or removed") {
 				t.Fatalf("want a refusal, got %v\n%s", err, out)
@@ -1872,7 +1872,7 @@ func TestStopNeverSignalsADrainingPoolTwice(t *testing.T) {
 			e.placeInstalled()
 			pid := strconv.Itoa(e.startStandIn("", 15, tc.draining))
 			e.vars["STUB_POOL_PID"] = pid
-			e.vars["LOCAL_CI_INSTALL_WAIT_LIMIT"] = "20"
+			e.vars["SHUNTMAN_INSTALL_WAIT_LIMIT"] = "20"
 			e.poolLog(tc.lines(pid)...)
 			out, err := e.install()
 			if err != nil {
@@ -1907,7 +1907,7 @@ func TestStopTreatsAChangedPidAsExited(t *testing.T) {
 				e.vars["STUB_NEXT_PID"] = strconv.Itoa(e.startStandIn("-restarted", -1, false))
 			}
 			e.vars["STUB_PID_PRINTS"] = "4"
-			e.vars["LOCAL_CI_INSTALL_WAIT_LIMIT"] = "10"
+			e.vars["SHUNTMAN_INSTALL_WAIT_LIMIT"] = "10"
 			out, err := e.install()
 			if err != nil {
 				t.Fatalf("install failed: %v\n%s", err, out)
@@ -1958,7 +1958,7 @@ func TestStopKeepsWaitingThroughAFailedPrint(t *testing.T) {
 	e.startPool(40)                      // drains for 0.8 s after the SIGTERM
 	e.vars["STUB_PRINT_FAIL_FROM"] = "1" // every print after the first, for a while
 	e.vars["STUB_PRINT_FAIL_TO"] = "8"
-	e.vars["LOCAL_CI_INSTALL_WAIT_LIMIT"] = "20"
+	e.vars["SHUNTMAN_INSTALL_WAIT_LIMIT"] = "20"
 	out, err := e.install()
 	if err != nil {
 		t.Fatalf("install failed: %v\n%s", err, out)
@@ -2085,7 +2085,7 @@ func linuxEnv(t *testing.T, wsl bool) *env {
 	e.vars["STUB_OS"] = "Linux"
 	e.vars["STUB_ARCH"] = "x86_64"
 	e.vars["STUB_DOCKER_INFO"] = fmt.Sprintf("%d 12", int64(31)<<30)
-	e.vars["LOCAL_CI_INSTALL_ROOT"] = e.root
+	e.vars["SHUNTMAN_INSTALL_ROOT"] = e.root
 	tmpl, err := os.ReadFile(filepath.Join("systemd", unitTemplate))
 	if err != nil {
 		t.Fatal(err)
@@ -2310,7 +2310,7 @@ func TestLinuxInstallOrder(t *testing.T) {
 	e := linuxEnv(t, false)
 	e.placeLinux()
 	e.vars["STUB_ACTIVE_POLLS"] = "2"
-	e.vars["LOCAL_CI_INSTALL_PROGRESS"] = "0"
+	e.vars["SHUNTMAN_INSTALL_PROGRESS"] = "0"
 	out, err := e.install()
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
@@ -2365,7 +2365,7 @@ func TestLinuxStopGivesUpAndSaysSystemdDrains(t *testing.T) {
 	e := linuxEnv(t, false)
 	e.placeLinux()
 	e.vars["STUB_ACTIVE_POLLS"] = "1000000"
-	e.vars["LOCAL_CI_INSTALL_WAIT_LIMIT"] = "1"
+	e.vars["SHUNTMAN_INSTALL_WAIT_LIMIT"] = "1"
 	out, err := e.install()
 	if err == nil || !strings.Contains(out, "systemd keeps draining it") {
 		t.Fatalf("want a refusal, got %v\n%s", err, out)
@@ -2502,7 +2502,7 @@ func TestLinuxInstallInterruptedSaysSystemdDrains(t *testing.T) {
 	e := linuxEnv(t, false)
 	e.placeLinux()
 	e.vars["STUB_ACTIVE_POLLS"] = "1000000"
-	e.vars["LOCAL_CI_INSTALL_WAIT_LIMIT"] = "100000"
+	e.vars["SHUNTMAN_INSTALL_WAIT_LIMIT"] = "100000"
 	cmd, out := e.startInstall()
 	deadline := time.Now().Add(20 * time.Second)
 	for index(e.calls(), "systemctl is-active") < 0 {

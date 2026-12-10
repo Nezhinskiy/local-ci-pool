@@ -16,8 +16,8 @@
 # runner as an argument only. It is never exported, so no process environment
 # carries it.
 #
-# LOCAL_CI_MOUNT, LOCAL_CI_ROOT, LOCAL_CI_CA_PATHS and LOCAL_CI_PROC_STATUS
-# exist for the tests and are honoured only when LOCAL_CI_TEST_HOOKS=1 is also
+# SHUNTMAN_MOUNT, SHUNTMAN_ROOT, SHUNTMAN_CA_PATHS and SHUNTMAN_PROC_STATUS
+# exist for the tests and are honoured only when SHUNTMAN_TEST_HOOKS=1 is also
 # set. A job image can set any ENV it likes, so without that sentinel an image-controlled variable could
 # redirect the runner root, fake a CA bundle or fake the uid and gid.
 
@@ -27,11 +27,11 @@ mount_dir=/opt/shuntman
 root_dir=/tmp/runner
 ca_paths="/etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt"
 proc_status=/proc/self/status
-if [ "${LOCAL_CI_TEST_HOOKS:-}" = 1 ]; then
-	mount_dir=${LOCAL_CI_MOUNT:-$mount_dir}
-	root_dir=${LOCAL_CI_ROOT:-$root_dir}
-	ca_paths=${LOCAL_CI_CA_PATHS:-$ca_paths}
-	proc_status=${LOCAL_CI_PROC_STATUS:-$proc_status}
+if [ "${SHUNTMAN_TEST_HOOKS:-}" = 1 ]; then
+	mount_dir=${SHUNTMAN_MOUNT:-$mount_dir}
+	root_dir=${SHUNTMAN_ROOT:-$root_dir}
+	ca_paths=${SHUNTMAN_CA_PATHS:-$ca_paths}
+	proc_status=${SHUNTMAN_PROC_STATUS:-$proc_status}
 fi
 
 mode=job
@@ -50,11 +50,11 @@ fi
 
 # 1. The JIT configuration, from stdin, before anything else, then the park
 # line. The hook is the read-only mount's park.sh, never the writable copy.
-unset local_ci_jit
+unset shuntman_jit
 hook=
 if [ "$mode" = job ]; then
-	IFS= read -r local_ci_jit || [ -n "${local_ci_jit:-}" ] || true
-	if [ -z "${local_ci_jit:-}" ]; then
+	IFS= read -r shuntman_jit || [ -n "${shuntman_jit:-}" ] || true
+	if [ -z "${shuntman_jit:-}" ]; then
 		echo "shuntman: no JIT configuration on stdin" >&2
 		exit 2
 	fi
@@ -155,9 +155,9 @@ set -m
 trap 'if [ -n "$child" ]; then kill -s TERM "$child" 2>/dev/null || true; fi' TERM INT
 
 if [ "$icu" = 1 ]; then
-	env RUNNER_MANUALLY_TRAP_SIG=1 ${hook:+"$hook"} "$root_dir/run.sh" --jitconfig "$local_ci_jit" </dev/null &
+	env RUNNER_MANUALLY_TRAP_SIG=1 ${hook:+"$hook"} "$root_dir/run.sh" --jitconfig "$shuntman_jit" </dev/null &
 else
-	env RUNNER_MANUALLY_TRAP_SIG=1 ${hook:+"$hook"} DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 "$root_dir/run.sh" --jitconfig "$local_ci_jit" </dev/null &
+	env RUNNER_MANUALLY_TRAP_SIG=1 ${hook:+"$hook"} DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 "$root_dir/run.sh" --jitconfig "$shuntman_jit" </dev/null &
 fi
 child=$!
 

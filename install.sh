@@ -36,7 +36,7 @@ DOMAIN="gui/$(id -u)"
 OS="$(uname -s)"
 # Tests point ROOT at a directory that stands in for / on Linux: the kernel
 # release, systemd's run directory and the unit directory are read under it.
-ROOT="${LOCAL_CI_INSTALL_ROOT:-}"
+ROOT="${SHUNTMAN_INSTALL_ROOT:-}"
 
 # A stopping pool drains for at most 40 minutes plus 3 to clean up. The
 # installer sends it SIGTERM itself and waits up to WAIT_LIMIT for its process
@@ -45,13 +45,13 @@ ROOT="${LOCAL_CI_INSTALL_ROOT:-}"
 # clamps a LaunchAgent's ExitTimeOut to 60 s (the plist's 2700 is reported as
 # "exit timeout = 60" by launchctl print on macOS 27.0.1), and SIGKILLs the
 # pool then. The knobs below exist so that the tests do not wait for real.
-WAIT_LIMIT="${LOCAL_CI_INSTALL_WAIT_LIMIT:-2760}"
+WAIT_LIMIT="${SHUNTMAN_INSTALL_WAIT_LIMIT:-2760}"
 # STOP_MINUTES is the longest stop of the pool, its drain plus the work after
 # it (stop_seconds in "shuntman print-defaults"), rounded up; messages only.
 STOP_MINUTES=43
-WAIT_POLL="${LOCAL_CI_INSTALL_POLL:-2}"
-WAIT_PROGRESS="${LOCAL_CI_INSTALL_PROGRESS:-60}"
-HEALTH_POLL="${LOCAL_CI_INSTALL_HEALTH_POLL:-2}"
+WAIT_POLL="${SHUNTMAN_INSTALL_POLL:-2}"
+WAIT_PROGRESS="${SHUNTMAN_INSTALL_PROGRESS:-60}"
+HEALTH_POLL="${SHUNTMAN_INSTALL_HEALTH_POLL:-2}"
 
 DRY=0
 UNINSTALL=0

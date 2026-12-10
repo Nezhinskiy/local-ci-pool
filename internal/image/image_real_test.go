@@ -82,7 +82,7 @@ func TestRealPreflightNeverRunsAJobAsRoot(t *testing.T) {
 	}, map[string]int64{"entrypoint.sh": 0o755, "bin/Runner.Listener": 0o755})
 	m := runnermount.Mount{Version: "2.338.0", Spec: mount.Mount{Type: mount.TypeImage, Source: tree, Target: runnermount.Target, ReadOnly: true}}
 
-	const hooks = "FROM " + bareUbuntu + "\nENV LOCAL_CI_TEST_HOOKS=1 LOCAL_CI_CA_PATHS=/etc/passwd\n"
+	const hooks = "FROM " + bareUbuntu + "\nENV SHUNTMAN_TEST_HOOKS=1 SHUNTMAN_CA_PATHS=/etc/passwd\n"
 	for _, c := range []struct {
 		name, dockerfile, want string
 	}{

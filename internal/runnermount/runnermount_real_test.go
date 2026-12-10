@@ -237,7 +237,7 @@ echo LISTENER-READY
 while :; do sleep 0.05; done
 X
 chmod +x /tmp/m/bin/Runner.Listener
-export LOCAL_CI_TEST_HOOKS=1 LOCAL_CI_MOUNT=/tmp/m LOCAL_CI_ROOT=/tmp/root
+export SHUNTMAN_TEST_HOOKS=1 SHUNTMAN_MOUNT=/tmp/m SHUNTMAN_ROOT=/tmp/root
 exec /opt/shuntman/entrypoint.sh <<< JIT-VALUE
 `
 

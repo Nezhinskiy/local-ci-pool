@@ -129,10 +129,10 @@ func (r *rig) cmd(stdin string, args ...string) *exec.Cmd {
 	cmd.Env = []string{
 		"PATH=" + r.bin + ":/usr/bin:/bin",
 		"HOME=" + r.dir,
-		"LOCAL_CI_TEST_HOOKS=1",
-		"LOCAL_CI_MOUNT=" + r.mount,
-		"LOCAL_CI_ROOT=" + r.root,
-		"LOCAL_CI_PROC_STATUS=" + filepath.Join(r.dir, "status"),
+		"SHUNTMAN_TEST_HOOKS=1",
+		"SHUNTMAN_MOUNT=" + r.mount,
+		"SHUNTMAN_ROOT=" + r.root,
+		"SHUNTMAN_PROC_STATUS=" + filepath.Join(r.dir, "status"),
 		"OUT=" + r.out,
 	}
 	cmd.Stdin = strings.NewReader(stdin)
@@ -313,11 +313,11 @@ func TestEntrypointNeverStartsWithAnInheritedJitVariable(t *testing.T) {
 	// would export it. The script clears it first.
 	r := newRig(t)
 	cmd := r.cmd(jitSecret + "\n")
-	cmd.Env = append(cmd.Env, "local_ci_jit=inherited", "STUB_EXIT_NOW=0")
+	cmd.Env = append(cmd.Env, "shuntman_jit=inherited", "STUB_EXIT_NOW=0")
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
 	}
-	if env := r.read("env"); strings.Contains(env, jitSecret) || strings.Contains(env, "local_ci_jit") {
+	if env := r.read("env"); strings.Contains(env, jitSecret) || strings.Contains(env, "shuntman_jit") {
 		t.Errorf("the stub's environment carries the JIT variable:\n%s", env)
 	}
 }
@@ -394,7 +394,7 @@ func TestEntrypointPreflightPrintsTheVersion(t *testing.T) {
 	caFile := filepath.Join(r.dir, "ca.crt")
 	r.write(caFile, "-----BEGIN CERTIFICATE-----\n", 0o644)
 	cmd := r.cmd("", "--preflight") // no JIT on stdin: preflight never reads one
-	cmd.Env = append(cmd.Env, "LOCAL_CI_CA_PATHS="+filepath.Join(r.dir, "missing")+" "+caFile, "EUID=0")
+	cmd.Env = append(cmd.Env, "SHUNTMAN_CA_PATHS="+filepath.Join(r.dir, "missing")+" "+caFile, "EUID=0")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("preflight: %v\n%s", err, out)
@@ -420,7 +420,7 @@ func TestEntrypointPreflightRequiresCABundle(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			cmd := r.cmd("", "--preflight")
-			cmd.Env = append(cmd.Env, "LOCAL_CI_CA_PATHS="+paths)
+			cmd.Env = append(cmd.Env, "SHUNTMAN_CA_PATHS="+paths)
 			var stdout, stderr bytes.Buffer
 			cmd.Stdout, cmd.Stderr = &stdout, &stderr
 			code := exitCode(t, cmd.Run())
@@ -443,7 +443,7 @@ func TestEntrypointPreflightPropagatesAListenerFailure(t *testing.T) {
 	caFile := filepath.Join(r.dir, "ca.crt")
 	r.write(caFile, "x\n", 0o644)
 	cmd := r.cmd("", "--preflight")
-	cmd.Env = append(cmd.Env, "LOCAL_CI_CA_PATHS="+caFile)
+	cmd.Env = append(cmd.Env, "SHUNTMAN_CA_PATHS="+caFile)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if code := exitCode(t, cmd.Run()); code != 134 {
@@ -462,7 +462,7 @@ func TestEntrypointPreflightSetsInvariantWithoutIcu(t *testing.T) {
 	for withICU, want := range map[bool]string{false: "shuntman: uid 1234 gid 2345 groups 0\n2.338.0 1", true: "shuntman: uid 1234 gid 2345 groups 0\n2.338.0 unset"} {
 		r.ldconfig(withICU)
 		cmd := r.cmd("", "--preflight")
-		cmd.Env = append(cmd.Env, "LOCAL_CI_CA_PATHS="+caFile)
+		cmd.Env = append(cmd.Env, "SHUNTMAN_CA_PATHS="+caFile)
 		out, err := cmd.CombinedOutput()
 		if err != nil || strings.TrimSpace(string(out)) != want {
 			t.Errorf("withICU=%v: %q, %v; want %q", withICU, out, err, want)
@@ -490,7 +490,7 @@ func TestEntrypointIgnoresTestHooksWithoutTheSentinel(t *testing.T) {
 	// the defaults (/opt/shuntman, which does not exist here) apply.
 	var env []string
 	for _, e := range cmd.Env {
-		if e != "LOCAL_CI_TEST_HOOKS=1" {
+		if e != "SHUNTMAN_TEST_HOOKS=1" {
 			env = append(env, e)
 		}
 	}
@@ -503,7 +503,7 @@ func TestEntrypointIgnoresTestHooksWithoutTheSentinel(t *testing.T) {
 		t.Fatalf("exit %d, stderr %q: want a failure about /opt/shuntman", code, stderr.String())
 	}
 	if _, err := os.Stat(r.root); err == nil {
-		t.Error("the LOCAL_CI_ROOT hook was honoured without the sentinel")
+		t.Error("the SHUNTMAN_ROOT hook was honoured without the sentinel")
 	}
 	if r.read("argv") != "" {
 		t.Error("the runner started from a hooked mount")
