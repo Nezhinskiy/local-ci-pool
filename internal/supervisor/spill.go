@@ -4,31 +4,31 @@ import (
 	"context"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Nezhinskiy/local-ci-pool/internal/machine"
 )
 
-// The spillover gate. A repository's marker may order the Macs ("machines");
-// a Mac then advertises a capacity of 0 for its container class while a Mac
-// earlier in that order has a fresh heartbeat with free slots, so GitHub
-// assigns the job to that Mac and this one takes only what spills over. Each
-// Mac reads the repository's variables every spillEvery; a read that fails
-// holds nothing back.
+// The spillover gate. A repository's marker may order the machines
+// ("machines"); a machine then advertises a capacity of 0 for its container
+// class while a machine of its own architecture earlier in that order has a
+// fresh heartbeat with free slots, so GitHub assigns the job to that machine
+// and this one takes only what spills over. A machine of the other
+// architecture never holds it back: its tied jobs would wait behind an idle
+// machine. Each machine reads the repository's variables every spillEvery; a
+// read that fails holds nothing back.
 const spillEvery = 30 * time.Second
 
-// The heartbeat as route/route.sh filters it, with the free slots required:
-// a two-field value says nothing about room.
-var (
-	spillKey   = regexp.MustCompile(`^CI_POOL_HB_([A-Z0-9]{1,12})$`)
-	spillValue = regexp.MustCompile(`^([0-9]{1,12}) [1-8] ([0-8])$`)
-)
+// spillKey is the heartbeat key as route/route.sh filters it; the value is
+// machine.ParseValue's.
+var spillKey = regexp.MustCompile(`^CI_POOL_HB_([A-Z0-9]{1,12})$`)
 
-// held reports whether a Mac earlier than self in order has a fresh
-// three-field heartbeat with free > 0 at now. Fresh is as route.sh has it: at
-// most 300 s old and 30 s ahead. Machines the order does not list come after
-// the listed ones, by name. A nil order holds nothing back.
-func held(order []string, self string, vars map[string]string, now time.Time) bool {
+// held reports whether a machine of architecture selfArch earlier than self in
+// order has a fresh heartbeat with free > 0 at now. Fresh is as route.sh has
+// it: at most 300 s old and 30 s ahead. Machines the order does not list come
+// after the listed ones, by name. A nil order holds nothing back.
+func held(order []string, self, selfArch string, vars map[string]string, now time.Time) bool {
 	if order == nil {
 		return false
 	}
@@ -39,11 +39,11 @@ func held(order []string, self string, vars map[string]string, now time.Time) bo
 		return len(order)
 	}
 	for k, v := range vars {
-		key, val := spillKey.FindStringSubmatch(k), spillValue.FindStringSubmatch(v)
-		if key == nil || val == nil || key[1] == self || val[2] == "0" {
+		key := spillKey.FindStringSubmatch(k)
+		epoch, _, free, arch, ok := machine.ParseValue(v)
+		if key == nil || !ok || key[1] == self || free == 0 || arch != selfArch {
 			continue
 		}
-		epoch, _ := strconv.ParseInt(val[1], 10, 64)
 		if age := now.Unix() - epoch; age < -30 || age > 300 {
 			continue
 		}
@@ -62,7 +62,7 @@ func held(order []string, self string, vars map[string]string, now time.Time) bo
 func (pr *project) spill() {
 	s := pr.s
 	s.mu.Lock()
-	self := strings.ToUpper(s.machine.Name)
+	self, arch := strings.ToUpper(s.machine.Name), s.arch
 	s.mu.Unlock()
 	failing := false
 	for {
@@ -82,7 +82,7 @@ func (pr *project) spill() {
 					pr.log.Info("reading the repository's variables again")
 				}
 			}
-			hold = err == nil && held(order, self, vars, s.deps.Clock.Now())
+			hold = err == nil && held(order, self, arch, vars, s.deps.Clock.Now())
 		}
 		if pr.spillHeld.Swap(hold) != hold {
 			pr.log.Info("spillover", "held", hold)

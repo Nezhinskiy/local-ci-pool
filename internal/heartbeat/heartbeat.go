@@ -1,13 +1,12 @@
-// Package heartbeat tells GitHub that this Mac can take jobs. For every
+// Package heartbeat tells GitHub that this machine can take jobs. For every
 // project that is healthy it keeps one repository variable,
-// CI_POOL_HB_<MACHINE>, at "<unix epoch> <slots>"; the routing action in a
-// workflow treats a fresh value as "a Mac is available". Where the marker
-// orders the machines, a third field, <free>, is the slots this Mac would fill
-// now, which the pools of the other Macs read to wait while a Mac earlier in
-// that order has room; elsewhere it is left out, because a route action older
-// than the three-field form rejects the value. Nothing is written
-// for a project that is not healthy, so its value ages out and the workflow
-// falls back to hosted runners.
+// CI_POOL_HB_<MACHINE>, at "<unix epoch> <slots> <free> <arch>"
+// (machine.Value); the routing action in a workflow treats a fresh value as
+// "a machine of that architecture is available". <free> is the slots this
+// machine would fill now, which the pools of the other machines of the same
+// architecture read to wait while one earlier in the marker's order has room.
+// Nothing is written for a project that is not healthy, so its value ages out
+// and the workflow falls back to hosted runners.
 //
 // The heartbeat runs inside the pool process, under the context of the
 // process, so when the pool dies the heartbeats stop with it.
@@ -21,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Nezhinskiy/local-ci-pool/internal/machine"
 	"github.com/Nezhinskiy/local-ci-pool/internal/supervisor"
 )
 
@@ -35,19 +35,10 @@ const Every = 120 * time.Second
 // wake.
 const wakeGap = 15 * time.Second
 
-const (
-	minSlots = 1 // the pool refuses to start below one slot
-	maxSlots = 8 // the routing action accepts 1..8
-	maxEpoch = 999_999_999_999
-)
-
-// nameRE and valueRE are the shapes the routing action (route/route.sh)
-// accepts. The heartbeat refuses to write anything else, so a value the
-// routing would skip never reaches GitHub.
-var (
-	nameRE  = regexp.MustCompile(`^` + Prefix + `[A-Z0-9]{1,12}$`)
-	valueRE = regexp.MustCompile(`^[0-9]{1,12} [1-8] [0-8]$`)
-)
+// nameRE is the key shape the routing action (route/route.sh) accepts. The
+// heartbeat refuses to write anything else, so a variable the routing would
+// skip never reaches GitHub; the value's shape is machine.Value's.
+var nameRE = regexp.MustCompile(`^` + Prefix + `[A-Z0-9]{1,12}$`)
 
 // VarName is the heartbeat variable of a machine: CI_POOL_HB_ and the machine
 // name in upper case. It fails for a name the routing action would not accept.
@@ -57,18 +48,6 @@ func VarName(machine string) (string, error) {
 		return "", fmt.Errorf("%q is not a machine name the routing accepts (1 to 12 of A-Z and 0-9)", machine)
 	}
 	return name, nil
-}
-
-// value is "<epoch> <slots> <free>", with the slots clamped to 1..8 and the
-// free slots to 0..slots. It reports false when the result is not one the
-// routing accepts.
-func value(epoch int64, slots, free int) (string, bool) {
-	if epoch < 0 || epoch > maxEpoch || slots < minSlots {
-		return "", false
-	}
-	slots = min(slots, maxSlots)
-	v := fmt.Sprintf("%d %d %d", epoch, slots, min(max(free, 0), slots))
-	return v, valueRE.MatchString(v)
 }
 
 // VarWriter sets a repository variable. *github.Client satisfies it.
@@ -154,9 +133,9 @@ func beat(ctx context.Context, cfg Config, now func() time.Time, log *slog.Logge
 		log.Debug("no heartbeat", "reason", err.Error())
 		return false
 	}
-	v, ok := value(now().Unix(), snap.Slots, snap.Free)
+	v, ok := machine.Value(now().Unix(), snap.Slots, snap.Free, snap.Arch)
 	if !ok {
-		log.Debug("no heartbeat: nothing the routing accepts", "slots", snap.Slots)
+		log.Debug("no heartbeat: nothing the routing accepts", "slots", snap.Slots, "arch", snap.Arch)
 		return false
 	}
 	for _, p := range snap.Projects {
@@ -166,11 +145,7 @@ func beat(ctx context.Context, cfg Config, now func() time.Time, log *slog.Logge
 		if ctx.Err() != nil {
 			return false
 		}
-		pv := v
-		if !p.Ordered {
-			pv = v[:strings.LastIndexByte(v, ' ')] // "<epoch> <slots>"
-		}
-		err := cfg.Vars.SetVariable(ctx, p.Repo, name, pv)
+		err := cfg.Vars.SetVariable(ctx, p.Repo, name, v)
 		if err == nil {
 			continue
 		}

@@ -335,9 +335,6 @@ type ProjectHealth struct {
 	// DockerClass marks the repository's docker-class project
 	// (docs/docker-class.md), which no heartbeat advertises.
 	DockerClass bool `json:"docker_class,omitempty"`
-	// Ordered: the marker lists "machines", so the heartbeat writes its
-	// third field, the free slots, to the repository.
-	Ordered bool `json:"-"`
 	// NotInstalled marks a docker-class entry on a Mac without limactl: it
 	// serves no docker jobs, and that is no fault (Healthy stays true).
 	NotInstalled bool `json:"not_installed,omitempty"`

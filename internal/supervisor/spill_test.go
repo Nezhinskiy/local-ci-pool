@@ -14,38 +14,46 @@ import (
 func TestHeld(t *testing.T) {
 	now := time.Unix(1_000_000, 0)
 	hb := func(age int, slots, free string) string {
-		return fmt.Sprintf("%d %s", now.Unix()-int64(age), strings.TrimSpace(slots+" "+free))
+		return fmt.Sprintf("%d %s %s arm64", now.Unix()-int64(age), slots, free)
 	}
 	order := []string{"ALPHA", "BETA"}
 	room := func(m string, age int, free string) map[string]string {
 		return map[string]string{"CI_POOL_HB_" + m: hb(age, "2", free)}
 	}
 	for _, c := range []struct {
-		name  string
-		order []string
-		self  string
-		vars  map[string]string
-		want  bool
+		name     string
+		order    []string
+		self     string
+		selfArch string
+		vars     map[string]string
+		want     bool
 	}{
-		{"no_order_no_gate", nil, "BETA", room("ALPHA", 0, "1"), false},
-		{"first_in_order_never_held", order, "ALPHA", room("BETA", 0, "2"), false},
-		{"held_while_earlier_has_room/free_1", order, "BETA", room("ALPHA", 0, "1"), true},
-		{"held_while_earlier_has_room/free_0", order, "BETA", room("ALPHA", 0, "0"), false},
-		{"held_while_earlier_has_room/300_old", order, "BETA", room("ALPHA", 300, "1"), true},
-		{"held_while_earlier_has_room/30_ahead", order, "BETA", room("ALPHA", -30, "1"), true},
-		{"stale_or_full_earlier_does_not_hold/301_old", order, "BETA", room("ALPHA", 301, "1"), false},
-		{"stale_or_full_earlier_does_not_hold/31_ahead", order, "BETA", room("ALPHA", -31, "1"), false},
-		{"unlisted_after_listed_by_name/listed_first", order, "GAMMA", room("ALPHA", 0, "1"), true},
-		{"unlisted_after_listed_by_name/by_name", order, "GAMMA", room("DELTA", 0, "1"), true},
-		{"unlisted_after_listed_by_name/later_by_name", order, "DELTA", room("GAMMA", 0, "1"), false},
-		{"unlisted_after_listed_by_name/after_self", order, "BETA", room("DELTA", 0, "1"), false},
-		{"two_field_is_not_free", order, "BETA", room("ALPHA", 0, ""), false},
-		{"spill_ignores_malformed_and_future", order, "GAMMA", map[string]string{
+		{"no_order_no_gate", nil, "BETA", "", room("ALPHA", 0, "1"), false},
+		{"first_in_order_never_held", order, "ALPHA", "", room("BETA", 0, "2"), false},
+		{"held_while_earlier_has_room/free_1", order, "BETA", "", room("ALPHA", 0, "1"), true},
+		{"held_while_earlier_has_room/free_0", order, "BETA", "", room("ALPHA", 0, "0"), false},
+		{"held_while_earlier_has_room/300_old", order, "BETA", "", room("ALPHA", 300, "1"), true},
+		{"held_while_earlier_has_room/30_ahead", order, "BETA", "", room("ALPHA", -30, "1"), true},
+		{"stale_or_full_earlier_does_not_hold/301_old", order, "BETA", "", room("ALPHA", 301, "1"), false},
+		{"stale_or_full_earlier_does_not_hold/31_ahead", order, "BETA", "", room("ALPHA", -31, "1"), false},
+		{"unlisted_after_listed_by_name/listed_first", order, "GAMMA", "", room("ALPHA", 0, "1"), true},
+		{"unlisted_after_listed_by_name/by_name", order, "GAMMA", "", room("DELTA", 0, "1"), true},
+		{"unlisted_after_listed_by_name/later_by_name", order, "DELTA", "", room("GAMMA", 0, "1"), false},
+		{"unlisted_after_listed_by_name/after_self", order, "BETA", "", room("DELTA", 0, "1"), false},
+		{"other_architecture_does_not_hold", order, "BETA", "amd64", room("ALPHA", 0, "1"), false},
+		{"same_architecture_holds/amd64", order, "BETA", "amd64", map[string]string{"CI_POOL_HB_ALPHA": fmt.Sprintf("%d 2 1 amd64", now.Unix())}, true},
+		{"malformed_does_not_hold/three_fields", order, "BETA", "arm64", map[string]string{"CI_POOL_HB_ALPHA": fmt.Sprintf("%d 2 1", now.Unix())}, false},
+		{"malformed_does_not_hold/trailing_space", order, "BETA", "arm64", map[string]string{"CI_POOL_HB_ALPHA": hb(0, "2", "1") + " "}, false},
+		{"malformed_does_not_hold/upper_case_arch", order, "BETA", "arm64", map[string]string{"CI_POOL_HB_ALPHA": fmt.Sprintf("%d 2 1 ARM64", now.Unix())}, false},
+		{"spill_ignores_malformed_and_future", order, "GAMMA", "arm64", map[string]string{
 			"CI_POOL_HB_alpha": hb(0, "2", "1"), "CI_POOL_HB_ALPHA": hb(0, "2", "9"), "CI_POOL_HB_ALPHA\n": hb(0, "2", "1"),
 			"CI_POOL_HB_ABCDEFGHIJKLM": hb(0, "2", "1"), "CI_POOL_HB_DELTA": hb(0, "2", "1") + "\n", "CI_POOL_HB_BETA": hb(-100000, "2", "1"),
 		}, false},
 	} {
-		if got := held(c.order, c.self, c.vars, now); got != c.want {
+		if c.selfArch == "" {
+			c.selfArch = "arm64"
+		}
+		if got := held(c.order, c.self, c.selfArch, c.vars, now); got != c.want {
 			t.Errorf("%s: held = %v, want %v", c.name, got, c.want)
 		}
 	}
@@ -63,7 +71,7 @@ func spillHarness(t *testing.T, factor time.Duration, order string) *harness {
 
 // A fresh ALPHA heartbeat with room, at the clock's time.
 func (h *harness) alphaHasRoom(string) (map[string]string, error) {
-	return map[string]string{"CI_POOL_HB_ALPHA": fmt.Sprintf("%d 2 1", h.clock.Now().Unix())}, nil
+	return map[string]string{"CI_POOL_HB_ALPHA": fmt.Sprintf("%d 2 1 arm64", h.clock.Now().Unix())}, nil
 }
 
 // Without a machine order nothing reads the variables, and the capacity is
@@ -99,15 +107,12 @@ func TestSpillHoldsTheCapacity(t *testing.T) {
 	h.gh.variables = func(full string) (map[string]string, error) {
 		vars, err := h.alphaHasRoom(full)
 		if stale.Load() {
-			vars["CI_POOL_HB_ALPHA"] = fmt.Sprintf("%d 2 1", h.clock.Now().Unix()-301)
+			vars["CI_POOL_HB_ALPHA"] = fmt.Sprintf("%d 2 1 arm64", h.clock.Now().Unix()-301)
 		}
 		return vars, err
 	}
 	h.start()
 	h.eventually("alpha healthy, holding", func() bool { return h.healthy(alphaRepo) && h.actions.Capacity(alphaSet) == "0" })
-	if p, _ := h.health(alphaRepo); !p.Ordered {
-		t.Fatal("alpha's marker orders the machines, but its heartbeat would carry no free slots")
-	}
 	for polls := h.actions.Polls(alphaSet); h.actions.Polls(alphaSet) < polls+5; time.Sleep(fakeactions.DefaultPoll / 4) {
 		if c := h.actions.Capacity(alphaSet); c != "0" {
 			t.Fatalf("a poll advertised %s while ALPHA has room", c)

@@ -1003,7 +1003,7 @@ func (pr *project) health() ProjectHealth {
 	if leak != nil {
 		pr.launchErr = "docker vm: " + leak.Error()
 	}
-	h := ProjectHealth{Repo: pr.repo, Identity: pr.identity, Image: pr.img.Ref, DockerClass: pr.docker, Ordered: pr.p.Marker.Order() != nil}
+	h := ProjectHealth{Repo: pr.repo, Identity: pr.identity, Image: pr.img.Ref, DockerClass: pr.docker}
 	switch {
 	case pr.public:
 		h.Reason = notPrivate

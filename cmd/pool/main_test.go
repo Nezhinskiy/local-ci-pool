@@ -160,7 +160,7 @@ func TestCleanDrainExitsZero(t *testing.T) {
 func TestHeartbeatLoginLossExitsZeroAsTerminal(t *testing.T) {
 	p := newFakePool()
 	p.snap = supervisor.Snapshot{
-		Machine: "examplemac", Slots: 2, Docker: true,
+		Machine: "examplemac", Arch: "arm64", Slots: 2, Docker: true,
 		Projects: []supervisor.ProjectHealth{{Repo: "example/alpha", Healthy: true}},
 	}
 	v := &recVars{err: fmt.Errorf("setting: %w", github.ErrUnauthorized)}
@@ -170,7 +170,7 @@ func TestHeartbeatLoginLossExitsZeroAsTerminal(t *testing.T) {
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if len(v.writes) != 1 || v.writes[0].name != "CI_POOL_HB_EXAMPLEMAC" || !strings.HasSuffix(v.writes[0].value, " 2") {
+	if len(v.writes) != 1 || v.writes[0].name != "CI_POOL_HB_EXAMPLEMAC" || !strings.HasSuffix(v.writes[0].value, " 2 0 arm64") {
 		t.Fatalf("writes = %+v", v.writes)
 	}
 }

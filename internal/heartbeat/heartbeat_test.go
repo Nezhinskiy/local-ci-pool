@@ -17,6 +17,7 @@ import (
 
 	"github.com/Nezhinskiy/local-ci-pool/internal/ghauth"
 	"github.com/Nezhinskiy/local-ci-pool/internal/github"
+	"github.com/Nezhinskiy/local-ci-pool/internal/machine"
 	"github.com/Nezhinskiy/local-ci-pool/internal/supervisor"
 )
 
@@ -90,7 +91,7 @@ func (f *fakeSnap) count() int {
 }
 
 func snapshot(slots int, projects ...supervisor.ProjectHealth) supervisor.Snapshot {
-	return supervisor.Snapshot{Machine: "examplemac", Slots: slots, Docker: true, Projects: projects}
+	return supervisor.Snapshot{Machine: "examplemac", Arch: "amd64", Slots: slots, Docker: true, Projects: projects}
 }
 
 func project(repo string, healthy bool) supervisor.ProjectHealth {
@@ -154,8 +155,8 @@ func TestHeartbeatWritesOnlyHealthy(t *testing.T) {
 		if w.name != "CI_POOL_HB_EXAMPLEMAC" {
 			t.Errorf("name = %q, want CI_POOL_HB_EXAMPLEMAC", w.name)
 		}
-		if w.value != "1800000000 2" {
-			t.Errorf("value = %q, want the clock's epoch and the slots", w.value)
+		if w.value != "1800000000 2 0 amd64" {
+			t.Errorf("value = %q, want the clock's epoch, the slots, the free slots and the architecture", w.value)
 		}
 	}
 	if got := len(vars.all()); got < 1 {
@@ -196,6 +197,7 @@ func TestHeartbeatSilentWhenDockerDownOrProbe(t *testing.T) {
 		"probe mode":  func(s *supervisor.Snapshot) { s.Probe = true },
 		"no machine":  func(s *supervisor.Snapshot) { s.Machine = "" },
 		"no slots":    func(s *supervisor.Snapshot) { s.Slots = 0 },
+		"no arch":     func(s *supervisor.Snapshot) { s.Arch = "" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := snapshot(2, project("example/alpha", true))
@@ -255,7 +257,7 @@ func TestHeartbeatWritesOnlyWhatRoutingAccepts(t *testing.T) {
 				if !routeKey.MatchString(w.name) || !routeValue.MatchString(w.value) {
 					t.Errorf("(%q, %q) is rejected by the routing action", w.name, w.value)
 				}
-				if w.value != "1800000000 "+tc.want {
+				if w.value != "1800000000 "+tc.want+" 0 amd64" {
 					t.Errorf("value = %q, want slots %s", w.value, tc.want)
 				}
 			}
@@ -289,46 +291,35 @@ func TestVarNameValidatesLikeRouting(t *testing.T) {
 	}
 }
 
-func TestValueOutOfRangeEpochIsRefused(t *testing.T) {
-	if _, ok := value(-1, 2, 0); ok {
-		t.Error("a negative epoch was accepted")
-	}
-	if _, ok := value(1_000_000_000_000, 2, 0); ok {
-		t.Error("a 13-digit epoch was accepted")
-	}
-	if v, ok := value(999_999_999_999, 8, 8); !ok || !routeValue.MatchString(v) {
-		t.Errorf("value = %q, %v", v, ok)
-	}
-}
-
-// The third field is the free slots, never more than the slots written.
-func TestValueHasThreeFields(t *testing.T) {
+// Every value machine.Value writes, at its bounds too, is one the routing
+// action accepts.
+func TestValueMatchesRouting(t *testing.T) {
 	for _, tc := range []struct {
+		epoch       int64
 		slots, free int
-		want        string
+		arch        string
 	}{
-		{4, 2, "100 4 2"}, {2, 0, "100 2 0"}, {2, 5, "100 2 2"}, {9, 9, "100 8 8"}, {2, -1, "100 2 0"},
+		{999_999_999_999, 8, 8, "arm64"}, {0, 1, 0, "amd64"}, {100, 9, 9, "amd64"}, {100, 2, -1, "arm64"},
 	} {
-		if v, ok := value(100, tc.slots, tc.free); !ok || v != tc.want || !routeValue.MatchString(v) {
-			t.Errorf("value(100, %d, %d) = %q, %v; want %q", tc.slots, tc.free, v, ok, tc.want)
+		if v, ok := machine.Value(tc.epoch, tc.slots, tc.free, tc.arch); !ok || !routeValue.MatchString(v) {
+			t.Errorf("machine.Value(%d, %d, %d, %q) = %q, %v; the routing action rejects it", tc.epoch, tc.slots, tc.free, tc.arch, v, ok)
 		}
 	}
 }
 
-// Only a repository whose marker orders the machines gets the free slots: a
-// route action older than the three-field form accepts the others' values.
-func TestHeartbeatFreeOnlyWhereOrdered(t *testing.T) {
-	ordered := project("example/alpha", true)
-	ordered.Ordered = true
-	s := snapshot(2, ordered, project("example/beta", true))
+// Every healthy container project gets the four-field value, whether or not
+// its marker orders the machines.
+func TestHeartbeatWritesTheFreeSlotsAndTheArchitectureEverywhere(t *testing.T) {
+	s := snapshot(2, project("example/alpha", true), project("example/beta", true))
 	s.Free = 1
 	vars := &fakeVars{}
 	stop := start(t, Config{Every: time.Hour, Snapshot: (&fakeSnap{snap: s}).get, Vars: vars})
 	waitFor(t, "the first beat", func() bool { return len(vars.all()) >= 2 })
 	stop()
-	old := regexp.MustCompile(`\A[0-9]{1,12} [1-8]\z`)
-	if w := vars.all(); w[0].value != "1800000000 2 1" || w[1].value != "1800000000 2" || !old.MatchString(w[1].value) {
-		t.Fatalf("writes = %+v, want alpha's with the free slots and beta's as an older route action accepts it", w)
+	for _, w := range vars.all() {
+		if w.value != "1800000000 2 1 amd64" {
+			t.Fatalf("writes = %+v, want the four-field value in each repository", vars.all())
+		}
 	}
 }
 
@@ -389,9 +380,7 @@ func (c *fakeClock) pending() int {
 // the next comes 120 s after the last.
 func TestHeartbeatOnFreeChange(t *testing.T) {
 	clock := &fakeClock{now: time.Unix(1_800_000_000, 0)}
-	ordered := project("example/alpha", true)
-	ordered.Ordered = true
-	snap := &fakeSnap{snap: snapshot(2, ordered)}
+	snap := &fakeSnap{snap: snapshot(2, project("example/alpha", true))}
 	vars := &fakeVars{}
 	wake := make(chan struct{}, 1)
 	start(t, Config{Every: Every, Snapshot: snap.get, Vars: vars, Wake: wake, Now: clock.Now, After: clock.After})
@@ -405,7 +394,7 @@ func TestHeartbeatOnFreeChange(t *testing.T) {
 	}
 	clock.advance(time.Second)
 	waitFor(t, "a beat 15 s after the first", func() bool { return len(vars.all()) == 2 && clock.pending() == 1 })
-	if w := vars.all()[1]; w.value != "1800000015 2 0" {
+	if w := vars.all()[1]; w.value != "1800000015 2 0 amd64" {
 		t.Fatalf("value = %q, want the beat at 15 s", w.value)
 	}
 	clock.advance(104 * time.Second)

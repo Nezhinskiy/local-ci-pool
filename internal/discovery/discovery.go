@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Nezhinskiy/local-ci-pool/internal/github"
+	"github.com/Nezhinskiy/local-ci-pool/internal/machine"
 )
 
 // MarkerPath is where a repository commits its opt-in marker.
@@ -111,7 +112,7 @@ func parseArch(raw *[]string) ([]string, error) {
 		return nil, errors.New("marker arch must name at least one architecture")
 	}
 	for i, a := range *raw {
-		if a != "arm64" && a != "amd64" {
+		if !machine.ValidArch(a) {
 			return nil, fmt.Errorf("marker arch %q must be arm64 or amd64", a)
 		}
 		if slices.Contains((*raw)[:i], a) {
