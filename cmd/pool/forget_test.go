@@ -117,7 +117,7 @@ func TestForgetDeletesOwnVariableOnly(t *testing.T) {
 func TestForgetIncludesRepositoriesDiscoveryCouldNotJudge(t *testing.T) {
 	src := &fakeSource{repos: map[string]fakeRepo{
 		"example/alpha": {private: true, marker: goodMarker},
-		"example/flaky": {private: true, recheck: errors.New("502")},
+		"example/flaky": {private: true, marker: goodMarker, recheck: errors.New("502")},
 	}}
 	del := &fakeDeleter{}
 	if code, _, stderr := do(t, forgetServices(src, del, "examplemac"), "forget"); code != 0 {

@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Nezhinskiy/local-ci-pool/internal/github"
 )
@@ -35,11 +36,18 @@ type Marker struct {
 	// Machines is the "machines" list: heartbeat machine names in the order
 	// the repository prefers them. Nil when the marker has none.
 	Machines []string
+	// Arch is the "arch" list: the architectures (arm64, amd64) whose
+	// machines serve the repository. Nil when the marker has none: every one.
+	Arch []string
 }
 
 // Order is the repository's machine order, nil when the marker sets none.
 // Machines it does not list come after the listed ones, by name.
 func (m Marker) Order() []string { return m.Machines }
+
+// Admits reports whether a machine of architecture arch serves the
+// repository.
+func (m Marker) Admits(arch string) bool { return m.Arch == nil || slices.Contains(m.Arch, arch) }
 
 // DockerVM is the marker's "docker" block. Planned, nothing acts on it yet:
 // the pool builds the class's base VM from the default branch only, running
@@ -58,6 +66,7 @@ type rawMarker struct {
 	Inputs     *[]string    `json:"inputs"`
 	Docker     *rawDockerVM `json:"docker"`
 	Machines   *[]string    `json:"machines"`
+	Arch       *[]string    `json:"arch"`
 }
 
 type rawDockerVM struct {
@@ -90,6 +99,28 @@ func parseMachines(raw *[]string) ([]string, error) {
 	return *raw, nil
 }
 
+// parseArch validates the optional architecture list: at least one, each
+// arm64 or amd64, none twice. GitHub's ARM64 and X64 are refused like any
+// other token. A repository writer sets it, and it only narrows which
+// machines serve the repository.
+func parseArch(raw *[]string) ([]string, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	if len(*raw) == 0 {
+		return nil, errors.New("marker arch must name at least one architecture")
+	}
+	for i, a := range *raw {
+		if a != "arm64" && a != "amd64" {
+			return nil, fmt.Errorf("marker arch %q must be arm64 or amd64", a)
+		}
+		if slices.Contains((*raw)[:i], a) {
+			return nil, fmt.Errorf("marker arch %q is listed twice", a)
+		}
+	}
+	return *raw, nil
+}
+
 // ParseMarker validates a marker. Unknown fields, both forms at once, an image
 // without a digest, bad input paths and a Dockerfile outside the inputs are
 // errors, and so is a docker block without a provision script inside its own
@@ -113,6 +144,10 @@ func ParseMarker(b []byte) (Marker, error) {
 	if err != nil {
 		return Marker{}, err
 	}
+	arch, err := parseArch(raw.Arch)
+	if err != nil {
+		return Marker{}, err
+	}
 	imageForm := raw.Image != nil
 	dockerForm := raw.Dockerfile != nil || raw.Inputs != nil
 	switch {
@@ -125,7 +160,7 @@ func ParseMarker(b []byte) (Marker, error) {
 			}
 			return Marker{}, fmt.Errorf("marker image %q must be pinned by digest as name@sha256:<64 hex>", *raw.Image)
 		}
-		return Marker{Image: *raw.Image, Docker: docker, Machines: machines}, nil
+		return Marker{Image: *raw.Image, Docker: docker, Machines: machines, Arch: arch}, nil
 	}
 
 	if raw.Dockerfile == nil || raw.Inputs == nil || len(*raw.Inputs) == 0 {
@@ -142,7 +177,7 @@ func ParseMarker(b []byte) (Marker, error) {
 	if !inside(dockerfile, inputs) {
 		return Marker{}, fmt.Errorf("marker dockerfile %q does not lie inside any of its inputs", dockerfile)
 	}
-	return Marker{Dockerfile: dockerfile, Inputs: inputs, Docker: docker, Machines: machines}, nil
+	return Marker{Dockerfile: dockerfile, Inputs: inputs, Docker: docker, Machines: machines, Arch: arch}, nil
 }
 
 // parseDockerVM validates the optional docker block: a provision script and a
@@ -253,18 +288,80 @@ type Source interface {
 	ReadFile(ctx context.Context, full, ref, path string) ([]byte, error)
 }
 
-// Options narrow discovery for probe mode.
+// Options narrow discovery for probe mode, and carry the long-running pool's
+// cache.
 type Options struct {
 	OnlyRepo  string // owner/name; consider this repository only
 	MarkerRef string // read the marker at this branch instead of the default branch
+	// Cache keeps marker reads between passes; nil reads every marker (a
+	// one-shot pass, such as pool forget).
+	Cache *Cache
+}
+
+// cacheMaxAge bounds how long a marker read is trusted while the listing
+// shows no change: GitHub does not define pushed_at, and a contents read can
+// lag a push.
+const cacheMaxAge = time.Hour
+
+// Cache keeps, per repository and ref, the marker read (or its absence) with
+// the listing's pushed_at and default branch at the time. Discovery reads a
+// marker again only when those changed or the read is over cacheMaxAge old,
+// because reading every private repository's marker each pass spends the
+// account's shared REST budget. A failed read is never kept. The visibility
+// re-check is not cached: it runs every pass for every repository with a
+// marker (adversary: a served repository turned public; anchor: GitHub's Repo
+// answer).
+type Cache struct {
+	now     func() time.Time
+	entries map[cacheKey]cacheEntry
+}
+
+type cacheKey struct{ repo, ref string }
+
+type cacheEntry struct {
+	pushedAt      time.Time
+	defaultBranch string
+	raw           []byte // nil: no marker
+	readAt        time.Time
+}
+
+// NewCache returns an empty cache on the clock now.
+func NewCache(now func() time.Time) *Cache {
+	return &Cache{now: now, entries: map[cacheKey]cacheEntry{}}
+}
+
+// readMarker reads the marker of repo at ref, or takes it from the cache
+// when the listing (pushedAt, branch) is unchanged and the read is fresh. The
+// raw bytes are nil when there is no marker. Only answers are kept: an error
+// drops the entry.
+func (c *Cache) readMarker(ctx context.Context, src Source, repo, ref, branch string, pushedAt time.Time) ([]byte, error) {
+	key := cacheKey{repo, ref}
+	if c != nil {
+		e, ok := c.entries[key]
+		if ok && e.pushedAt.Equal(pushedAt) && e.defaultBranch == branch && c.now().Sub(e.readAt) < cacheMaxAge {
+			return e.raw, nil
+		}
+		delete(c.entries, key)
+	}
+	raw, err := src.ReadFile(ctx, repo, ref, MarkerPath)
+	if errors.Is(err, github.ErrNotFound) {
+		raw, err = nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if c != nil {
+		c.entries[key] = cacheEntry{pushedAt: pushedAt, defaultBranch: branch, raw: raw, readAt: c.now()}
+	}
+	return raw, nil
 }
 
 // Result is one discovery pass. Projects are the repositories to serve.
 // Errored are the repositories (owner/name) that were skipped only because a
-// call about them failed (the visibility re-check or the marker read); whether
-// they still qualify is unknown, so a caller keeps whatever it does with them
-// unchanged. A repository skipped for a known reason (gone, public, no marker,
-// an invalid marker) is in neither list.
+// call about them failed (the marker read or the visibility re-check);
+// whether they still qualify is unknown, so a caller keeps whatever it does
+// with them unchanged. A repository skipped for a known reason (gone, public,
+// no marker, an invalid marker) is in neither list.
 type Result struct {
 	Projects []Project
 	Errored  []string
@@ -275,7 +372,8 @@ type Result struct {
 // on one repository (a 403 on its marker, a failed re-check) skips only that
 // repository and is reported in Result.Errored. If the listing itself fails,
 // Discover returns an empty Result and the error, so the caller keeps its
-// current set.
+// current set. The marker is read first (from opt.Cache when it is fresh), and
+// only a repository with one is re-checked for visibility.
 func Discover(ctx context.Context, src Source, opt Options, log *slog.Logger) (Result, error) {
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -296,6 +394,31 @@ func Discover(ctx context.Context, src Source, opt Options, log *slog.Logger) (R
 		}
 		if !r.Private {
 			log.Info("skipping repository: not private", "repo", r.FullName)
+			continue
+		}
+		ref := opt.MarkerRef
+		if ref == "" {
+			ref = r.DefaultBranch
+		}
+		if ref == "" {
+			log.Info("skipping repository: no default branch", "repo", r.FullName)
+			continue
+		}
+		// read reads the marker at ref; false: the repository is skipped.
+		read := func(ref, branch string) ([]byte, bool) {
+			raw, err := opt.Cache.readMarker(ctx, src, r.FullName, ref, branch, r.PushedAt)
+			if err != nil {
+				log.Warn("skipping repository: the marker could not be read", "repo", r.FullName, "ref", ref, "reason", err.Error())
+				res.Errored = append(res.Errored, r.FullName)
+				return nil, false
+			}
+			if raw == nil {
+				log.Debug("skipping repository: no marker", "repo", r.FullName, "ref", ref)
+			}
+			return raw, raw != nil
+		}
+		raw, ok := read(ref, r.DefaultBranch)
+		if !ok {
 			continue
 		}
 		// The listing can be stale: ask again just before serving it.
@@ -321,23 +444,17 @@ func Discover(ctx context.Context, src Source, opt Options, log *slog.Logger) (R
 			log.Info("skipping repository: moved since the listing", "repo", r.FullName, "now", cur.FullName)
 			continue
 		}
-		ref := opt.MarkerRef
-		if ref == "" {
+		if opt.MarkerRef == "" && cur.DefaultBranch != r.DefaultBranch {
+			// The default branch changed since the listing: the marker that
+			// counts is the one there.
 			ref = cur.DefaultBranch
-		}
-		if ref == "" {
-			log.Info("skipping repository: no default branch", "repo", r.FullName)
-			continue
-		}
-		raw, err := src.ReadFile(ctx, r.FullName, ref, MarkerPath)
-		if errors.Is(err, github.ErrNotFound) {
-			log.Debug("skipping repository: no marker", "repo", r.FullName, "ref", ref)
-			continue
-		}
-		if err != nil {
-			log.Warn("skipping repository: the marker could not be read", "repo", r.FullName, "ref", ref, "reason", err.Error())
-			res.Errored = append(res.Errored, r.FullName)
-			continue
+			if ref == "" {
+				log.Info("skipping repository: no default branch", "repo", r.FullName)
+				continue
+			}
+			if raw, ok = read(ref, ref); !ok {
+				continue
+			}
 		}
 		marker, err := ParseMarker(raw)
 		if err != nil {

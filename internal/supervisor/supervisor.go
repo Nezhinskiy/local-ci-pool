@@ -406,8 +406,10 @@ type Supervisor struct {
 	// notServed lists the repositories whose docker class was logged as not
 	// served here (firstNotServed).
 	notServed map[string]bool
-	tokenGen  int
-	lastAuth  time.Time
+	// markers is discovery's cache of marker reads, kept across passes.
+	markers  *discovery.Cache
+	tokenGen int
+	lastAuth time.Time
 }
 
 // New returns a Supervisor; Run starts it.
@@ -443,6 +445,7 @@ func New(cfg Config, deps Deps) *Supervisor {
 		survivors: map[string]*survivor{},
 		notServed: map[string]bool{},
 	}
+	s.markers = discovery.NewCache(s.deps.Clock.Now)
 	if s.deps.Detect == nil {
 		s.deps.Detect = s.detect
 	}
@@ -858,7 +861,7 @@ func (s *Supervisor) requestReconcile() {
 // listing changes nothing, unless it failed because the login is gone. It
 // reports whether the listing succeeded.
 func (s *Supervisor) discover(ctx, life context.Context) bool {
-	res, err := discovery.Discover(ctx, s.deps.GitHub, discovery.Options{OnlyRepo: s.cfg.OnlyRepo, MarkerRef: s.cfg.MarkerRef}, s.log)
+	res, err := discovery.Discover(ctx, s.deps.GitHub, discovery.Options{OnlyRepo: s.cfg.OnlyRepo, MarkerRef: s.cfg.MarkerRef, Cache: s.markers}, s.log)
 	if err != nil {
 		if ctx.Err() != nil {
 			return false

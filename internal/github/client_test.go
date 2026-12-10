@@ -59,7 +59,7 @@ func TestListPrivateOwnedReposFollowsLinkNext(t *testing.T) {
 				t.Errorf("first page query = %v", q)
 			}
 			w.Header().Set("Link", fmt.Sprintf(`<%s/user/repos?page=2>; rel="next", <%s/user/repos?page=2>; rel="last"`, srvURL, srvURL))
-			_, _ = io.WriteString(w, `[{"full_name":"o/alpha","name":"alpha","default_branch":"main","private":true}]`)
+			_, _ = io.WriteString(w, `[{"full_name":"o/alpha","name":"alpha","default_branch":"main","private":true,"pushed_at":"2026-12-10T08:00:00Z"}]`)
 		case "2":
 			_, _ = io.WriteString(w, `[{"full_name":"o/beta","name":"beta","default_branch":"trunk","private":true}]`)
 		default:
@@ -72,7 +72,7 @@ func TestListPrivateOwnedReposFollowsLinkNext(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []Repo{
-		{FullName: "o/alpha", Name: "alpha", DefaultBranch: "main", Private: true},
+		{FullName: "o/alpha", Name: "alpha", DefaultBranch: "main", Private: true, PushedAt: time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)},
 		{FullName: "o/beta", Name: "beta", DefaultBranch: "trunk", Private: true},
 	}
 	if len(repos) != 2 || repos[0] != want[0] || repos[1] != want[1] {
@@ -130,7 +130,7 @@ func TestRepoAndReadFile(t *testing.T) {
 	c, _, _ := newClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/repos/o/alpha":
-			_, _ = io.WriteString(w, `{"full_name":"o/alpha","name":"alpha","default_branch":"main","private":false}`)
+			_, _ = io.WriteString(w, `{"full_name":"o/alpha","name":"alpha","default_branch":"main","private":false,"pushed_at":"2026-12-10T08:00:00Z"}`)
 		case "/repos/o/alpha/contents/.github/local-ci.json":
 			if got := r.Header.Get("Accept"); got != "application/vnd.github.raw" {
 				t.Errorf("Accept = %q", got)
@@ -148,7 +148,7 @@ func TestRepoAndReadFile(t *testing.T) {
 	})
 	ctx := context.Background()
 	r, err := c.Repo(ctx, "o/alpha")
-	if err != nil || r.FullName != "o/alpha" || r.Private {
+	if err != nil || r.FullName != "o/alpha" || r.Private || !r.PushedAt.Equal(time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)) {
 		t.Fatalf("Repo = %+v, %v", r, err)
 	}
 	b, err := c.ReadFile(ctx, "o/alpha", "feature/x", ".github/local-ci.json")

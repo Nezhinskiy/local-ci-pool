@@ -74,6 +74,9 @@ type Repo struct {
 	Name          string
 	DefaultBranch string
 	Private       bool
+	// PushedAt is GitHub's pushed_at, zero when absent. Discovery's cache
+	// reads a marker again when it changes.
+	PushedAt time.Time
 }
 
 // RunnerRelease describes one actions/runner release asset for one
@@ -216,10 +219,11 @@ func (c *Client) get(ctx context.Context, rawURL, accept string) (*result, error
 }
 
 type repoJSON struct {
-	FullName      string `json:"full_name"`
-	Name          string `json:"name"`
-	DefaultBranch string `json:"default_branch"`
-	Private       bool   `json:"private"`
+	FullName      string    `json:"full_name"`
+	Name          string    `json:"name"`
+	DefaultBranch string    `json:"default_branch"`
+	Private       bool      `json:"private"`
+	PushedAt      time.Time `json:"pushed_at"`
 }
 
 var linkNext = regexp.MustCompile(`<([^>]+)>\s*;\s*rel="next"`)

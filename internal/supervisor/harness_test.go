@@ -442,6 +442,11 @@ type fakeGitHub struct {
 	// counts the calls by repository.
 	variables func(full string) (map[string]string, error)
 	varReads  map[string]int
+	// edits counts edit calls; the listing gives it as every repository's
+	// pushed_at, so an edit is a push that discovery's cache sees.
+	edits int
+	// markerReads counts the ReadFile calls.
+	markerReads int
 }
 
 func (g *fakeGitHub) Variables(_ context.Context, full string) (map[string]string, error) {
@@ -500,7 +505,9 @@ func (g *fakeGitHub) ListPrivateOwnedRepos(context.Context) ([]github.Repo, erro
 	var out []github.Repo
 	for full, r := range g.repos {
 		if r.private {
-			out = append(out, repoOf(full, r))
+			rp := repoOf(full, r)
+			rp.PushedAt = time.Unix(int64(g.edits), 0)
+			out = append(out, rp)
 		}
 	}
 	slices.SortFunc(out, func(a, b github.Repo) int { return strings.Compare(a.FullName, b.FullName) })
@@ -524,6 +531,7 @@ func (g *fakeGitHub) Repo(_ context.Context, full string) (github.Repo, error) {
 func (g *fakeGitHub) ReadFile(_ context.Context, full, _, _ string) ([]byte, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.markerReads++
 	r := g.repos[full]
 	switch {
 	case r == nil:
@@ -547,7 +555,14 @@ func (g *fakeGitHub) Download(context.Context, string) (io.ReadCloser, error) {
 func (g *fakeGitHub) edit(f func()) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.edits++
 	f()
+}
+
+func (g *fakeGitHub) markerAsks() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.markerReads
 }
 
 func (g *fakeGitHub) repoAsks() int {

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Nezhinskiy/local-ci-pool/internal/github"
 )
@@ -55,6 +56,14 @@ func TestParseMarkerForms(t *testing.T) {
 			`{"image":"x@` + digest + `","machines":["ALPHA","BETA"]}`,
 			Marker{Image: "x@" + digest, Machines: []string{"ALPHA", "BETA"}},
 		},
+		"one architecture": {
+			`{"image":"x@` + digest + `","arch":["arm64"]}`,
+			Marker{Image: "x@" + digest, Arch: []string{"arm64"}},
+		},
+		"both architectures": {
+			`{"image":"x@` + digest + `","arch":["arm64","amd64"]}`,
+			Marker{Image: "x@" + digest, Arch: []string{"arm64", "amd64"}},
+		},
 		"docker block with the image form, paths cleaned": {
 			`{"image":"x@` + digest + `","docker":{"provision":"./ci/vm/provision.sh","inputs":["./ci/vm"]}}`,
 			Marker{Image: "x@" + digest, Docker: &DockerVM{Provision: "ci/vm/provision.sh", Inputs: []string{"ci/vm"}}},
@@ -71,6 +80,9 @@ func TestParseMarkerForms(t *testing.T) {
 			}
 			if strings.Join(got.Order(), ",") != strings.Join(tc.want.Machines, ",") || (got.Order() == nil) != (tc.want.Machines == nil) {
 				t.Fatalf("order: got %q, want %q", got.Order(), tc.want.Machines)
+			}
+			if strings.Join(got.Arch, ",") != strings.Join(tc.want.Arch, ",") {
+				t.Fatalf("arch: got %q, want %q", got.Arch, tc.want.Arch)
 			}
 			if (got.Docker == nil) != (tc.want.Docker == nil) {
 				t.Fatalf("docker block: got %+v, want %+v", got.Docker, tc.want.Docker)
@@ -131,6 +143,11 @@ func TestParseMarkerForms(t *testing.T) {
 		"machine listed twice":           {`{"image":"x@` + digest + `","machines":["ALPHA","BETA","ALPHA"]}`, "twice"},
 		"machines not an array":          {`{"image":"x@` + digest + `","machines":"ALPHA"}`, ""},
 		"no machines":                    {`{"image":"x@` + digest + `","machines":[]}`, "at least one"},
+		"no architectures":               {`{"image":"x@` + digest + `","arch":[]}`, "marker arch must name at least one architecture"},
+		"GitHub's x64":                   {`{"image":"x@` + digest + `","arch":["x64"]}`, `marker arch "x64" must be arm64 or amd64`},
+		"upper-case ARM64":               {`{"image":"x@` + digest + `","arch":["ARM64"]}`, `marker arch "ARM64" must be arm64 or amd64`},
+		"architecture listed twice":      {`{"image":"x@` + digest + `","arch":["arm64","arm64"]}`, `marker arch "arm64" is listed twice`},
+		"arch not an array":              {`{"image":"x@` + digest + `","arch":"arm64"}`, ""},
 	}
 	for name, tc := range bad {
 		t.Run("reject/"+name, func(t *testing.T) {
@@ -142,6 +159,25 @@ func TestParseMarkerForms(t *testing.T) {
 				t.Fatalf("error %q does not mention %q", err, tc.why)
 			}
 		})
+	}
+}
+
+func TestMarkerAdmits(t *testing.T) {
+	all := Marker{}
+	arm := Marker{Arch: []string{"arm64"}}
+	both := Marker{Arch: []string{"amd64", "arm64"}}
+	for _, tc := range []struct {
+		m    Marker
+		arch string
+		want bool
+	}{
+		{all, "arm64", true}, {all, "amd64", true},
+		{arm, "arm64", true}, {arm, "amd64", false},
+		{both, "arm64", true}, {both, "amd64", true},
+	} {
+		if got := tc.m.Admits(tc.arch); got != tc.want {
+			t.Errorf("%q.Admits(%q) = %v, want %v", tc.m.Arch, tc.arch, got, tc.want)
+		}
 	}
 }
 
@@ -320,13 +356,19 @@ func TestDiscoverReadsAtTheRecheckedDefaultBranch(t *testing.T) {
 	src := &fakeSource{
 		listing: []github.Repo{listed},
 		repos:   map[string]github.Repo{"o/alpha": now},
-		files:   map[string]string{"o/alpha@trunk": goodMarker},
+		files: map[string]string{
+			"o/alpha@old":   `{"image":"old@` + digest + `"}`,
+			"o/alpha@trunk": goodMarker,
+		},
 	}
 	log, _ := testLog()
 	res, err := Discover(context.Background(), src, Options{}, log)
 	got := res.Projects
-	if err != nil || len(got) != 1 || got[0].Ref != "trunk" {
+	if err != nil || len(got) != 1 || got[0].Ref != "trunk" || got[0].DefaultBranch != "trunk" || got[0].Marker.Image != "x@"+digest {
 		t.Fatalf("got %+v, %v", got, err)
+	}
+	if strings.Join(src.readCalls, ",") != "o/alpha@old,o/alpha@trunk" {
+		t.Errorf("ReadFile calls = %v, want the listing's branch, then the re-checked one", src.readCalls)
 	}
 }
 
@@ -352,7 +394,7 @@ func TestDiscoverOneRepositoryFailingNeverAbortsTheOthers(t *testing.T) {
 			listing: []github.Repo{priv("broken"), priv("alpha")},
 			repos:   map[string]github.Repo{"o/alpha": priv("alpha")},
 			repoErr: map[string]error{"o/broken": forbidden},
-			files:   map[string]string{"o/alpha@main": goodMarker},
+			files:   map[string]string{"o/broken@main": goodMarker, "o/alpha@main": goodMarker},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -379,7 +421,7 @@ func TestDiscoverSkipsARepoDeletedBetweenListAndRecheck(t *testing.T) {
 	src := &fakeSource{
 		listing: []github.Repo{priv("gone"), priv("alpha")},
 		repos:   map[string]github.Repo{"o/alpha": priv("alpha")},
-		files:   map[string]string{"o/alpha@main": goodMarker},
+		files:   map[string]string{"o/gone@main": goodMarker, "o/alpha@main": goodMarker},
 	}
 	log, buf := testLog()
 	res, err := Discover(context.Background(), src, Options{}, log)
@@ -390,7 +432,7 @@ func TestDiscoverSkipsARepoDeletedBetweenListAndRecheck(t *testing.T) {
 	if len(res.Errored) != 0 {
 		t.Fatalf("errored = %v; a repository gone on re-check is absent, not errored", res.Errored)
 	}
-	if !strings.Contains(buf.String(), "o/gone") {
+	if !strings.Contains(buf.String(), "o/gone") || !strings.Contains(buf.String(), "gone since the listing") {
 		t.Errorf("the skip is not logged:\n%s", buf.String())
 	}
 }
@@ -458,8 +500,8 @@ func TestProbeOptionsStillRecheckVisibility(t *testing.T) {
 	if err != nil || len(got) != 0 {
 		t.Fatalf("got %+v, %v; a repository that turned public must not be served", got, err)
 	}
-	if len(src.readCalls) != 0 {
-		t.Errorf("read a file of a public repository: %v", src.readCalls)
+	if strings.Join(src.repoCalls, ",") != "o/probe" {
+		t.Errorf("visibility re-check calls = %v, want o/probe", src.repoCalls)
 	}
 }
 
@@ -488,5 +530,130 @@ func TestDiscoverNilLogger(t *testing.T) {
 	}
 	if res, err := Discover(context.Background(), src, Options{}, nil); err != nil || len(res.Projects) != 1 {
 		t.Fatalf("got %+v, %v", res, err)
+	}
+}
+
+// The one-shot pass (no cache) asks for a repository's visibility only once
+// it has found a marker there.
+func TestDiscoverOneShotRechecksOnlyRepositoriesWithAMarker(t *testing.T) {
+	src := &fakeSource{
+		listing: []github.Repo{priv("alpha"), priv("beta"), priv("gamma")},
+		repos:   map[string]github.Repo{"o/alpha": priv("alpha"), "o/beta": priv("beta"), "o/gamma": priv("gamma")},
+		files:   map[string]string{"o/alpha@main": goodMarker},
+	}
+	res, err := Discover(context.Background(), src, Options{}, nil)
+	if err != nil || len(res.Projects) != 1 {
+		t.Fatalf("got %+v, %v", res, err)
+	}
+	if strings.Join(src.repoCalls, ",") != "o/alpha" {
+		t.Errorf("visibility re-check calls = %v, want only o/alpha", src.repoCalls)
+	}
+}
+
+// cached is three private repositories, one with a marker, and a cache on a
+// clock the test moves.
+func cached() (*fakeSource, *Cache, *time.Time) {
+	src := &fakeSource{
+		listing: []github.Repo{priv("alpha"), priv("beta"), priv("gamma")},
+		repos:   map[string]github.Repo{"o/alpha": priv("alpha"), "o/beta": priv("beta"), "o/gamma": priv("gamma")},
+		files:   map[string]string{"o/alpha@main": goodMarker},
+	}
+	now := time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)
+	return src, NewCache(func() time.Time { return now }), &now
+}
+
+func (f *fakeSource) reset() { f.listCalls, f.repoCalls, f.readCalls, f.readPaths = 0, nil, nil, nil }
+
+func pass(t *testing.T, src *fakeSource, c *Cache) Result {
+	t.Helper()
+	res, err := Discover(context.Background(), src, Options{Cache: c}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+func TestCacheAnUnchangedListingReadsNoMarker(t *testing.T) {
+	src, c, _ := cached()
+	pass(t, src, c)
+	src.reset()
+	res := pass(t, src, c)
+	if len(res.Projects) != 1 || res.Projects[0].Repo != "o/alpha" || res.Projects[0].Marker.Image != "x@"+digest {
+		t.Fatalf("projects = %+v", res.Projects)
+	}
+	if src.listCalls != 1 || len(src.readCalls) != 0 || strings.Join(src.repoCalls, ",") != "o/alpha" {
+		t.Fatalf("pass 2: %d listings, reads %v, re-checks %v; want 1, none, o/alpha", src.listCalls, src.readCalls, src.repoCalls)
+	}
+}
+
+func TestCacheReadsAgainWhenPushedOrAfterAnHour(t *testing.T) {
+	src, c, now := cached()
+	pass(t, src, c)
+	src.reset()
+	src.listing[1].PushedAt = now.Add(time.Minute)
+	pass(t, src, c)
+	if strings.Join(src.readCalls, ",") != "o/beta@main" {
+		t.Fatalf("after a push to beta: reads %v, want o/beta@main", src.readCalls)
+	}
+	src.reset()
+	*now = now.Add(time.Hour + time.Second)
+	pass(t, src, c)
+	if strings.Join(src.readCalls, ",") != "o/alpha@main,o/beta@main,o/gamma@main" {
+		t.Fatalf("after an hour: reads %v, want all three", src.readCalls)
+	}
+}
+
+func TestCacheReadsAgainWhenTheDefaultBranchChanged(t *testing.T) {
+	src, c, _ := cached()
+	pass(t, src, c)
+	src.reset()
+	src.listing[0].DefaultBranch = "trunk"
+	src.repos["o/alpha"] = src.listing[0]
+	src.files["o/alpha@trunk"] = goodMarker
+	res := pass(t, src, c)
+	if strings.Join(src.readCalls, ",") != "o/alpha@trunk" || len(res.Projects) != 1 || res.Projects[0].Ref != "trunk" {
+		t.Fatalf("reads %v, projects %+v; want o/alpha read at trunk", src.readCalls, res.Projects)
+	}
+}
+
+func TestCacheNeverKeepsAFailedRead(t *testing.T) {
+	src, c, _ := cached()
+	pass(t, src, c)
+	src.reset()
+	src.listing[0].PushedAt = time.Unix(1, 0)
+	src.fileErr = map[string]error{"o/alpha@main": errors.New("502 Bad Gateway")}
+	res := pass(t, src, c)
+	if len(res.Projects) != 0 || strings.Join(res.Errored, ",") != "o/alpha" {
+		t.Fatalf("got %+v, want o/alpha errored", res)
+	}
+	src.reset()
+	src.fileErr = nil
+	res = pass(t, src, c)
+	if strings.Join(src.readCalls, ",") != "o/alpha@main" || len(res.Projects) != 1 || len(res.Errored) != 0 {
+		t.Fatalf("reads %v, result %+v; want o/alpha read again and served", src.readCalls, res)
+	}
+}
+
+// Review focus 1: the listing and the re-check disagree on the default branch.
+func TestCacheReadsAtTheRecheckedDefaultBranch(t *testing.T) {
+	src, c, _ := cached()
+	src.repos["o/alpha"] = github.Repo{FullName: "o/alpha", Name: "alpha", DefaultBranch: "trunk", Private: true}
+	src.files["o/alpha@trunk"] = `{"image":"trunk@` + digest + `"}`
+	res := pass(t, src, c)
+	if len(res.Projects) != 1 || res.Projects[0].Ref != "trunk" || res.Projects[0].Marker.Image != "trunk@"+digest {
+		t.Fatalf("projects = %+v, want the marker read at trunk", res.Projects)
+	}
+}
+
+// Review focus 2: a served repository turned public while its marker is
+// cached is caught by the re-check of that pass.
+func TestCacheARepositoryTurnedPublicIsNotServed(t *testing.T) {
+	src, c, _ := cached()
+	pass(t, src, c)
+	src.reset()
+	src.repos["o/alpha"] = github.Repo{FullName: "o/alpha", Name: "alpha", DefaultBranch: "main", Private: false}
+	res := pass(t, src, c)
+	if len(res.Projects) != 0 || len(src.readCalls) != 0 || strings.Join(src.repoCalls, ",") != "o/alpha" {
+		t.Fatalf("projects %+v, reads %v, re-checks %v; want none served, o/alpha re-checked", res.Projects, src.readCalls, src.repoCalls)
 	}
 }

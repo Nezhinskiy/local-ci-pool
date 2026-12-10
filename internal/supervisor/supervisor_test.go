@@ -332,6 +332,24 @@ func TestListingErrorKeepsCurrentSet(t *testing.T) {
 	}
 }
 
+// The long-running pool reads a marker again only after the listing shows a
+// push (or an hour), while it re-checks visibility every pass.
+func TestDiscoveryReadsAMarkerOnlyAfterAPush(t *testing.T) {
+	h := newHarness(t, 2, 1000, "alpha")
+	h.start()
+	h.eventually("alpha healthy", func() bool { return h.healthy(alphaRepo) })
+	reads, asks, n := h.gh.markerAsks(), h.gh.repoAsks(), h.gh.listings()
+	h.eventually("two more passes", func() bool { return h.gh.listings() >= n+2 })
+	if got := h.gh.markerAsks(); got != reads {
+		t.Fatalf("marker reads went from %d to %d without a push", reads, got)
+	}
+	if h.gh.repoAsks() < asks+2 {
+		t.Fatalf("visibility re-checks went from %d to %d over two passes", asks, h.gh.repoAsks())
+	}
+	h.gh.edit(func() {})
+	h.eventually("the marker read again", func() bool { return h.gh.markerAsks() > reads })
+}
+
 // A repository whose re-check or marker read failed is kept exactly as it
 // is; only a repository positively gone drains.
 func TestTransientRepoErrorKeepsProject(t *testing.T) {
