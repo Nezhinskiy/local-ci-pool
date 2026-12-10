@@ -17,7 +17,7 @@ inputs:
     description: The shard count to use when no machine has a fresh heartbeat.
     required: true
   local-label:
-    description: The label to use when a machine has a fresh heartbeat; empty means <identity>-local.
+    description: The label to use when a machine has a fresh heartbeat; empty means <identity>-local, or <identity>-local-<arch> with arch.
     required: false
     default: ""
   arch:

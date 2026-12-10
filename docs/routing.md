@@ -4,9 +4,11 @@ The reference for the `route` action: the sharded workflow, every input and outp
 and how to route to a runner that is not this pool. The [README](../README.md#routing) has the minimal
 workflow and what a run says when it [falls back](../README.md#when-it-falls-back).
 
-Every machine of a repository registers two labels: `<identity>-local`, shared by all of them, and
+Every machine that serves a repository in the container class registers a scale set with three
+labels: the set's name, `<identity>`; `<identity>-local`, shared by all of those machines; and
 `<identity>-local-<arch>` for its architecture, `arm64` or `amd64` (for the identity `alpha` on an
-Apple silicon Mac: `alpha-local` and `alpha-local-arm64`). The `route` action emits
+Apple silicon Mac: `alpha-local` and `alpha-local-arm64`). The docker class registers
+`<identity>-docker` instead, and neither `-local` label. The `route` action emits
 `<identity>-local` when at least one machine has a fresh heartbeat, and the hosted label you pass
 otherwise. With `arch`, it counts only the machines of that architecture and emits
 `<identity>-local-<arch>` (see [below](#tie-a-job-to-one-architecture)).
@@ -41,11 +43,15 @@ jobs:
       - run: echo "shard ${{ matrix.shard }} of ${{ needs.route.outputs.shards }}"
 ```
 
-`ubuntu-24.04-arm` runs the same architecture as an Apple silicon Mac, so a job runs on the same
-instructions whether it lands on the Mac or falls back, and it costs less than the x64 label. It was
-available to a private repository of a personal account on 2026-10-28. Where your account has no
-arm runners, or the pool runs on an Intel Mac or an amd64 Linux or WSL2 machine, pass
-`hosted-label: ubuntu-24.04` instead; the Linux installer prints the label that matches the machine.
+`ubuntu-24.04-arm` runs the same architecture as an Apple silicon Mac, so where every machine of the
+repository is one, a job runs on the same instructions whether it lands on a Mac or falls back, and
+it costs less than the x64 label. It was available to a private repository of a personal account on
+2026-10-28. Where your account has no arm runners, or every machine is an Intel Mac or an amd64
+Linux or WSL2 machine, pass `hosted-label: ubuntu-24.04` instead; the Linux installer prints the
+label that matches the machine. Where machines of both architectures serve the repository, a step
+without `arch` can land on either: a job that needs one architecture takes its label from a step
+with `arch` and that architecture's hosted label (see
+[Tie a job to one architecture](#tie-a-job-to-one-architecture)).
 
 Pin the action by its full commit SHA; Renovate's `github-actions` manager keeps it current. Take the
 SHA of the latest release:
