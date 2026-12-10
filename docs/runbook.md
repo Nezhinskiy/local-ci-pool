@@ -614,7 +614,7 @@ fresh heartbeat, so the question is why this one did not.
    ```
 
    ```
-   pool v0.8.0 (3c36939) on examplemacbo: docker ok, login ok, 3 slots, 0 in use, at most 4 jobs
+   pool v0.9.0 (9a7290a) on examplemacbo: docker ok, login ok, 3 slots, 0 in use, at most 4 jobs
      alice/alpha  healthy
      alice/beta   unhealthy: draining
        queued 12m0s: test https://github.com/alice/beta/actions/runs/1

@@ -18,8 +18,8 @@ import (
 func TestDocsQuoteStatusOutput(t *testing.T) {
 	base := func() supervisor.Snapshot {
 		return supervisor.Snapshot{
-			Version: "v0.8.0",
-			Commit:  "3c36939",
+			Version: "v0.9.0",
+			Commit:  "9a7290a",
 			Machine: "examplemacbo",
 			Slots:   3,
 			Docker:  true,

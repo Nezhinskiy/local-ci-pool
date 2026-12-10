@@ -27,7 +27,7 @@ body:
     attributes:
       label: Pool version
       description: '`"$HOME/Library/Application Support/local-ci-pool/bin/pool" version`, or "not installed" when the installer failed'
-      placeholder: v0.8.0 3c36939
+      placeholder: v0.9.0 9a7290a
     validations:
       required: true
   - type: input

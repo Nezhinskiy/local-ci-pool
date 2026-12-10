@@ -8,7 +8,7 @@ Windows PCs (through WSL2), for private repositories on a personal account. A ma
 in a throwaway Docker container while it is awake; when none is, GitHub-hosted runners take the
 job, with no token stored in the repository.
 
-Status: pre-1.0, one maintainer. Jobs have run on Apple silicon with Docker Desktop on macOS 27 and
+Status: pre-1.0 (v0.9.x), one maintainer. Jobs have run on Apple silicon with Docker Desktop on macOS 27 and
 on Ubuntu 24.04 under WSL2 on an x86_64 Windows PC; on `ubuntu-24.04` with Docker Engine, CI proves
 the installer and the service, without a real job; other combinations are untested
 ([Requirements](#requirements)).
@@ -234,11 +234,11 @@ and cut to its letters and digits, at most 12):
 
 ```
 machine: examplemacbo (3 slots; heartbeat variable CI_POOL_HB_EXAMPLEMACBO)
-downloading v0.8.0 for darwin_arm64
+downloading v0.9.0 for darwin_arm64
 verifying the build provenance of …
-release: v0.8.0 3c36939
+release: v0.9.0 9a7290a
 …
-the pool v0.8.0 answers on http://127.0.0.1:8737/healthz
+the pool v0.9.0 answers on http://127.0.0.1:8737/healthz
 ```
 
 If it fails, it says why, and the checks run before it replaces anything: `gh is not logged in`,
@@ -264,14 +264,14 @@ rest, WSL2's lifetime settings included.
 While the runner and your image are being fetched or built, the project is not healthy yet:
 
 ```
-pool v0.8.0 (3c36939) on examplemacbo: docker ok, login ok, 3 slots, 0 in use
+pool v0.9.0 (9a7290a) on examplemacbo: docker ok, login ok, 3 slots, 0 in use
   alice/alpha  unhealthy: starting
 ```
 
 Run it again until the project reads `healthy`:
 
 ```
-pool v0.8.0 (3c36939) on examplemacbo: docker ok, login ok, 3 slots, 0 in use
+pool v0.9.0 (9a7290a) on examplemacbo: docker ok, login ok, 3 slots, 0 in use
   alice/alpha  healthy
   alice/beta   healthy
 ```
