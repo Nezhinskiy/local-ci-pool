@@ -77,6 +77,18 @@ func TestDocsQuoteStatusOutput(t *testing.T) {
 	}
 }
 
+// The runbook's fleet section quotes spec §6's example, which is what
+// formatFleet prints for fleetExample.
+func TestRunbookQuotesTheFleet(t *testing.T) {
+	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "runbook.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := formatFleet(fleetRows(fleetExample(), fleetNow)); !strings.Contains(string(doc), want) {
+		t.Errorf("docs/runbook.md does not quote what pool status --machines prints:\n%s", want)
+	}
+}
+
 // dedent removes up to three leading spaces from every line, the indent of a
 // fenced block inside a numbered list item.
 func dedent(s string) string {

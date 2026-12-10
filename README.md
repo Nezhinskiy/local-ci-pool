@@ -75,8 +75,9 @@ git checkout "$(gh release view --json tagName --jq .tagName)" && ./install.sh
   `docker build` do not work, because a job container gets no Docker socket. A repository whose
   jobs need Docker opts them into the docker class instead, one throwaway VM per job
   ([docs/docker-class.md](docs/docker-class.md)).
-- Linux jobs only, in the machine's architecture: arm64 on Apple silicon, usually amd64 on Linux and
-  WSL2. Serve a repository from machines of one architecture: they share one label.
+- Linux jobs only, in each machine's architecture (arm64 on Apple silicon, usually amd64 on Linux
+  and WSL2). In a repository served by both, a job runs on either, unless the marker lists one `arch`
+  or the job's `route` step names one.
 - The docker class runs on macOS only; on Linux it is reported as not served here.
 - Private repositories of a personal account only. A public repository is refused.
 - The job runs in your marker image, not in GitHub's runner image, so the tools GitHub preinstalls
@@ -326,6 +327,14 @@ build context (and so define the image tag):
 { "dockerfile": "ci/Dockerfile", "inputs": ["ci", "requirements.txt"] }
 ```
 
+A marker can keep the repository on some architectures with `"arch"`, a list of `arm64` and
+`amd64`, each once. A machine of an architecture it does not list leaves the repository alone: no
+image, no runners, no heartbeat. Without it, every machine serves the repository.
+
+```json
+{ "dockerfile": "ci/Dockerfile", "inputs": ["ci"], "arch": ["arm64"] }
+```
+
 The repository's identity is its name reduced to `[a-z0-9-]`: lower-cased, every other character
 turned into `-`, runs of `-` collapsed and the ends trimmed. `alpha` stays `alpha`, and `My_Repo.js`
 becomes `my-repo-js`. Pass it to `route` as `identity`.
@@ -352,20 +361,26 @@ The pool refuses to start when `slots` is below 1. A [cap on jobs](#configuratio
 
 ## Routing
 
-All machines of a repository share one label, `<identity>-local` (for the identity `alpha`:
-`alpha-local`). The `route` action emits that label when at least one Mac has a fresh heartbeat,
-and the hosted label you pass otherwise. The workflow of [step 3](#3-route-a-workflow) is the minimal
-form; [docs/routing.md](docs/routing.md) has the sharded form, every input and output, and the
-heartbeat format.
+Every machine of a repository carries two labels: `<identity>-local`, shared by all of them (for
+the identity `alpha`: `alpha-local`), and the label of its architecture, `<identity>-local-<arch>`
+(`alpha-local-arm64` on Apple silicon, usually `alpha-local-amd64` on Linux and WSL2). The `route`
+action emits `<identity>-local` when at least one machine has a fresh heartbeat, and the hosted label
+you pass otherwise. With `arch: arm64` or `arch: amd64` it counts only the machines of that
+architecture and emits their label, so a job that needs one architecture takes its label from such
+a step ([docs/routing.md](docs/routing.md#tie-a-job-to-one-architecture)). The workflow of
+[step 3](#3-route-a-workflow) is the minimal form; [docs/routing.md](docs/routing.md) has the sharded
+form, every input and output, and the heartbeat format. `pool status --machines` shows every machine
+of the pool with its architecture and heartbeat ([runbook](docs/runbook.md#the-fleet)).
 
-With several Macs, the marker can order them: `"machines": ["ALPHA", "BETA"]` lists heartbeat machine
-names (1 to 12 of `A-Z` and `0-9`, each once), and a Mac it does not list comes after the listed ones,
-by name. Each Mac reads the repository's variables every 30 seconds and takes none of its jobs while a
-Mac earlier in the order has a fresh heartbeat with a free slot, so jobs go to the first Mac with room
-and spill over to the next. A Mac that goes to sleep keeps a fresh heartbeat for up to 5 minutes, so
-the Macs after it may wait about 6 minutes before they take its jobs. Without `machines` every fresh Mac
-takes jobs as it can, and the docker class is never held back. Spillover needs the `route` action from
-this release or later, so bump the `route` pin before you add `machines`.
+With several machines, the marker can order them: `"machines": ["ALPHA", "BETA"]` lists heartbeat machine
+names (1 to 12 of `A-Z` and `0-9`, each once), and a machine it does not list comes after the listed ones,
+by name. Each machine reads the repository's variables every 30 seconds and takes none of its jobs while a
+machine of its own architecture earlier in the order has a fresh heartbeat with a free slot, so jobs go to
+the first machine with room and spill over to the next. `machines` orders the machines of one
+architecture: a machine of the other one never holds a machine back. A Mac that goes to sleep keeps a
+fresh heartbeat for up to 5 minutes, so the machines after it may wait about 6 minutes before they take
+its jobs. Without `machines` every fresh machine takes jobs as it can, and the docker class is never held
+back.
 
 ### When it falls back
 

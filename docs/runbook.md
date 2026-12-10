@@ -10,15 +10,19 @@ holds your `gh` login and runs the code of your private repositories.
 - **Machine.** This Mac's `LocalHostName`, lower-cased and cut to its letters and digits, at most 12
   characters. `Example-MacBook` is `examplemacbo`. Change it in System Settings > General > Sharing >
   Local hostname. On Linux it is the host name's first label, reduced the same way.
-- **Labels.** Workflows target the shared label `<identity>-local`. Each Mac registers its own scale
-  set, `<identity>-<machine>`, and every scale set also carries the shared label, so GitHub gives a job
-  to any Mac that is up. In probe mode both names carry a `probe-` prefix.
+- **Labels.** Workflows target the shared label `<identity>-local`, or `<identity>-local-<arch>` for
+  one architecture, `arm64` or `amd64`. Each machine registers its own scale set,
+  `<identity>-<machine>`, and every scale set also carries the shared label and its architecture's,
+  so GitHub gives a job to any machine that is up and, for the architecture's label, of that
+  architecture ([the docker class](#the-docker-class) has its own label). In probe mode every one
+  of these names carries a `probe-` prefix.
 - **Marker.** `.github/local-ci.json` on a repository's default branch opts the repository in (see the
   [README](../README.md#the-marker)).
 - **Heartbeat.** Every 120 seconds the pool sets the repository variable `CI_POOL_HB_<MACHINE>` to
-  `"<unix epoch> <slots>"`, but only for a project that is healthy, only while Docker answers, and
-  never in probe mode. The `route` action reads it and sends the expensive jobs to the Mac while a
-  heartbeat is fresh (at most 300 seconds old).
+  `"<unix epoch> <slots> <free> <arch>"`, for example `"1796916768 3 2 arm64"`, but only for a
+  project that is healthy, only while Docker answers, and never in probe mode. `<free>` is the slots
+  the machine would fill now. The `route` action reads it and sends the expensive jobs to the
+  machines while a heartbeat is fresh (at most 300 seconds old).
 - **Slots.** How many jobs one Mac runs at once:
   `min(floor((round(GiB) - 2) / 4), floor(CPUs / 2), 8)`, where `GiB` and `CPUs` are what Docker
   reports. The pool refuses to start below 1. Every project on the Mac shares them. Each scale set tells GitHub
@@ -361,6 +365,24 @@ project. With several projects, a Mac can therefore accept more jobs at once tha
 extra jobs wait for a local slot instead of going to another Mac. This matters once a second Mac
 serves the same label.
 
+### Adding a machine of another architecture
+
+A machine of the other architecture, an amd64 Linux or WSL2 machine beside Apple silicon Macs for
+example, serves every repository whose marker does not keep it out, and takes any job whose label
+does not tie it to one architecture.
+
+1. **Tie or exclude first.** Find the jobs that assume the architecture you have: a binary
+   downloaded for it, a step that checks `uname -m`, a test with results of one platform. Where all
+   of a repository's jobs do, add `"arch": ["arm64"]` to its marker (see the
+   [README](../README.md#the-marker)); the new machine leaves that repository alone. Where a few
+   do, give those jobs their label from a `route` step with `arch: arm64`
+   ([docs/routing.md](routing.md#tie-a-job-to-one-architecture)). A prebuilt image of one
+   platform runs only on machines of that platform; elsewhere the preflight fails and that project
+   is unhealthy, so build from a Dockerfile, which each machine builds for itself, or exclude it.
+2. **Install** the pool on the new machine (see [Linux and WSL2](#linux-and-wsl2)).
+3. **Check** on any machine, within two minutes, that `pool status --machines` shows the new one
+   fresh in `k of k` repositories (see [The fleet](#the-fleet)).
+
 ## Changing slots
 
 Change the memory slider in Docker Desktop. Docker restarts, the pool notices that the Docker VM
@@ -545,6 +567,9 @@ grep 'skipping repository' ~/Library/Logs/local-ci-pool/pool.log | tail
   (`my-repo` and `My_Repo`); the one named `kept` is served. Rename the other.
 - **`skipping repository: the marker could not be read`** or
   **`the visibility re-check failed`**: a GitHub call failed; the next pass tries again.
+- **`not served here: the marker's arch lists arm64`** (`grep 'not served here'`): the marker's
+  `"arch"` does not list this machine's architecture, so the machine leaves the repository to the others. It is logged once per
+  run, and a change of the marker takes effect at the next pass.
 - **Committed a moment ago.** Wait for the next pass, or restart the pool when no job is running:
   `launchctl kickstart -k gui/$(id -u)/com.local-ci-pool.pool`.
 
@@ -605,6 +630,41 @@ lost runner and needs a re-run. A pool killed while Docker keeps running (`kill 
 [launchd's 60-second limit](#launchds-60-second-limit)) is different: a job that had started keeps
 running in its container, and the next pool leaves it running, counts it in `in_use` until it exits,
 and removes only this pool's containers that had already stopped.
+
+### The fleet
+
+`pool status --machines` shows every machine that publishes a heartbeat in a served repository. It
+reads GitHub with this machine's `gh` login, not `/healthz`, so any machine with the pool installed
+can run it, also while its own pool is down:
+
+```sh
+"$HOME/Library/Application Support/local-ci-pool/bin/pool" status --machines
+```
+
+```
+machine       arch   heartbeat         slots  free  repositories
+EXAMPLEMACBO  arm64  fresh, 1m ago     3      2     6 of 6
+EXAMPLEPC     amd64  fresh, 3m ago     6      4     4 of 4
+OLDMAC        arm64  stale, 2d 3h ago  2      -     0 of 6
+```
+
+- `heartbeat`: the age of the machine's newest heartbeat, `fresh` at most 300 seconds old and `stale`
+  after that. A value more than 30 seconds ahead of this machine's clock never becomes the row, so a
+  forged one cannot hide a machine's real heartbeat; a machine with no other value reads
+  `in the future`.
+- `slots`: what the machine publishes, which a [cap on jobs](#limiting-concurrent-jobs) does not
+  lower (`pool status` on that machine shows the cap). `free`: its free slots, `-` when not fresh.
+- `repositories`: `k of n`, where n counts the served repositories whose marker admits the machine's
+  architecture and k those of them where its heartbeat is fresh. Here two markers list `arm64` only,
+  so the PC counts four. A machine fresh in fewer than all of them is not serving some: run
+  `pool status` on it.
+- A machine that left the pool stays listed, stale, until its variables are gone: run `pool forget`
+  on it before you retire it, or `gh variable delete CI_POOL_HB_<MACHINE> --repo OWNER/NAME`.
+
+The command makes one discovery pass and one variables read per served repository. A repository it
+could not read is named on stderr, the rest is shown, and the exit status is 1. `--json` prints
+`{"machines": [...], "errors": [...]}`: per machine `machine`, `arch`, `epoch`, `fresh`, `slots`,
+`free` (null when not fresh), `fresh_in` and `of`, and per error `repo` and `error`.
 
 ## CI went hosted
 
