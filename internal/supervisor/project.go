@@ -122,11 +122,14 @@ func newProject(s *Supervisor, life context.Context, p discovery.Project, docker
 	if s.cfg.Probe {
 		prefix = "probe-"
 	}
-	set, label, key, slots := prefix+p.Identity, prefix+p.Identity+"-local", p.Repo, s.slots
+	set, key, slots := prefix+p.Identity, p.Repo, s.slots
+	// The container class takes jobs of any architecture (<identity>-local)
+	// and those tied to this machine's (<identity>-local-<arch>).
+	labels := []string{set + "-local", set + "-local-" + s.arch}
 	var remover runner.ContainerRemover = s.deps.Docker
 	if docker {
 		set, key, slots, remover = p.Identity+"-docker", p.Repo+dockerKey, s.vmSlots, vmRemover{s.deps.VM}
-		label = set
+		labels = []string{set}
 	}
 	name := machine.ScaleSetName(set, s.machine.Name, nameLimit)
 	ctx, cancel := context.WithCancel(life)
@@ -137,7 +140,7 @@ func newProject(s *Supervisor, life context.Context, p discovery.Project, docker
 		key:      key,
 		docker:   docker,
 		name:     name,
-		labels:   []string{name, label},
+		labels:   append([]string{name}, labels...),
 		slots:    slots,
 		remover:  remover,
 		log:      s.log.With("repo", p.Repo, "scaleSet", name),
@@ -316,9 +319,9 @@ func (pr *project) reauth(gen int) error {
 }
 
 // ensureScaleSet gets the scale set by name or, when there is none, creates
-// it with the shared label and runner updates disabled. A scale set found with
-// other labels than exactly its name and the shared label is updated to
-// those; it is never deleted, since this process may hold no session on it.
+// it with its labels and runner updates disabled. A scale set found with other
+// labels than exactly the project's is updated to those; it is never deleted,
+// since this process may hold no session on it.
 func (pr *project) ensureScaleSet() (int, error) {
 	want := scaleset.RunnerScaleSet{
 		Name:          pr.name,

@@ -262,6 +262,30 @@ func TestRunnerArch(t *testing.T) {
 	}
 }
 
+func TestLabelArch(t *testing.T) {
+	for in, want := range map[string]string{"arm64": "arm64", "x64": "amd64"} {
+		if got, err := LabelArch(in); err != nil || got != want {
+			t.Errorf("LabelArch(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"riscv64", "", "amd64", "X64", "ARM64"} {
+		if got, err := LabelArch(in); err == nil {
+			t.Errorf("LabelArch(%q) = %q, want an error", in, got)
+		}
+	}
+}
+
+func TestValidArch(t *testing.T) {
+	for in, want := range map[string]bool{
+		"arm64": true, "amd64": true,
+		"arm64 ": false, "ARM64": false, "X64": false, "x64": false, "": false, "arm64\n": false,
+	} {
+		if got := ValidArch(in); got != want {
+			t.Errorf("ValidArch(%q) = %v, want %v", in, got, want)
+		}
+	}
+}
+
 func TestLocalName(t *testing.T) {
 	run := func(host string, err error) runFunc {
 		return func(_ context.Context, name string, args ...string) ([]byte, error) {

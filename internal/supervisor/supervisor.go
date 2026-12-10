@@ -295,9 +295,12 @@ type Snapshot struct {
 	Version string `json:"version"`
 	Commit  string `json:"commit"`
 	Machine string `json:"machine"`
-	Slots   int    `json:"slots"`
-	InUse   int    `json:"in_use"`
-	Busy    int    `json:"busy"`
+	// Arch is the machine's architecture token (machine.LabelArch): the
+	// heartbeat's fourth field. The health endpoint leaves it out.
+	Arch  string `json:"-"`
+	Slots int    `json:"slots"`
+	InUse int    `json:"in_use"`
+	Busy  int    `json:"busy"`
 	// Free is the container slots a job could take now, within the cap on
 	// jobs: the heartbeat's third field. The health endpoint leaves it out.
 	Free int `json:"-"`
@@ -370,9 +373,12 @@ type Supervisor struct {
 	// wg counts the project goroutines: runs, drains and image refreshes.
 	wg sync.WaitGroup
 
-	mu       sync.Mutex
-	life     context.Context // the projects' parent context, set by Run
-	machine  machine.Machine
+	mu      sync.Mutex
+	life    context.Context // the projects' parent context, set by Run
+	machine machine.Machine
+	// arch is the machine's architecture token (machine.LabelArch), set by
+	// Run beside machine.
+	arch     string
 	instance string
 	slots    *runner.Slots
 	// vmSlots is the docker class's slots, one per docker VM at a time;
@@ -403,8 +409,7 @@ type Supervisor struct {
 	// survivors are the runners of a previous run still running at start, by
 	// runner name (survivors.go).
 	survivors map[string]*survivor
-	// notServed lists the repositories whose docker class was logged as not
-	// served here (firstNotServed).
+	// notServed lists what was logged as not served here (firstNotServed).
 	notServed map[string]bool
 	// markers is discovery's cache of marker reads, kept across passes.
 	markers  *discovery.Cache
@@ -529,6 +534,10 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("detecting the machine: %w", err)
 	}
+	labelArch, err := machine.LabelArch(arch)
+	if err != nil {
+		return terminal("%v", err)
+	}
 	if m.Slots < 1 {
 		need := "one slot needs 6 GB of memory and 2 CPUs"
 		if s.deps.Host == machine.Linux {
@@ -569,7 +578,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		return fmt.Errorf("preparing the runner mount: %w", err)
 	}
 	s.mu.Lock()
-	s.machine, s.instance, s.mount = m, instance, mount
+	s.machine, s.arch, s.instance, s.mount = m, labelArch, instance, mount
 	s.slots = runner.NewSlots(m.Slots)
 	s.slots.OnChange(s.requestCapacity)
 	s.dockerVMs = 1
@@ -874,6 +883,23 @@ func (s *Supervisor) discover(ctx, life context.Context) bool {
 		return false
 	}
 	want := map[string]bool{}
+	s.mu.Lock()
+	arch := s.arch
+	s.mu.Unlock()
+	admitted := res.Projects[:0:0]
+	for _, p := range res.Projects {
+		// The marker's "arch" keeps a repository off the machines of other
+		// architectures: a project it does not admit stays out, so a running
+		// one drains like a repository that left discovery.
+		if !p.Marker.Admits(arch) {
+			if s.firstNotServed(p.Repo + "\x00arch") { // once per run, apart from the docker class's line
+				s.log.Info("not served here: the marker's arch lists "+strings.Join(p.Marker.Arch, ", "), "repo", p.Repo)
+			}
+			continue
+		}
+		admitted = append(admitted, p)
+	}
+	res.Projects = admitted
 	for _, p := range res.Projects {
 		want[p.Repo] = true
 		want[p.Repo+dockerKey] = s.servesDocker(p)
@@ -1071,6 +1097,7 @@ func (s *Supervisor) Snapshot() Snapshot {
 		Version: s.cfg.Version,
 		Commit:  s.cfg.Commit,
 		Machine: s.machine.Name,
+		Arch:    s.arch,
 		Docker:  s.dockerOK,
 		Login:   s.deps.Token == nil || s.deps.Token.ReadErr() == nil,
 		Probe:   s.cfg.Probe,
@@ -1144,8 +1171,9 @@ func caffeinate() (func(), error) {
 	}, nil
 }
 
-// firstNotServed reports whether repo's docker class is reported as not served
-// here for the first time in this run.
+// firstNotServed reports whether key is reported as not served here for the
+// first time in this run: a repository's docker class off macOS, or the
+// repository plus "\x00arch" when its marker's "arch" leaves this machine out.
 func (s *Supervisor) firstNotServed(repo string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

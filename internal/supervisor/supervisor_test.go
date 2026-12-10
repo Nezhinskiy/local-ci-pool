@@ -156,7 +156,7 @@ func TestDeleteLeavesTheScaleSetAtTheDrainBound(t *testing.T) {
 // with no runner name) are ignored.
 func TestRestartAfterKillReopensSession(t *testing.T) {
 	h := newHarness(t, 2, 1000, "alpha")
-	id := h.actions.AddScaleSet(alphaSet, alphaSet, "alpha-local")
+	id := h.actions.AddScaleSet(alphaSet, alphaSet, "alpha-local", "alpha-local-arm64")
 	h.docker.addIn("local-ci-aaaaaaaaaaaa", instanceLabels("main", "local-ci-aaaaaaaaaaaa"), container.StateExited)
 	h.docker.addIn("local-ci-bbbbbbbbbbbb", instanceLabels(probeInst, "local-ci-bbbbbbbbbbbb"), container.StateExited)
 	h.docker.add("unrelated", map[string]string{"other": "x"})
@@ -247,7 +247,7 @@ func TestGetScaleSetNilCreates(t *testing.T) {
 
 func TestExistingScaleSetReused(t *testing.T) {
 	h := newHarness(t, 2, 1000, "alpha")
-	h.actions.AddScaleSet(alphaSet, alphaSet, "alpha-local")
+	h.actions.AddScaleSet(alphaSet, alphaSet, "alpha-local", "alpha-local-arm64")
 	h.start()
 	h.eventually("alpha healthy", func() bool { return h.healthy(alphaRepo) })
 	if n := h.actions.Count("POST scaleset " + alphaSet); n != 0 {
@@ -261,12 +261,17 @@ func TestExistingScaleSetReused(t *testing.T) {
 	}
 }
 
-// Every scale set carries the shared label <identity>-local (MODE=shared).
-func TestSharedLabelAlwaysPresent(t *testing.T) {
+// Every container-class scale set carries the shared label <identity>-local
+// and the label of its machine's architecture, <identity>-local-<arch>.
+func TestSharedAndArchitectureLabels(t *testing.T) {
 	h := newHarness(t, 2, 1000, "alpha", "beta")
+	h.arch = "x64"
 	h.start()
 	h.eventually("both healthy", func() bool { return h.healthy(alphaRepo) && h.healthy(betaRepo) })
-	for set, want := range map[string][]string{alphaSet: {alphaSet, "alpha-local"}, betaSet: {betaSet, "beta-local"}} {
+	if got := h.sup.Snapshot().Arch; got != "amd64" {
+		t.Errorf("Snapshot().Arch = %q, want amd64", got)
+	}
+	for set, want := range map[string][]string{alphaSet: {alphaSet, "alpha-local", "alpha-local-amd64"}, betaSet: {betaSet, "beta-local", "beta-local-amd64"}} {
 		if got := labelNames(h.actions.ScaleSet(set)); !slices.Equal(got, want) {
 			t.Errorf("%s labels %v, want %v", set, got, want)
 		}
@@ -500,6 +505,7 @@ func TestUnauthorizedOnceRebuildsTheClient(t *testing.T) {
 
 func TestProbeModeIsolation(t *testing.T) {
 	h := newHarness(t, 2, 1000, "alpha", "beta")
+	h.arch = "x64"
 	h.cfg.Probe, h.cfg.OnlyRepo, h.cfg.MarkerRef = true, alphaRepo, "probe-branch"
 	h.docker.addIn("local-ci-aaaaaaaaaaaa", instanceLabels("main", "local-ci-aaaaaaaaaaaa"), container.StateExited)
 	h.docker.addIn("local-ci-bbbbbbbbbbbb", instanceLabels(probeInst, "local-ci-bbbbbbbbbbbb"), container.StateExited)
@@ -512,7 +518,7 @@ func TestProbeModeIsolation(t *testing.T) {
 	if ss == nil {
 		t.Fatal("no probe- scale set")
 	}
-	if got, want := labelNames(ss), []string{"probe-" + alphaSet, "probe-alpha-local"}; !slices.Equal(got, want) {
+	if got, want := labelNames(ss), []string{"probe-" + alphaSet, "probe-alpha-local", "probe-alpha-local-amd64"}; !slices.Equal(got, want) {
 		t.Fatalf("labels %v, want %v", got, want)
 	}
 	if h.actions.ScaleSet(alphaSet) != nil || h.actions.ScaleSet("probe-"+betaSet) != nil || h.actions.ScaleSet(betaSet) != nil {
@@ -997,4 +1003,89 @@ func TestDefaultsAreWhatCmdAndPlistAssume(t *testing.T) {
 	if s.cfg.HealthAddr != "127.0.0.1:8737" || DefaultHealthAddr != "127.0.0.1:8737" {
 		t.Errorf("health address = %q, want 127.0.0.1:8737", s.cfg.HealthAddr)
 	}
+}
+
+// withArch gives a marker an "arch" list of one architecture.
+func withArch(marker, arch string) string {
+	return strings.Replace(marker, `{`, `{"arch":["`+arch+`"],`, 1)
+}
+
+// linesWith returns the log lines that contain substr.
+func (h *harness) linesWith(substr string) []string {
+	var out []string
+	for line := range strings.Lines(h.logs.String()) {
+		if strings.Contains(line, substr) {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+const archLine = "not served here: the marker's arch lists arm64"
+
+// A marker whose "arch" leaves this machine out starts no project of either
+// class: no image, no scale set, no health entry. It logs one Info line
+// however many passes see it.
+func TestExcludedArchitectureServesNothing(t *testing.T) {
+	for name, docker := range map[string]bool{"container class": false, "docker class": true} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, 2, 1000, "alpha")
+			h.arch = "x64"
+			m := marker()
+			if docker {
+				h.withDocker("alpha")
+				m = dockerMarker()
+			}
+			h.gh.repos[alphaRepo].marker = withArch(m, "arm64")
+			h.start()
+			h.eventually("two more discovery passes", func() bool { return h.gh.listings() >= 3 })
+			if _, ok := h.health(alphaRepo); ok {
+				t.Fatal("pool status lists a repository its marker keeps off this machine")
+			}
+			h.mu.Lock()
+			checked := slices.Clone(h.checked)
+			h.mu.Unlock()
+			if h.actions.ScaleSet(alphaSet) != nil || h.actions.ScaleSet(alphaDockerSet) != nil || len(checked) != 0 {
+				t.Fatalf("an excluded repository got a scale set or an image (%v)", checked)
+			}
+			if lines := h.linesWith(archLine); len(lines) != 1 || !strings.Contains(lines[0], "level=INFO") || !strings.Contains(lines[0], alphaRepo) {
+				t.Fatalf("want one Info line naming the repository, got %q", lines)
+			}
+		})
+	}
+}
+
+// The docker class's off-macOS line and the architecture line have separate
+// keys: a repository whose docker-class line was logged while it was
+// admitted still logs the architecture line once its marker excludes the
+// machine.
+func TestArchitectureLineHasItsOwnKey(t *testing.T) {
+	h := newHarness(t, 2, 1000, "alpha")
+	h.host, h.arch = machine.Linux, "x64"
+	h.withDocker("alpha")
+	h.lima = nil
+	h.start()
+	h.eventually("the docker-class line", func() bool { return h.logged("the docker class runs on macOS only") })
+	h.gh.edit(func() { h.gh.repos[alphaRepo].marker = withArch(dockerMarker(), "arm64") })
+	h.eventually("the architecture line", func() bool { return h.logged(archLine) })
+	n := h.gh.listings()
+	h.eventually("two more passes", func() bool { return h.gh.listings() >= n+2 })
+	if a, d := h.linesWith(archLine), h.linesWith("the docker class runs on macOS only"); len(a) != 1 || len(d) != 1 {
+		t.Fatalf("architecture lines %q, docker-class lines %q; want one each", a, d)
+	}
+}
+
+// A served repository whose marker turns to the other architecture drains;
+// once the field is gone again, the project starts again.
+func TestMarkerArchitectureChangeDrainsAndStarts(t *testing.T) {
+	h := newHarness(t, 2, 1000, "alpha")
+	h.start()
+	h.eventually("alpha healthy", func() bool { return h.healthy(alphaRepo) })
+	h.gh.edit(func() { h.gh.repos[alphaRepo].marker = withArch(marker(), "amd64") })
+	h.eventually("alpha drained", func() bool { _, ok := h.health(alphaRepo); return !ok && h.actions.ScaleSet(alphaSet) == nil })
+	if !h.logged("not served here: the marker's arch lists amd64") {
+		t.Fatal("the exclusion is not logged")
+	}
+	h.gh.edit(func() { h.gh.repos[alphaRepo].marker = marker() })
+	h.eventually("alpha served again", func() bool { return h.healthy(alphaRepo) })
 }

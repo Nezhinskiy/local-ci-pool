@@ -136,23 +136,31 @@ func TestMovedRepoDrainsBeforeReopening(t *testing.T) {
 	})
 }
 
-// A scale set found with other labels than its name and the shared label is
-// updated to exactly those, never deleted.
+// A scale set found with other labels than its name, the shared label and the
+// architecture's is updated to exactly those, never deleted: a stale label,
+// or the two labels of a scale set made before the architecture's.
 func TestExistingScaleSetWithOtherLabelsIsUpdated(t *testing.T) {
-	h := newHarness(t, 2, 1000, "alpha")
-	h.actions.AddScaleSet(alphaSet, alphaSet, "stale-label")
-	h.start()
-	h.eventually("alpha healthy", func() bool { return h.healthy(alphaRepo) })
-	got := labelNames(h.actions.ScaleSet(alphaSet))
-	slices.Sort(got)
-	if want := []string{alphaSet, "alpha-local"}; !slices.Equal(got, want) {
-		t.Fatalf("labels %v, want %v", got, want)
-	}
-	if n := h.actions.Count("PATCH scaleset " + alphaSet); n != 1 {
-		t.Fatalf("%d updates, want 1", n)
-	}
-	if n := h.actions.Count("DELETE scaleset " + alphaSet); n != 0 {
-		t.Fatalf("%d deletes of a scale set held by no session of this process", n)
+	for name, labels := range map[string][]string{
+		"stale label": {"stale-label"},
+		"two labels":  {"alpha-local"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, 2, 1000, "alpha")
+			h.actions.AddScaleSet(alphaSet, append([]string{alphaSet}, labels...)...)
+			h.start()
+			h.eventually("alpha healthy", func() bool { return h.healthy(alphaRepo) })
+			got := labelNames(h.actions.ScaleSet(alphaSet))
+			slices.Sort(got)
+			if want := []string{alphaSet, "alpha-local", "alpha-local-arm64"}; !slices.Equal(got, want) {
+				t.Fatalf("labels %v, want %v", got, want)
+			}
+			if n := h.actions.Count("PATCH scaleset " + alphaSet); n != 1 {
+				t.Fatalf("%d updates, want 1", n)
+			}
+			if n := h.actions.Count("DELETE scaleset " + alphaSet); n != 0 {
+				t.Fatalf("%d deletes of a scale set held by no session of this process", n)
+			}
+		})
 	}
 }
 

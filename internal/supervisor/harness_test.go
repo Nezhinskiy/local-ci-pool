@@ -856,6 +856,9 @@ type harness struct {
 	hostMem int64
 	// host is Deps.Host, macOS unless a test sets it.
 	host machine.Host
+	// arch is the runner architecture the stubbed Detect returns, arm64
+	// unless a test sets it.
+	arch string
 	// serve is Deps.Serve, the health endpoint; nil serves none.
 	serve func(ctx context.Context, ln net.Listener)
 	// lima is Deps.VM's limactl and mirror Deps.Mirror (dockerclass_test.go);
@@ -990,7 +993,11 @@ func (h *harness) deps() Deps {
 			}
 			fp := testFP
 			fp.Mem = h.docker.info.MemTotal // a test may give the Docker VM more memory before start
-			return machine.Machine{Name: "examplemac", Owner: owner, Slots: h.slots, FP: fp}, "arm64", nil
+			arch := h.arch
+			if arch == "" {
+				arch = "arm64"
+			}
+			return machine.Machine{Name: "examplemac", Owner: owner, Slots: h.slots, FP: fp}, arch, nil
 		},
 		Mount: func(context.Context, string) (runnermount.Mount, error) {
 			h.mu.Lock()

@@ -112,6 +112,21 @@ func TestForgetDeletesOwnVariableOnly(t *testing.T) {
 	}
 }
 
+// Forget does not filter by architecture: a repository whose marker keeps
+// this machine off may still hold its variable from before the marker said so.
+func TestForgetReachesARepositoryWhoseMarkerNamesAnArchitecture(t *testing.T) {
+	src := &fakeSource{repos: map[string]fakeRepo{
+		"example/alpha": {private: true, marker: `{"arch":["amd64"],` + goodMarker[1:]},
+	}}
+	del := &fakeDeleter{}
+	if code, _, stderr := do(t, forgetServices(src, del, "examplemac"), "forget"); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	if got := del.repos(); len(got) != 1 || got[0] != "example/alpha" {
+		t.Fatalf("deleted in %v, want example/alpha", got)
+	}
+}
+
 // A repository whose marker could not be read just now may still hold the
 // variable, so forget tries it too.
 func TestForgetIncludesRepositoriesDiscoveryCouldNotJudge(t *testing.T) {

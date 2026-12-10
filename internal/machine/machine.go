@@ -181,6 +181,24 @@ func RunnerArch(dockerArch string) (string, error) {
 	return "", fmt.Errorf("unsupported Docker architecture %q", dockerArch)
 }
 
+// LabelArch maps the actions/runner asset token (RunnerArch) to the
+// architecture token of the labels and the heartbeat: arm64, or amd64 for x64.
+// The token comes from Docker's own report of the machine, never from a
+// repository, so a machine registers only its own architecture's label.
+func LabelArch(runnerArch string) (string, error) {
+	switch runnerArch {
+	case "arm64":
+		return "arm64", nil
+	case "x64":
+		return "amd64", nil
+	}
+	return "", fmt.Errorf("unsupported runner architecture %q", runnerArch)
+}
+
+// ValidArch reports whether s is exactly an architecture token: arm64 or
+// amd64.
+func ValidArch(s string) bool { return s == "arm64" || s == "amd64" }
+
 type runFunc func(ctx context.Context, name string, args ...string) ([]byte, error)
 
 // sys is what the machine is read through: commands on a Mac, files and the
