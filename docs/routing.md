@@ -16,7 +16,7 @@ otherwise. With `arch`, it counts only the machines of that architecture and emi
 ```yaml
 jobs:
   route:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     outputs:
       label: ${{ steps.route.outputs.label }}
       shards: ${{ steps.route.outputs.shards }}
@@ -108,7 +108,7 @@ runs the action twice in its `route` job, with no extra job:
 
 ```yaml
   route:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     outputs:
       any: ${{ steps.any.outputs.label }}
       arm64: ${{ steps.arm64.outputs.label }}

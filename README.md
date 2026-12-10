@@ -87,6 +87,11 @@ git checkout "$(gh release view --json tagName --jq .tagName)" && ./install.sh
 - A Mac must be awake and logged in. A WSL2 distro must be running, and WSL stops an idle one; a
   stopped or shut-down distro cuts a drain to 10 to 30 seconds, and its running jobs are lost
   ([runbook](docs/runbook.md#wsl2)).
+- In `auto` mode, `route` sends jobs to the hosted label only when no machine has a fresh heartbeat.
+  It does not overflow while the fresh machines are busy: their jobs queue for a free slot.
+- The `route` job itself runs on a GitHub-hosted runner. When GitHub blocks the account's hosted jobs
+  (the included usage used up, with a budget set to stop usage or no valid payment method), `route`
+  does not start and nothing is routed. Whether self-hosted jobs run during such a block is untested.
 
 ## Quick Start
 
@@ -181,7 +186,7 @@ name: ci
 on: push
 jobs:
   route:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     outputs:
       label: ${{ steps.route.outputs.label }}
     steps:
@@ -202,6 +207,8 @@ jobs:
 Until the pool is up, `route` falls back to the hosted label, so committing this first is safe: the
 run goes green on a hosted runner. The `route` job itself always runs on a hosted runner, and
 GitHub bills each hosted job by the started minute, so every run costs at least one hosted minute.
+`ubuntu-slim`, a single-CPU container runner with bash and jq (all `route.sh` needs), is the
+cheapest label that runs it: $0.002 a minute for a private repository, as of December 2026.
 Where your account has no arm runners, or the pool runs on an Intel Mac or an amd64 Linux or WSL2
 machine, use `hosted-label: ubuntu-24.04` instead (the Linux installer prints the label that
 matches); with a label no runner serves, the `test` job waits in the queue without an error (see
