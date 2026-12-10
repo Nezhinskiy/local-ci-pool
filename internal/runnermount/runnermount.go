@@ -1,5 +1,5 @@
 // Package runnermount builds the read-only runner tree every job container
-// mounts. The tree is an image, local-ci-pool/runner:<version>, built FROM scratch
+// mounts. The tree is an image, shuntman/runner:<version>, built FROM scratch
 // from the actions/runner release tarball plus the pool's entrypoint, and it is
 // mounted with an image mount. The tarball is verified against both hashes
 // GitHub publishes before anything is built.
@@ -16,7 +16,6 @@ import (
 	"io"
 	"os"
 	"path"
-	"regexp"
 	"strings"
 	"time"
 
@@ -24,26 +23,23 @@ import (
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/dockerutil"
-	"github.com/Nezhinskiy/local-ci-pool/internal/github"
-	"github.com/Nezhinskiy/local-ci-pool/runner"
+	"github.com/shuntman/shuntman/internal/dockerutil"
+	"github.com/shuntman/shuntman/internal/github"
+	"github.com/shuntman/shuntman/runner"
 )
 
 const (
 	// Repository is the image repository of the runner trees. Job images
-	// are local-ci/<identity>, so no repository name can reach it.
-	Repository = "local-ci-pool/runner"
-	// oldRepository held the trees before, next to the job images, where the
-	// job images of a repository named runner collided with them. Prune
-	// removes the trees left there.
-	oldRepository = "local-ci/runner"
+	// have their own root, shuntman-job/<identity>, so no repository, not even
+	// one named runner, can tag an image into it.
+	Repository = "shuntman/runner"
 	// Target is where a job container sees the tree.
-	Target = "/opt/local-ci"
+	Target = "/opt/shuntman"
 
-	labelRunnerSHA     = "local-ci-pool.runner-sha256"
-	labelEntrypointSHA = "local-ci-pool.entrypoint-sha256"
-	labelParkSHA       = "local-ci-pool.park-sha256"
-	dockerfileName     = "Dockerfile.local-ci"
+	labelRunnerSHA     = "io.github.shuntman.runner-sha256"
+	labelEntrypointSHA = "io.github.shuntman.entrypoint-sha256"
+	labelParkSHA       = "io.github.shuntman.park-sha256"
+	dockerfileName     = "Dockerfile.shuntman"
 	dockerfileBody     = "FROM scratch\nCOPY . /\n"
 	dockerignoreBody   = dockerfileName + "\n.dockerignore\n"
 )
@@ -147,7 +143,7 @@ func fetch(ctx context.Context, gh ReleaseSource, url string) (string, string, e
 		return "", "", fmt.Errorf("downloading the runner tarball: %w", err)
 	}
 	defer func() { _ = rc.Close() }()
-	f, err := os.CreateTemp("", "local-ci-runner-*.tar.gz")
+	f, err := os.CreateTemp("", "shuntman-runner-*.tar.gz")
 	if err != nil {
 		return "", "", err
 	}
@@ -294,13 +290,11 @@ func cleanName(name string) (string, error) {
 	return clean, nil
 }
 
-// Prune removes the local-ci-pool/runner images other than those in keep that
+// Prune removes the shuntman/runner images other than those in keep that
 // no container uses. Each keep is a version ("2.338.0") or a full reference: the
 // newest version, and any older one a project still runs on because its image
 // failed the preflight with the newest. Images of other
-// repositories are never touched, except the trees an older pool left under
-// local-ci/runner: a tag there that names a version on an image with the
-// runner label. A failure on one image does not stop the
+// repositories are never touched. A failure on one image does not stop the
 // others; the errors are joined.
 //
 // Rebuilding a version (a new entrypoint, say) moves its tag to the new image
@@ -323,10 +317,6 @@ func Prune(ctx context.Context, d Docker, keep ...string) error {
 		return fmt.Errorf("listing runner images: %w", err)
 	}
 	images := listed.Items
-	old, err := d.ImageList(ctx, client.ImageListOptions{Filters: make(client.Filters).Add("reference", oldRepository+":*")})
-	if err != nil {
-		return fmt.Errorf("listing runner images: %w", err)
-	}
 	found, err := d.ContainerList(ctx, client.ContainerListOptions{All: true})
 	if err != nil {
 		return fmt.Errorf("listing containers: %w", err)
@@ -346,7 +336,7 @@ func Prune(ctx context.Context, d Docker, keep ...string) error {
 	runnerMounted := false
 	for _, c := range containers {
 		for _, m := range c.Mounts {
-			if m.Type == mount.TypeImage && (strings.HasPrefix(m.Name, Repository+":") || strings.HasPrefix(m.Name, oldRepository+":")) {
+			if m.Type == mount.TypeImage && strings.HasPrefix(m.Name, Repository+":") {
 				runnerMounted = true
 			}
 		}
@@ -379,21 +369,8 @@ func Prune(ctx context.Context, d Docker, keep ...string) error {
 			}
 		}
 	}
-	for _, img := range old.Items {
-		if img.Labels[labelRunnerSHA] == "" {
-			continue
-		}
-		for _, tag := range img.RepoTags {
-			if v, ok := strings.CutPrefix(tag, oldRepository+":"); ok && versionTag.MatchString(v) {
-				remove(img, tag)
-			}
-		}
-	}
 	return errors.Join(errs...)
 }
-
-// versionTag is a runner version; a job image's tag is 12 hex and has no dot.
-var versionTag = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 
 var (
 	_ Docker        = (*client.Client)(nil)

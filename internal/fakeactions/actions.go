@@ -653,7 +653,7 @@ func (a *Actions) createSession(w http.ResponseWriter, r *http.Request, id int) 
 		a.staleOnOpen = false
 		started := scaleset.JobStarted{RunnerName: ""}
 		started.MessageType = scaleset.MessageTypeJobStarted
-		done := scaleset.JobCompleted{RunnerName: "local-ci-0123456789ab", Result: "succeeded"}
+		done := scaleset.JobCompleted{RunnerName: "shuntman-0123456789ab", Result: "succeeded"}
 		done.MessageType = scaleset.MessageTypeJobCompleted
 		a.queueLocked(id, []any{started, done})
 	}

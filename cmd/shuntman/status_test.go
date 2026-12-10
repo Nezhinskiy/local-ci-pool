@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/admit"
-	"github.com/Nezhinskiy/local-ci-pool/internal/health"
-	"github.com/Nezhinskiy/local-ci-pool/internal/supervisor"
+	"github.com/shuntman/shuntman/internal/admit"
+	"github.com/shuntman/shuntman/internal/health"
+	"github.com/shuntman/shuntman/internal/supervisor"
 )
 
 // statusFixture is a pool with one healthy project and one that is not, whose
@@ -154,8 +154,8 @@ func TestStatusUnhealthyExitsOne(t *testing.T) {
 // for every OS turns one of the rows red.
 func TestStatusNotRunning(t *testing.T) {
 	for goos, hint := range map[string]string{
-		"darwin": "see launchctl print gui/$(id -u)/com.local-ci-pool.pool",
-		"linux":  "see systemctl status local-ci-pool and journalctl -u local-ci-pool",
+		"darwin": "see launchctl print gui/$(id -u)/io.github.shuntman",
+		"linux":  "see systemctl status shuntman and journalctl -u shuntman",
 	} {
 		svc := services{goos: goos, fetchHealth: func(context.Context, string) (int, []byte, error) {
 			return 0, nil, errors.New("dial tcp 127.0.0.1:9999: connect: connection refused")
@@ -167,7 +167,7 @@ func TestStatusNotRunning(t *testing.T) {
 		if stdout != "" {
 			t.Errorf("%s: stdout %q, want nothing", goos, stdout)
 		}
-		want := "pool: not running (nothing answers on 127.0.0.1:9999); " + hint + "\n"
+		want := "shuntman: not running (nothing answers on 127.0.0.1:9999); " + hint + "\n"
 		if stderr != want {
 			t.Fatalf("%s: stderr %q, want %q", goos, stderr, want)
 		}
@@ -175,19 +175,19 @@ func TestStatusNotRunning(t *testing.T) {
 }
 
 // Off macOS the pool's directory is pinned to HOME, whatever XDG_DATA_HOME a
-// shell sets: pool status must find the token the service wrote, and the unit
+// shell sets: shuntman status must find the token the service wrote, and the unit
 // passes no XDG variables. Mutation: reading XDG_DATA_HOME gives /elsewhere.
 func TestSupportDir(t *testing.T) {
 	t.Setenv("HOME", "/home/u")
 	t.Setenv("XDG_DATA_HOME", "/elsewhere")
-	if got := supportDirOn("linux"); got != "/home/u/.local/share/local-ci-pool" {
+	if got := supportDirOn("linux"); got != "/home/u/.local/share/shuntman" {
 		t.Fatalf("linux: %q", got)
 	}
 	cfg, err := os.UserConfigDir()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := supportDirOn("darwin"); got != filepath.Join(cfg, "local-ci-pool") {
+	if got := supportDirOn("darwin"); got != filepath.Join(cfg, "shuntman") {
 		t.Fatalf("darwin: %q, want the configuration directory's", got)
 	}
 }
@@ -224,8 +224,8 @@ func TestStatusUnreadableBodyIsOneLine(t *testing.T) {
 		return http.StatusOK, []byte("<html>"), nil
 	}}
 	code, stdout, stderr := do(t, svc, "status")
-	if code != exitError || stdout != "" || strings.Count(stderr, "\n") != 1 || !strings.HasPrefix(stderr, "pool: ") {
-		t.Fatalf("exit %d, stdout %q, stderr %q, want one \"pool: …\" line", code, stdout, stderr)
+	if code != exitError || stdout != "" || strings.Count(stderr, "\n") != 1 || !strings.HasPrefix(stderr, "shuntman: ") {
+		t.Fatalf("exit %d, stdout %q, stderr %q, want one \"shuntman: …\" line", code, stdout, stderr)
 	}
 }
 
@@ -283,8 +283,8 @@ func TestStatusJSONRefusesAnythingButJSON(t *testing.T) {
 			return http.StatusOK, []byte(body), nil
 		}}
 		code, stdout, stderr := do(t, svc, "status", "--json")
-		if code != exitError || stdout != "" || strings.Count(stderr, "\n") != 1 || !strings.HasPrefix(stderr, "pool: ") {
-			t.Errorf("body %q: exit %d, stdout %q, stderr %q, want one \"pool: …\" line", body, code, stdout, stderr)
+		if code != exitError || stdout != "" || strings.Count(stderr, "\n") != 1 || !strings.HasPrefix(stderr, "shuntman: ") {
+			t.Errorf("body %q: exit %d, stdout %q, stderr %q, want one \"shuntman: …\" line", body, code, stdout, stderr)
 		}
 	}
 }
@@ -297,13 +297,13 @@ func TestStatusRefusesJSONThatIsNotTheSnapshot(t *testing.T) {
 			return http.StatusOK, []byte(`{"ok":true}`), nil
 		}}
 		code, stdout, stderr := do(t, svc, args...)
-		if code != exitError || stdout != "" || strings.Count(stderr, "\n") != 1 || !strings.HasPrefix(stderr, "pool: ") {
-			t.Errorf("%v: exit %d, stdout %q, stderr %q, want one \"pool: …\" line", args, code, stdout, stderr)
+		if code != exitError || stdout != "" || strings.Count(stderr, "\n") != 1 || !strings.HasPrefix(stderr, "shuntman: ") {
+			t.Errorf("%v: exit %d, stdout %q, stderr %q, want one \"shuntman: …\" line", args, code, stdout, stderr)
 		}
 	}
 }
 
-// fetchHealth sends the token the pool on that port wrote, so pool status
+// fetchHealth sends the token the pool on that port wrote, so shuntman status
 // gets the full reasons; without one it sends none.
 func TestFetchHealthSendsTheToken(t *testing.T) {
 	home := t.TempDir()

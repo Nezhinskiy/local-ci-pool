@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/github"
+	"github.com/shuntman/shuntman/internal/github"
 )
 
 const goodMarker = `{"image":"example.invalid/ci@sha256:0000000000000000000000000000000000000000000000000000000000000000"}`
@@ -103,7 +103,7 @@ func TestForgetDeletesOwnVariableOnly(t *testing.T) {
 		t.Fatalf("deleted in %v, want the two served repositories only", got)
 	}
 	for _, d := range del.done {
-		if d.name != "CI_POOL_HB_EXAMPLEMAC" {
+		if d.name != "SHUNTMAN_HB_EXAMPLEMAC" {
 			t.Errorf("deleted %q in %s: forget must touch this machine's variable alone", d.name, d.repo)
 		}
 	}

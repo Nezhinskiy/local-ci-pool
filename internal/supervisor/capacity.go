@@ -5,8 +5,8 @@ import (
 	"errors"
 	"time"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/admit"
-	"github.com/Nezhinskiy/local-ci-pool/internal/runner"
+	"github.com/shuntman/shuntman/internal/admit"
+	"github.com/shuntman/shuntman/internal/runner"
 )
 
 // Each project's listener advertises a capacity to GitHub with every message

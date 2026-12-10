@@ -15,7 +15,7 @@ import (
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/runner"
+	"github.com/shuntman/shuntman/internal/runner"
 )
 
 // TestRealHostReachability measures what a job on the pool's network reaches

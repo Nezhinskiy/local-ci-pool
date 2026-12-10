@@ -19,12 +19,12 @@ const testJIT = "eyJzZWNyZXQiOiJqaXQtY29uZmlnIn0="
 
 func testSpec() ContainerSpec {
 	return ContainerSpec{
-		Image:    "local-ci/alpha:0123456789ab",
+		Image:    "shuntman-job/alpha:0123456789ab",
 		User:     "1001",
-		Name:     "local-ci-alpha-1",
+		Name:     "shuntman-alpha-1",
 		Instance: "main",
 		Project:  "alpha",
-		Mount:    mount.Mount{Type: mount.TypeImage, Source: "local-ci-pool/runner:2.338.0", Target: "/opt/local-ci", ReadOnly: true},
+		Mount:    mount.Mount{Type: mount.TypeImage, Source: "shuntman/runner:2.338.0", Target: "/opt/shuntman", ReadOnly: true},
 		JIT:      testJIT,
 		CPUs:     3,
 	}
@@ -40,7 +40,7 @@ func TestStartRunnerContract(t *testing.T) {
 	if id != "id-1" {
 		t.Fatalf("id %q, want the created container's id", id)
 	}
-	if got := d.callLog(); !slices.Equal(got, []string{"network-inspect:local-ci-pool-main", "network-inspect:bridge", "network-create", "create", "attach", "start"}) {
+	if got := d.callLog(); !slices.Equal(got, []string{"network-inspect:shuntman-main", "network-inspect:bridge", "network-create", "create", "attach", "start"}) {
 		t.Fatalf("calls %v, want the network ensured, then create, attach, start", got)
 	}
 	if len(d.creates) != 1 {
@@ -58,7 +58,7 @@ func TestStartRunnerContract(t *testing.T) {
 	if !slices.Equal(c.Env, []string{"HOME=/tmp/home"}) {
 		t.Fatalf("Env %q, want only HOME", c.Env)
 	}
-	if !slices.Equal(c.Entrypoint, []string{"/opt/local-ci/entrypoint.sh"}) {
+	if !slices.Equal(c.Entrypoint, []string{"/opt/shuntman/entrypoint.sh"}) {
 		t.Fatalf("Entrypoint %q", c.Entrypoint)
 	}
 	if len(c.Cmd) != 0 {
@@ -93,7 +93,7 @@ func TestStartRunnerContract(t *testing.T) {
 	}
 	// Every runner of the instance joins its own bridge, where containers
 	// cannot reach each other (L1 of the security review).
-	if hc.NetworkMode != "local-ci-pool-main" {
+	if hc.NetworkMode != "shuntman-main" {
 		t.Fatalf("NetworkMode %q, want the instance's network", hc.NetworkMode)
 	}
 	if hc.PidsLimit == nil || *hc.PidsLimit != 4096 {
@@ -106,7 +106,7 @@ func TestStartRunnerContract(t *testing.T) {
 	if want := []string{"host.docker.internal:127.0.0.1", "gateway.docker.internal:127.0.0.1"}; !slices.Equal(hc.ExtraHosts, want) {
 		t.Fatalf("ExtraHosts %q, want %q", hc.ExtraHosts, want)
 	}
-	if want := map[string]string{"local-ci-pool": "main", "local-ci-pool.runner": s.Name, "local-ci-pool.project": "alpha"}; !maps.Equal(c.Labels, want) {
+	if want := map[string]string{"io.github.shuntman": "main", "io.github.shuntman.runner": s.Name, "io.github.shuntman.project": "alpha"}; !maps.Equal(c.Labels, want) {
 		t.Fatalf("Labels %v, want %v", c.Labels, want)
 	}
 	if want := []string{"HOME=/tmp/home"}; !slices.Equal(c.Env, want) {
@@ -135,8 +135,8 @@ func TestStartRunnerRemovesTheContainerWhenItCannotStart(t *testing.T) {
 		setup func(*fakeDocker)
 		calls []string
 	}{
-		{"attach", func(d *fakeDocker) { d.attachErr = errors.New("attach refused") }, []string{"network-inspect:local-ci-pool-main", "network-inspect:bridge", "network-create", "create", "attach", "remove"}},
-		{"start", func(d *fakeDocker) { d.startErr = errors.New("start refused") }, []string{"network-inspect:local-ci-pool-main", "network-inspect:bridge", "network-create", "create", "attach", "start", "remove"}},
+		{"attach", func(d *fakeDocker) { d.attachErr = errors.New("attach refused") }, []string{"network-inspect:shuntman-main", "network-inspect:bridge", "network-create", "create", "attach", "remove"}},
+		{"start", func(d *fakeDocker) { d.startErr = errors.New("start refused") }, []string{"network-inspect:shuntman-main", "network-inspect:bridge", "network-create", "create", "attach", "start", "remove"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			d := newFakeDocker()
@@ -168,7 +168,7 @@ func TestStartRunnerCreatesTheNetworkOnce(t *testing.T) {
 	if o.Driver != "bridge" || o.Internal || o.Options["com.docker.network.bridge.enable_icc"] != "false" {
 		t.Fatalf("network %+v, want a bridge with outbound traffic and no traffic between containers", o)
 	}
-	if o.Labels["local-ci-pool"] != "main" {
+	if o.Labels["io.github.shuntman"] != "main" {
 		t.Fatalf("network labels %v, want the instance", o.Labels)
 	}
 }
@@ -233,9 +233,9 @@ func TestStartRunnerRefusesAForeignNetwork(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := newFakeDocker()
-			d.networks = map[string]network.Inspect{"local-ci-pool-main": {Network: n}}
+			d.networks = map[string]network.Inspect{"shuntman-main": {Network: n}}
 			_, err := StartRunner(context.Background(), d, testSpec())
-			if err == nil || !strings.Contains(err.Error(), "local-ci-pool-main") {
+			if err == nil || !strings.Contains(err.Error(), "shuntman-main") {
 				t.Fatalf("StartRunner on a %s network: %v", name, err)
 			}
 			if slices.Contains(d.callLog(), "create") {
@@ -328,14 +328,14 @@ func (f *fakeExec) ExecInspect(context.Context, string, client.ExecInspectOption
 // a non-zero exit is an error.
 func TestContainerWakerRunsParkWake(t *testing.T) {
 	f := &fakeExec{}
-	if err := (ContainerWaker{f}).Wake(context.Background(), "local-ci-alpha-1"); err != nil {
+	if err := (ContainerWaker{f}).Wake(context.Background(), "shuntman-alpha-1"); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(f.create.Cmd, []string{"/opt/local-ci/park.sh", "--wake"}) || !slices.Equal(f.create.Env, []string{"HOME=/tmp/home"}) || f.create.AttachStdout || f.create.User != "" {
+	if !slices.Equal(f.create.Cmd, []string{"/opt/shuntman/park.sh", "--wake"}) || !slices.Equal(f.create.Env, []string{"HOME=/tmp/home"}) || f.create.AttachStdout || f.create.User != "" {
 		t.Fatalf("exec %+v", f.create)
 	}
 	f.exit = 1
-	if err := (ContainerWaker{f}).Wake(context.Background(), "local-ci-alpha-1"); err == nil {
+	if err := (ContainerWaker{f}).Wake(context.Background(), "shuntman-alpha-1"); err == nil {
 		t.Fatal("no error for exit 1")
 	}
 }

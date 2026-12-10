@@ -102,10 +102,10 @@ func backend(f Lima, free float64) *Backend {
 }
 
 const (
-	base     = "local-ci-docker-base-main-alpha"
-	building = "local-ci-docker-new-main-alpha"
-	old      = "local-ci-docker-old-main-alpha"
-	job      = "local-ci-docker-job-main-local-ci-0123456789ab"
+	base     = "shuntman-docker-base-main-alpha"
+	building = "shuntman-docker-new-main-alpha"
+	old      = "shuntman-docker-old-main-alpha"
+	job      = "shuntman-docker-job-main-shuntman-0123456789ab"
 )
 
 func build(t *testing.T, f *fakeLima) error {
@@ -127,10 +127,10 @@ func TestBuildBaseBuildsAsideThenSwapsTheOldOneOut(t *testing.T) {
 		"create --tty=false --plain --name=" + building + " --cpus=4 --memory=6 --disk=30 template:docker-rootful",
 		"start --tty=false " + building,
 		"shell " + building + " -- sudo useradd --uid 1001 --create-home --groups docker runner",
-		"shell " + building + ` -- sudo sh -c mkdir -p "$1" && tar -x -C "$1" sh /opt/local-ci`,
-		"shell " + building + ` -- sudo sh -c mkdir -p "$1" && tar -x -C "$1" sh /opt/local-ci-source`,
-		"shell " + building + " -- sudo sh -c " + provisionScript + " sh /opt/local-ci-source ci/vm/provision.sh",
-		"shell " + building + " -- sudo rm -rf /opt/local-ci-source",
+		"shell " + building + ` -- sudo sh -c mkdir -p "$1" && tar -x -C "$1" sh /opt/shuntman`,
+		"shell " + building + ` -- sudo sh -c mkdir -p "$1" && tar -x -C "$1" sh /opt/shuntman-source`,
+		"shell " + building + " -- sudo sh -c " + provisionScript + " sh /opt/shuntman-source ci/vm/provision.sh",
+		"shell " + building + " -- sudo rm -rf /opt/shuntman-source",
 		"shell " + building + " -- sudo docker version --format {{.Server.Version}}",
 		"stop " + building,
 		"list --format json",
@@ -258,7 +258,7 @@ func TestBuildBaseRefusesOnAShortDisk(t *testing.T) {
 func TestLaunchClonesBootsRunsOnStdinThenDeletes(t *testing.T) {
 	f := &fakeLima{}
 	done := make(chan error, 1)
-	if err := backend(f, 50).Launch(context.Background(), "alpha", "local-ci-0123456789ab", "JITCONFIG", false, func(err error) { done <- err }); err != nil {
+	if err := backend(f, 50).Launch(context.Background(), "alpha", "shuntman-0123456789ab", "JITCONFIG", false, func(err error) { done <- err }); err != nil {
 		t.Fatal(err)
 	}
 	if err := wait(t, done); err != nil {
@@ -267,7 +267,7 @@ func TestLaunchClonesBootsRunsOnStdinThenDeletes(t *testing.T) {
 	want := []string{
 		"clone --tty=false " + base + " " + job,
 		"start --tty=false " + job,
-		"shell " + job + " -- sudo -u runner -H /opt/local-ci/entrypoint.sh",
+		"shell " + job + " -- sudo -u runner -H /opt/shuntman/entrypoint.sh",
 		"delete --force " + job,
 	}
 	if got := f.argsList(); strings.Join(got, "\n") != strings.Join(want, "\n") {
@@ -283,7 +283,7 @@ func TestLaunchClonesBootsRunsOnStdinThenDeletes(t *testing.T) {
 func TestDockerClassWakeWritesTheMarker(t *testing.T) {
 	f := &fakeLima{}
 	done := make(chan error, 1)
-	if err := backend(f, 50).Launch(context.Background(), "alpha", "local-ci-0123456789ab", "JIT", true, func(err error) { done <- err }); err != nil {
+	if err := backend(f, 50).Launch(context.Background(), "alpha", "shuntman-0123456789ab", "JIT", true, func(err error) { done <- err }); err != nil {
 		t.Fatal(err)
 	}
 	if err := wait(t, done); err != nil {
@@ -293,14 +293,14 @@ func TestDockerClassWakeWritesTheMarker(t *testing.T) {
 		t.Fatalf("stdin %q, want the JIT, then park", c.stdin)
 	}
 	b := backend(f, 50)
-	if err := b.Wake(context.Background(), "local-ci-0123456789ab"); err != nil {
+	if err := b.Wake(context.Background(), "shuntman-0123456789ab"); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.argsList(); got[len(got)-1] != "shell "+job+" -- sudo -u runner -H /opt/local-ci/park.sh --wake" {
+	if got := f.argsList(); got[len(got)-1] != "shell "+job+" -- sudo -u runner -H /opt/shuntman/park.sh --wake" {
 		t.Fatalf("calls %v", got)
 	}
 	f.fail = map[string]error{"shell": errors.New("secret VM output")}
-	if err := b.Wake(context.Background(), "local-ci-0123456789ab"); err == nil || strings.Contains(err.Error(), "secret") {
+	if err := b.Wake(context.Background(), "shuntman-0123456789ab"); err == nil || strings.Contains(err.Error(), "secret") {
 		t.Fatalf("a failed wake: %v", err)
 	}
 }
@@ -308,7 +308,7 @@ func TestDockerClassWakeWritesTheMarker(t *testing.T) {
 func TestTheRunnersErrorReachesDone(t *testing.T) {
 	f := &fakeLima{fail: map[string]error{"shell " + job: errors.New("runner exited 1")}}
 	done := make(chan error, 1)
-	if err := backend(f, 50).Launch(context.Background(), "alpha", "local-ci-0123456789ab", "JIT", false, func(err error) { done <- err }); err != nil {
+	if err := backend(f, 50).Launch(context.Background(), "alpha", "shuntman-0123456789ab", "JIT", false, func(err error) { done <- err }); err != nil {
 		t.Fatal(err)
 	}
 	if err := wait(t, done); err == nil || !strings.Contains(err.Error(), "runner exited 1") {
@@ -322,7 +322,7 @@ func TestTheRunnersErrorReachesDone(t *testing.T) {
 func TestADeleteErrorReachesDone(t *testing.T) {
 	f := &fakeLima{fail: map[string]error{"delete": errors.New("delete failed")}}
 	done := make(chan error, 1)
-	if err := backend(f, 50).Launch(context.Background(), "alpha", "local-ci-0123456789ab", "JIT", false, func(err error) { done <- err }); err != nil {
+	if err := backend(f, 50).Launch(context.Background(), "alpha", "shuntman-0123456789ab", "JIT", false, func(err error) { done <- err }); err != nil {
 		t.Fatal(err)
 	}
 	if err := wait(t, done); err == nil || !strings.Contains(err.Error(), "delete failed") {
@@ -336,7 +336,7 @@ func TestTheJITNeverReachesAnArgumentAnErrorOrALog(t *testing.T) {
 	b := backend(f, 50)
 	b.Log = slog.New(slog.NewTextHandler(&logs, nil))
 	done := make(chan error, 1)
-	if err := b.Launch(context.Background(), "alpha", "local-ci-0123456789ab", "SECRET-JIT", false, func(err error) { done <- err }); err != nil {
+	if err := b.Launch(context.Background(), "alpha", "shuntman-0123456789ab", "SECRET-JIT", false, func(err error) { done <- err }); err != nil {
 		t.Fatal(err)
 	}
 	err := wait(t, done)
@@ -356,7 +356,7 @@ func TestTheJobOutlivesTheLaunchContextButNotItsDeadline(t *testing.T) {
 	b.JobTimeout = 200 * time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	if err := b.Launch(ctx, "alpha", "local-ci-0123456789ab", "JIT", false, func(err error) { done <- err }); err != nil {
+	if err := b.Launch(ctx, "alpha", "shuntman-0123456789ab", "JIT", false, func(err error) { done <- err }); err != nil {
 		t.Fatal(err)
 	}
 	cancel() // the scaler's launch context ends: the job must go on
@@ -392,7 +392,7 @@ func TestAFailedCloneOrBootDeletesTheClone(t *testing.T) {
 		if err := backend(f, 50).Launch(context.Background(), "alpha", "r", "JIT", false, func(error) { t.Error("done called") }); err == nil {
 			t.Fatalf("%s: a failure must fail the launch", step)
 		}
-		if got := f.argsList(); got[len(got)-1] != "delete --force local-ci-docker-job-main-r" {
+		if got := f.argsList(); got[len(got)-1] != "delete --force shuntman-docker-job-main-r" {
 			t.Fatalf("%s: the clone was not deleted: %v", step, got)
 		}
 	}
@@ -409,7 +409,7 @@ func TestLaunchRefusesAJITThatIsNotOneLine(t *testing.T) {
 
 func TestRemoveDeletesTheClone(t *testing.T) {
 	f := &fakeLima{}
-	if err := backend(f, 50).Remove(context.Background(), "local-ci-0123456789ab"); err != nil {
+	if err := backend(f, 50).Remove(context.Background(), "shuntman-0123456789ab"); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.argsList(); len(got) != 1 || got[0] != "delete --force "+job {
@@ -418,19 +418,19 @@ func TestRemoveDeletesTheClone(t *testing.T) {
 }
 
 func TestSweepKeepsToItsInstanceAndResolvesAnInterruptedSwap(t *testing.T) {
-	f := &fakeLima{list: `{"name":"local-ci-docker-base-main-alpha"}
-{"name":"local-ci-docker-job-main-local-ci-aa"}
-{"name":"local-ci-docker-job-probe-x-local-ci-bb"}
-{"name":"local-ci-docker-new-main-beta"}
-{"name":"local-ci-docker-old-main-alpha"}
-{"name":"local-ci-docker-old-main-gamma"}
+	f := &fakeLima{list: `{"name":"shuntman-docker-base-main-alpha"}
+{"name":"shuntman-docker-job-main-shuntman-aa"}
+{"name":"shuntman-docker-job-probe-x-shuntman-bb"}
+{"name":"shuntman-docker-new-main-beta"}
+{"name":"shuntman-docker-old-main-alpha"}
+{"name":"shuntman-docker-old-main-gamma"}
 {"name":"default"}
 `}
 	deleted, err := backend(f, 50).Sweep(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]bool{"local-ci-docker-job-main-local-ci-aa": true, "local-ci-docker-new-main-beta": true, "local-ci-docker-old-main-alpha": true}
+	want := map[string]bool{"shuntman-docker-job-main-shuntman-aa": true, "shuntman-docker-new-main-beta": true, "shuntman-docker-old-main-alpha": true}
 	if len(deleted) != len(want) {
 		t.Fatalf("deleted %v", deleted)
 	}
@@ -439,17 +439,17 @@ func TestSweepKeepsToItsInstanceAndResolvesAnInterruptedSwap(t *testing.T) {
 			t.Fatalf("deleted %q", d)
 		}
 	}
-	if _, ok := f.find("rename local-ci-docker-old-main-gamma local-ci-docker-base-main-gamma"); !ok {
+	if _, ok := f.find("rename shuntman-docker-old-main-gamma shuntman-docker-base-main-gamma"); !ok {
 		t.Fatalf("an old base with no base in place must be put back: %v", f.argsList())
 	}
-	if _, ok := f.find("protect local-ci-docker-base-main-gamma"); !ok {
+	if _, ok := f.find("protect shuntman-docker-base-main-gamma"); !ok {
 		t.Fatalf("a base put back must be protected: %v", f.argsList())
 	}
-	if _, ok := f.find("protect local-ci-docker-base-main-alpha"); !ok {
+	if _, ok := f.find("protect shuntman-docker-base-main-alpha"); !ok {
 		t.Fatalf("every base of the instance is protected again: %v", f.argsList())
 	}
 	for _, c := range f.argsList() {
-		if strings.Contains(c, "probe-x") || strings.Contains(c, "default") || c == "delete --force local-ci-docker-base-main-alpha" {
+		if strings.Contains(c, "probe-x") || strings.Contains(c, "default") || c == "delete --force shuntman-docker-base-main-alpha" {
 			t.Fatalf("swept outside this instance's leftovers: %q", c)
 		}
 	}
@@ -474,14 +474,14 @@ func TestHomeFollowsLimaHome(t *testing.T) {
 }
 
 func TestSweepReportsACloneItCannotDelete(t *testing.T) {
-	f := &fakeLima{list: `{"name":"local-ci-docker-job-main-local-ci-aa"}
-{"name":"local-ci-docker-job-main-local-ci-bb"}
-`, fail: map[string]error{"delete --force local-ci-docker-job-main-local-ci-aa": errors.New("boom")}}
+	f := &fakeLima{list: `{"name":"shuntman-docker-job-main-shuntman-aa"}
+{"name":"shuntman-docker-job-main-shuntman-bb"}
+`, fail: map[string]error{"delete --force shuntman-docker-job-main-shuntman-aa": errors.New("boom")}}
 	deleted, err := backend(f, 50).Sweep(context.Background())
-	if !errors.Is(err, ErrDeleteFailed) || !strings.Contains(err.Error(), "local-ci-aa") {
+	if !errors.Is(err, ErrDeleteFailed) || !strings.Contains(err.Error(), "shuntman-aa") {
 		t.Fatalf("err %v, want ErrDeleteFailed naming the clone", err)
 	}
-	if len(deleted) != 1 || deleted[0] != "local-ci-docker-job-main-local-ci-bb" {
+	if len(deleted) != 1 || deleted[0] != "shuntman-docker-job-main-shuntman-bb" {
 		t.Fatalf("deleted %v, want the other clone still deleted", deleted)
 	}
 }
@@ -572,7 +572,7 @@ func TestCleanupAfterACancelRunsOnALiveContext(t *testing.T) {
 	if err := backend(cancelAfter{f2, "clone", cancel2}, 50).Launch(ctx2, "alpha", "r", "JIT", false, func(error) {}); err == nil {
 		t.Fatal("a launch cancelled after its clone must fail")
 	}
-	if c, _ := f2.find("delete --force local-ci-docker-job-main-r"); c.args == "" || c.ctxErr != nil {
+	if c, _ := f2.find("delete --force shuntman-docker-job-main-r"); c.args == "" || c.ctxErr != nil {
 		t.Fatalf("the clone was not deleted on a live context: %+v", c)
 	}
 }
@@ -618,7 +618,7 @@ func TestTheJobsOutputIsBounded(t *testing.T) {
 func TestAnUndeletableCloneIsErrDeleteFailed(t *testing.T) {
 	f := &fakeLima{fail: map[string]error{"delete": errors.New("delete hung")}}
 	done := make(chan error, 1)
-	if err := backend(f, 50).Launch(context.Background(), "alpha", "local-ci-0123456789ab", "JIT", false, func(err error) { done <- err }); err != nil {
+	if err := backend(f, 50).Launch(context.Background(), "alpha", "shuntman-0123456789ab", "JIT", false, func(err error) { done <- err }); err != nil {
 		t.Fatal(err)
 	}
 	if err := wait(t, done); !errors.Is(err, ErrDeleteFailed) {
@@ -634,7 +634,7 @@ func TestAnUndeletableCloneIsErrDeleteFailed(t *testing.T) {
 }
 
 func TestHasBase(t *testing.T) {
-	for list, want := range map[string]bool{`{"name":"` + base + `"}`: true, `{"name":"local-ci-docker-base-main-beta"}`: false, "": false} {
+	for list, want := range map[string]bool{`{"name":"` + base + `"}`: true, `{"name":"shuntman-docker-base-main-beta"}`: false, "": false} {
 		if got, err := backend(&fakeLima{list: list}, 50).HasBase(context.Background(), "alpha"); err != nil || got != want {
 			t.Fatalf("list %q: %v, %v; want %v", list, got, err, want)
 		}

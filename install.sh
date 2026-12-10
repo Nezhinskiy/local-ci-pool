@@ -16,21 +16,21 @@ set -euo pipefail
 # sysctl lives in /usr/sbin, which a plain user PATH may lack.
 PATH="$PATH:/usr/sbin:/sbin"
 
-REPO="Nezhinskiy/local-ci-pool"
-LABEL="com.local-ci-pool.pool"
+REPO="shuntman/shuntman"
+LABEL="io.github.shuntman"
 
-SUPPORT_DIR="$HOME/Library/Application Support/local-ci-pool"
+SUPPORT_DIR="$HOME/Library/Application Support/shuntman"
 BIN_DIR="$SUPPORT_DIR/bin"
-BIN="$BIN_DIR/pool"
+BIN="$BIN_DIR/shuntman"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
-LOG_DIR="$HOME/Library/Logs/local-ci-pool"
+LOG_DIR="$HOME/Library/Logs/shuntman"
 # The settings file the installed pool reads. The pool does not inherit
 # your shell's environment (its agent sets PATH only), so a shell's
 # XDG_CONFIG_HOME does not reach it, and it resolves ~/.config, or the macOS
 # fallback beside bin/ when only that file exists. This script assumes that no
 # XDG_CONFIG_HOME was set for launchd itself with launchctl setenv, which would
 # reach the pool (launchctl getenv XDG_CONFIG_HOME prints such a value).
-SETTINGS_XDG="$HOME/.config/local-ci-pool/config.toml"
+SETTINGS_XDG="$HOME/.config/shuntman/config.toml"
 SETTINGS_MAC="$SUPPORT_DIR/config.toml"
 DOMAIN="gui/$(id -u)"
 OS="$(uname -s)"
@@ -47,7 +47,7 @@ ROOT="${LOCAL_CI_INSTALL_ROOT:-}"
 # pool then. The knobs below exist so that the tests do not wait for real.
 WAIT_LIMIT="${LOCAL_CI_INSTALL_WAIT_LIMIT:-2760}"
 # STOP_MINUTES is the longest stop of the pool, its drain plus the work after
-# it (stop_seconds in "pool print-defaults"), rounded up; messages only.
+# it (stop_seconds in "shuntman print-defaults"), rounded up; messages only.
 STOP_MINUTES=43
 WAIT_POLL="${LOCAL_CI_INSTALL_POLL:-2}"
 WAIT_PROGRESS="${LOCAL_CI_INSTALL_PROGRESS:-60}"
@@ -82,11 +82,11 @@ ROOT_REFUSAL="do not run this as root: the pool is a per-user launchd agent (gui
 case "$OS" in
   Darwin) ;;
   Linux)
-    SUPPORT_DIR="$HOME/.local/share/local-ci-pool"
+    SUPPORT_DIR="$HOME/.local/share/shuntman"
     BIN_DIR="$SUPPORT_DIR/bin"
-    BIN="$BIN_DIR/pool"
+    BIN="$BIN_DIR/shuntman"
     SETTINGS_MAC=""
-    SERVICE="local-ci-pool"
+    SERVICE="shuntman"
     UNIT="$ROOT/etc/systemd/system/$SERVICE.service"
     ME="$(id -un)"
     RESERVE_GIB=8
@@ -112,7 +112,7 @@ usage: install.sh [--version vX.Y.Z] [--dry-run] [--replace-other-user]
   --uninstall           stop the pool (sudo systemctl stop, which waits until it
                         has finished its jobs and exited, up to 45 minutes),
                         disable and remove its systemd unit, delete this
-                        machine's heartbeat variables (pool forget), then
+                        machine's heartbeat variables (shuntman forget), then
                         remove the binary
 
 The pool runs as a systemd system unit with User= set to you, so installing,
@@ -132,7 +132,7 @@ usage: install.sh [--version vX.Y.Z] [--dry-run]
   --uninstall       stop the pool (SIGTERM, then wait until it has finished
                     its jobs and exited, up to 46 minutes), unload it from
                     launchd, then delete this Mac's heartbeat variables
-                    (pool forget), then remove the agent and the binary
+                    (shuntman forget), then remove the agent and the binary
 
 An upgrade stops the running pool the same way before it replaces anything.
 The installer sends the signal itself because launchd gives an agent at most
@@ -160,9 +160,9 @@ cleanup() {
   fi
   rm -f "$BIN.new" "$PLIST.new"
   if [ "$rc" -ne 0 ] && [ "$STOPPED" = 1 ] && [ "$OS" = Linux ]; then
-    warn "local-ci-pool: systemd goes on draining the old pool, nothing restarts it, and the new one is not installed; rerun install.sh (CI falls back to hosted runners meanwhile)"
+    warn "shuntman: systemd goes on draining the old pool, nothing restarts it, and the new one is not installed; rerun install.sh (CI falls back to hosted runners meanwhile)"
   elif [ "$rc" -ne 0 ] && [ "$STOPPED" = 1 ]; then
-    warn "local-ci-pool: the old pool is stopped and the new one is not running; rerun install.sh (CI falls back to hosted runners meanwhile)"
+    warn "shuntman: the old pool is stopped and the new one is not running; rerun install.sh (CI falls back to hosted runners meanwhile)"
   fi
 }
 trap cleanup EXIT
@@ -347,7 +347,7 @@ check_prerequisites() {
   if [ "$SLOTS" -lt 1 ]; then
     die "Docker has $((mem / (1 << 30))) GiB of memory and $cpus CPUs, which is too little for one runner slot $SLOT_NEED"
   fi
-  say "machine: $MACHINE ($SLOTS slots; heartbeat variable CI_POOL_HB_$(printf '%s' "$MACHINE" | tr '[:lower:]' '[:upper:]'))"
+  say "machine: $MACHINE ($SLOTS slots; heartbeat variable SHUNTMAN_HB_$(printf '%s' "$MACHINE" | tr '[:lower:]' '[:upper:]'))"
 
   if [ "$OS" = Linux ]; then
     case "$(uname -m)" in
@@ -409,7 +409,7 @@ fetch() {
 
   mkdir "$TMP/x"
   tar -xzf "$archive" -C "$TMP/x"
-  [ -f "$TMP/x/pool" ] || die "the archive has no pool binary"
+  [ -f "$TMP/x/shuntman" ] || die "the archive has no pool binary"
   if [ "$OS" = Linux ]; then
     [ -f "$TMP/x/systemd/$SERVICE.service.tmpl" ] || die "the archive has no systemd template"
     # Read now, before the drain: render_unit works from this copy (see there).
@@ -417,9 +417,9 @@ fetch() {
   else
     [ -f "$TMP/x/launchd/$LABEL.plist.tmpl" ] || die "the archive has no launchd template"
   fi
-  chmod 0755 "$TMP/x/pool"
+  chmod 0755 "$TMP/x/shuntman"
   local release
-  release="$("$TMP/x/pool" version)"
+  release="$("$TMP/x/shuntman" version)"
   NEW_VERSION="${release%% *}"
   [ -n "$NEW_VERSION" ] || die "the downloaded pool does not report its version"
   say "release: $release"
@@ -429,7 +429,7 @@ fetch() {
 # that everything that can fail does so before the running pool is touched.
 stage_binary() {
   mkdir -p "$BIN_DIR"
-  install -m 0755 "$TMP/x/pool" "$BIN.new"
+  install -m 0755 "$TMP/x/shuntman" "$BIN.new"
 }
 
 # commit_staged is the only step between the unload and the load: two renames.
@@ -514,7 +514,7 @@ launchd_let_go() {
 # The pool restores the default action of SIGTERM after the first one, so a
 # second SIGTERM would kill it mid-drain.
 already_stopping() {
-  [ -f "$LOG_DIR/pool.log" ] || return 1
+  [ -f "$LOG_DIR/shuntman.log" ] || return 1
   awk -v pid="$1" '
     index($0, "msg=\"pool starting\"") {
       ours = ($0 !~ / pid=[0-9]/) || ($0 ~ (" pid=" pid "( |$)"))
@@ -523,7 +523,7 @@ already_stopping() {
     }
     index($0, "msg=\"stopping: draining every project\"") { stopping = 1 }
     END { exit !(ours && stopping) }
-  ' "$LOG_DIR/pool.log"
+  ' "$LOG_DIR/shuntman.log"
 }
 
 # stop_pool sends the running pool SIGTERM, unless it is already draining, and
@@ -569,7 +569,7 @@ stop_pool() {
     waited=$((SECONDS - began))
     if [ "$waited" -ge "$WAIT_LIMIT" ]; then
       STOPPED=0 # the pool is still running, so the "stopped" line would be false
-      die "the pool (pid $pid) is still finishing its jobs ${waited}s after it was asked to stop. Nothing was replaced or removed. It exits once its drain ends, and launchd does not restart it then (workflows fall back to hosted runners). Do not signal it again or unload it with launchctl bootout: either kills it before its jobs finish. Run this script again after it has exited ('drained' in $LOG_DIR/pool.log)"
+      die "the pool (pid $pid) is still finishing its jobs ${waited}s after it was asked to stop. Nothing was replaced or removed. It exits once its drain ends, and launchd does not restart it then (workflows fall back to hosted runners). Do not signal it again or unload it with launchctl bootout: either kills it before its jobs finish. Run this script again after it has exited ('drained' in $LOG_DIR/shuntman.log)"
     fi
     if [ "$waited" -ge "$next" ]; then
       say "still waiting for the pool to finish its jobs and exit (${waited}s)"
@@ -602,7 +602,7 @@ wait_gone() {
     waited=$((SECONDS - began))
     if [ "$waited" -ge "$WAIT_LIMIT" ]; then
       STOPPED=0 # the message below says what is running
-      die "launchd still has $DOMAIN/$LABEL ${waited}s after the bootout. No installed file was changed, and the pool it ran was asked to stop, so nothing serves this Mac (workflows fall back to hosted runners). Check 'launchctl print $DOMAIN/$LABEL' and $LOG_DIR/pool.log, then run this script again"
+      die "launchd still has $DOMAIN/$LABEL ${waited}s after the bootout. No installed file was changed, and the pool it ran was asked to stop, so nothing serves this Mac (workflows fall back to hosted runners). Check 'launchctl print $DOMAIN/$LABEL' and $LOG_DIR/shuntman.log, then run this script again"
     fi
     if [ "$waited" -ge "$next" ]; then
       say "still waiting for launchd to unload the agent (${waited}s)"
@@ -628,7 +628,7 @@ wait_port_free() {
     waited=$((SECONDS - began))
     if [ "$waited" -ge "$WAIT_LIMIT" ]; then
       STOPPED=0 # a process still holds the address, so the "stopped" line would be false
-      die "something still answers on $addr ${waited}s after launchd let go of the pool: the old pool may still be finishing its jobs. No installed file was changed, but nothing restarts the pool once it exits. Check 'lsof -iTCP@$addr -sTCP:LISTEN' and $LOG_DIR/pool.log, then run this script again"
+      die "something still answers on $addr ${waited}s after launchd let go of the pool: the old pool may still be finishing its jobs. No installed file was changed, but nothing restarts the pool once it exits. Check 'lsof -iTCP@$addr -sTCP:LISTEN' and $LOG_DIR/shuntman.log, then run this script again"
     fi
     if [ "$waited" -ge "$next" ]; then
       say "still waiting for the old pool to release $addr (${waited}s)"
@@ -663,8 +663,8 @@ health_addr() {
 # log_size prints the size of the pool's log, so that what the new pool
 # writes can be told from what earlier runs wrote.
 log_size() {
-  if [ -f "$LOG_DIR/pool.log" ]; then
-    wc -c < "$LOG_DIR/pool.log" | tr -d ' '
+  if [ -f "$LOG_DIR/shuntman.log" ]; then
+    wc -c < "$LOG_DIR/shuntman.log" | tr -d ' '
   else
     printf '0'
   fi
@@ -678,8 +678,8 @@ terminal_since() {
     log_since "$1" | grep -m 1 'msg="terminal: ' || true
     return 0
   fi
-  [ -f "$LOG_DIR/pool.log" ] || return 0
-  tail -c +"$(($1 + 1))" "$LOG_DIR/pool.log" | grep -m 1 'msg="terminal: ' || true
+  [ -f "$LOG_DIR/shuntman.log" ] || return 0
+  tail -c +"$(($1 + 1))" "$LOG_DIR/shuntman.log" | grep -m 1 'msg="terminal: ' || true
 }
 
 # wait_new_pool waits until /healthz reports the version just installed, with
@@ -689,7 +689,7 @@ terminal_since() {
 # so and restarts the agent once with launchctl kickstart -k. A first start
 # downloads the runner and builds images, so a slow answer is not a failure.
 wait_new_pool() {
-  local addr="$1" want="$2" mark="$3" kicked=0 body got code problem logs="$LOG_DIR/pool.log" kick="launchctl kickstart -k $DOMAIN/$LABEL" what=agent
+  local addr="$1" want="$2" mark="$3" kicked=0 body got code problem logs="$LOG_DIR/shuntman.log" kick="launchctl kickstart -k $DOMAIN/$LABEL" what=agent
   if [ "$OS" = Linux ]; then
     logs="journalctl -u $SERVICE"
     kick="sudo systemctl restart $SERVICE"
@@ -763,8 +763,8 @@ warn_foreign_xdg() {
   esac
   xdg="${xdg%/}"
   [ "$xdg" != "$HOME/.config" ] || return 0
-  if [ -e "$xdg/local-ci-pool/config.toml" ]; then
-    warn "XDG_CONFIG_HOME is set in this shell, but the installed pool does not inherit the shell's environment: the installed pool reads its settings from $SETTINGS_XDG, not $xdg/local-ci-pool/config.toml"
+  if [ -e "$xdg/shuntman/config.toml" ]; then
+    warn "XDG_CONFIG_HOME is set in this shell, but the installed pool does not inherit the shell's environment: the installed pool reads its settings from $SETTINGS_XDG, not $xdg/shuntman/config.toml"
   fi
 }
 
@@ -773,7 +773,7 @@ install_pool() {
   warn_foreign_xdg
   fetch
   local addr
-  addr="$(health_addr "$TMP/x/pool")"
+  addr="$(health_addr "$TMP/x/shuntman")"
   # Everything that can fail without touching the running pool comes first:
   # the new binary and the checked plist are staged beside the old files. After
   # the unload only two renames and the load remain.
@@ -960,13 +960,13 @@ uninstall_pool() {
     check_unit_owner
     act "stop the pool, if it runs: sudo systemctl stop --no-block $SERVICE, then wait until systemctl is-active $SERVICE no longer says deactivating (it finishes its jobs first, up to $STOP_MINUTES minutes; gives up after $WAIT_LIMIT s and changes nothing)" unit_stop
     act "disable and remove the unit: sudo systemctl disable $SERVICE, sudo rm -f $UNIT, sudo systemctl daemon-reload" remove_unit
-    uninstall_tail "this machine's" "$BIN" "the cache in $HOME/.cache/local-ci-pool and the pool's lines in the journal"
+    uninstall_tail "this machine's" "$BIN" "the cache in $HOME/.cache/shuntman and the pool's lines in the journal"
     return
   fi
   act "stop the pool, if it runs: kill -TERM <the pid launchctl print reports>, then wait until it has exited (it finishes its jobs first, up to $STOP_MINUTES minutes; gives up after $WAIT_LIMIT s and changes nothing)" stop_pool
   act "unload the agent: launchctl bootout $DOMAIN/$LABEL" bootout_agent
   act "wait until launchd no longer lists it (gives up after $WAIT_LIMIT s)" wait_gone
-  uninstall_tail "this Mac's" "$PLIST and $BIN" "logs in $LOG_DIR and the cache in $HOME/Library/Caches/local-ci-pool"
+  uninstall_tail "this Mac's" "$PLIST and $BIN" "logs in $LOG_DIR and the cache in $HOME/Library/Caches/shuntman"
 }
 
 # uninstall_tail WHOSE REMOVED KEPT forgets the heartbeats while the binary is

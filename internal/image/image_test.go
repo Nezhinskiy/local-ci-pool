@@ -23,8 +23,8 @@ import (
 	"github.com/moby/moby/client"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/discovery"
-	"github.com/Nezhinskiy/local-ci-pool/internal/runnermount"
+	"github.com/shuntman/shuntman/internal/discovery"
+	"github.com/shuntman/shuntman/internal/runnermount"
 )
 
 const digest = "sha256:eff16c30e6f3f4af0a03fa4b706120d5e9b0891c344a27d64559aff5900a4a27"
@@ -323,7 +323,7 @@ func (f *fakeMirror) Archive(_ context.Context, dir, commit string, inputs []str
 
 // alphaTag is the tag of dockerfileProject when the inputs digest is
 // 0123456789ab: it covers the Dockerfile path as well.
-var alphaTag = "local-ci/alpha:" + TagDigest("0123456789ab", "ci/runner/Dockerfile")
+var alphaTag = "shuntman-job/alpha:" + TagDigest("0123456789ab", "ci/runner/Dockerfile")
 
 func dockerfileProject() discovery.Project {
 	return discovery.Project{
@@ -389,13 +389,13 @@ func TestDockerfileFormReportsFailures(t *testing.T) {
 
 var runnerMount = runnermount.Mount{
 	Version: "2.338.0",
-	Spec:    mount.Mount{Type: mount.TypeImage, Source: "local-ci/runner:2.338.0", Target: "/opt/local-ci", ReadOnly: true},
+	Spec:    mount.Mount{Type: mount.TypeImage, Source: "shuntman/runner:2.338.0", Target: "/opt/shuntman", ReadOnly: true},
 }
 
 func TestPreflightRunsTheEntrypointInThePreflightMode(t *testing.T) {
 	d := &fakeDocker{
 		images: map[string]dockerimage.InspectResponse{"img": withUser("")},
-		logs:   frames(t, "local-ci: uid 1001 gid 1001 groups 1001\n2.338.0\n", ""),
+		logs:   frames(t, "shuntman: uid 1001 gid 1001 groups 1001\n2.338.0\n", ""),
 	}
 	user, version, err := PreflightVersion(context.Background(), d, "img", runnerMount)
 	if err != nil || version != "2.338.0" || user != "1001:1001" {
@@ -406,7 +406,7 @@ func TestPreflightRunsTheEntrypointInThePreflightMode(t *testing.T) {
 	}
 
 	c, h := d.createdCfg, d.createdHost
-	if strings.Join(c.Entrypoint, " ") != "/opt/local-ci/entrypoint.sh" || strings.Join(c.Cmd, " ") != "--preflight" {
+	if strings.Join(c.Entrypoint, " ") != "/opt/shuntman/entrypoint.sh" || strings.Join(c.Cmd, " ") != "--preflight" {
 		t.Errorf("entrypoint %v cmd %v: the entrypoint must be set as Entrypoint, not only Cmd", c.Entrypoint, c.Cmd)
 	}
 	if c.User != "1001:1001" {
@@ -428,7 +428,7 @@ func TestPreflightRunsTheEntrypointInThePreflightMode(t *testing.T) {
 }
 
 func TestPreflightKeepsAnImageUser(t *testing.T) {
-	d := &fakeDocker{images: map[string]dockerimage.InspectResponse{"img": withUser("pwuser")}, logs: frames(t, "local-ci: uid 1001 gid 1001 groups 1001\n2.338.0\n", "")}
+	d := &fakeDocker{images: map[string]dockerimage.InspectResponse{"img": withUser("pwuser")}, logs: frames(t, "shuntman: uid 1001 gid 1001 groups 1001\n2.338.0\n", "")}
 	user, err := Preflight(context.Background(), d, "img", runnerMount)
 	if err != nil {
 		t.Fatal(err)
@@ -446,14 +446,14 @@ func TestPreflightReportsFailureTail(t *testing.T) {
 	d := &fakeDocker{
 		images: map[string]dockerimage.InspectResponse{"img": withUser("")},
 		exit:   134,
-		logs:   frames(t, out.String(), "local-ci: image has no CA bundle\n"),
+		logs:   frames(t, out.String(), "shuntman: image has no CA bundle\n"),
 	}
 	_, err := Preflight(context.Background(), d, "img", runnerMount)
 	if err == nil {
 		t.Fatal("a non-zero exit must be an error")
 	}
 	msg := err.Error()
-	if !strings.Contains(msg, "exit 134") || !strings.Contains(msg, "local-ci: image has no CA bundle") || !strings.Contains(msg, "output line 30") {
+	if !strings.Contains(msg, "exit 134") || !strings.Contains(msg, "shuntman: image has no CA bundle") || !strings.Contains(msg, "output line 30") {
 		t.Errorf("the error lacks the status or the end of the output:\n%s", msg)
 	}
 	if strings.Contains(msg, "output line 10") {
@@ -502,7 +502,7 @@ func TestPreflightRequiresAVersion(t *testing.T) {
 }
 
 func TestPreflightReadsTheVersionFromEitherStream(t *testing.T) {
-	d := &fakeDocker{images: map[string]dockerimage.InspectResponse{"img": withUser("")}, logs: frames(t, "local-ci: uid 1001 gid 1001 groups 1001\n", "2.338.0\n")}
+	d := &fakeDocker{images: map[string]dockerimage.InspectResponse{"img": withUser("")}, logs: frames(t, "shuntman: uid 1001 gid 1001 groups 1001\n", "2.338.0\n")}
 	if _, v, err := PreflightVersion(context.Background(), d, "img", runnerMount); err != nil || v != "2.338.0" {
 		t.Fatalf("version = %q, %v", v, err)
 	}
@@ -515,8 +515,8 @@ func TestPreflightRunsAsDefaultUserWhenTheImageUserIsRoot(t *testing.T) {
 	d := &fakeDocker{
 		images: map[string]dockerimage.InspectResponse{"img": withUser("toor")},
 		logsFor: map[string][]byte{
-			"toor":      frames(t, "local-ci: uid 0 gid 0 groups 0\n2.338.0\n", ""),
-			"1001:1001": frames(t, "local-ci: uid 1001 gid 1001 groups 1001\n2.338.0\n", ""),
+			"toor":      frames(t, "shuntman: uid 0 gid 0 groups 0\n2.338.0\n", ""),
+			"1001:1001": frames(t, "shuntman: uid 1001 gid 1001 groups 1001\n2.338.0\n", ""),
 		},
 	}
 	user, version, err := PreflightVersion(context.Background(), d, "img", runnerMount)
@@ -537,8 +537,8 @@ func TestPreflightRunsWithDefaultGroupWhenTheGroupIsRoot(t *testing.T) {
 	d := &fakeDocker{
 		images: map[string]dockerimage.InspectResponse{"img": withUser("runner")},
 		logsFor: map[string][]byte{
-			"runner":      frames(t, "local-ci: uid 1500 gid 0 groups 0\n2.338.0\n", ""),
-			"runner:1001": frames(t, "local-ci: uid 1500 gid 1001 groups 1001\n2.338.0\n", ""),
+			"runner":      frames(t, "shuntman: uid 1500 gid 0 groups 0\n2.338.0\n", ""),
+			"runner:1001": frames(t, "shuntman: uid 1500 gid 1001 groups 1001\n2.338.0\n", ""),
 		},
 	}
 	user, _, err := PreflightVersion(context.Background(), d, "img", runnerMount)
@@ -557,8 +557,8 @@ func TestPreflightRunsWithDefaultGroupWhenASupplementaryGroupIsRoot(t *testing.T
 	d := &fakeDocker{
 		images: map[string]dockerimage.InspectResponse{"img": withUser("runner")},
 		logsFor: map[string][]byte{
-			"runner":      frames(t, "local-ci: uid 1500 gid 1500 groups 0 1500\n2.338.0\n", ""),
-			"runner:1001": frames(t, "local-ci: uid 1500 gid 1001 groups 1001\n2.338.0\n", ""),
+			"runner":      frames(t, "shuntman: uid 1500 gid 1500 groups 0 1500\n2.338.0\n", ""),
+			"runner:1001": frames(t, "shuntman: uid 1500 gid 1001 groups 1001\n2.338.0\n", ""),
 		},
 	}
 	user, _, err := PreflightVersion(context.Background(), d, "img", runnerMount)
@@ -577,17 +577,17 @@ func TestPreflightRefusesRootOrNoUid(t *testing.T) {
 		want string
 	}{
 		// DefaultUser itself reporting uid 0 cannot be fixed by a rerun.
-		"default user as root": {"", frames(t, "local-ci: uid 0 gid 0 groups 0\n2.338.0\n", ""), "runs as root"},
+		"default user as root": {"", frames(t, "shuntman: uid 0 gid 0 groups 0\n2.338.0\n", ""), "runs as root"},
 		// The group stays root even with defaultGroup.
-		"group root after a rerun":         {"pwuser", frames(t, "local-ci: uid 1000 gid 0 groups 0\n2.338.0\n", ""), "group root"},
-		"supplementary root after a rerun": {"pwuser", frames(t, "local-ci: uid 1000 gid 1001 groups 0 1001\n2.338.0\n", ""), "group root"},
+		"group root after a rerun":         {"pwuser", frames(t, "shuntman: uid 1000 gid 0 groups 0\n2.338.0\n", ""), "group root"},
+		"supplementary root after a rerun": {"pwuser", frames(t, "shuntman: uid 1000 gid 1001 groups 0 1001\n2.338.0\n", ""), "group root"},
 		// An entrypoint that reports no groups (this release's second form).
-		"no groups": {"pwuser", frames(t, "local-ci: uid 1000 gid 1000\n2.338.0\n", ""), "printed no uid"},
+		"no groups": {"pwuser", frames(t, "shuntman: uid 1000 gid 1000\n2.338.0\n", ""), "printed no uid"},
 		// An entrypoint that reports no gid (this release's first form).
-		"uid only": {"pwuser", frames(t, "local-ci: uid 1000\n2.338.0\n", ""), "printed no uid"},
+		"uid only": {"pwuser", frames(t, "shuntman: uid 1000\n2.338.0\n", ""), "printed no uid"},
 		// An entrypoint that does not report the uid (an older runner tree).
 		"no uid line": {"pwuser", frames(t, "2.338.0\n", ""), "printed no uid"},
-		"bad uid":     {"pwuser", frames(t, "local-ci: uid x gid 1001 groups 1001\n2.338.0\n", ""), "printed no uid"},
+		"bad uid":     {"pwuser", frames(t, "shuntman: uid x gid 1001 groups 1001\n2.338.0\n", ""), "printed no uid"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := &fakeDocker{images: map[string]dockerimage.InspectResponse{"img": withUser(c.user)}, logs: c.logs}
@@ -635,7 +635,7 @@ func TestDockerfilePathIsPartOfTheTag(t *testing.T) {
 	if again, err := Ensure(context.Background(), d, newMirror(), other); err != nil || again != second || d.builds != 2 {
 		t.Fatalf("repeat = %q, %v, builds %d", again, err, d.builds)
 	}
-	if !strings.HasPrefix(first, "local-ci/alpha:") || len(strings.TrimPrefix(first, "local-ci/alpha:")) != 12 {
+	if !strings.HasPrefix(first, "shuntman-job/alpha:") || len(strings.TrimPrefix(first, "shuntman-job/alpha:")) != 12 {
 		t.Fatalf("tag shape: %s", first)
 	}
 }

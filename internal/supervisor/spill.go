@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/machine"
+	"github.com/shuntman/shuntman/internal/machine"
 )
 
 // The spillover gate. A repository's marker may order the machines
@@ -22,7 +22,7 @@ const spillEvery = 30 * time.Second
 
 // spillKey is the heartbeat key as route/route.sh filters it; the value is
 // machine.ParseValue's.
-var spillKey = regexp.MustCompile(`^CI_POOL_HB_([A-Z0-9]{1,12})$`)
+var spillKey = regexp.MustCompile(`^SHUNTMAN_HB_([A-Z0-9]{1,12})$`)
 
 // held reports whether a machine of architecture selfArch earlier than self in
 // order has a fresh heartbeat with free > 0 at now. Fresh is as route.sh has

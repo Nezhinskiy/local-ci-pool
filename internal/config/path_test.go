@@ -21,8 +21,8 @@ func TestResolveSettingsPathHome(t *testing.T) {
 	}
 
 	got, err := resolveSettingsPath(xdg("/x"), noHome, noUCD, never)
-	if err != nil || got != "/x/local-ci-pool/config.toml" {
-		t.Fatalf("absolute XDG_CONFIG_HOME, no home: %q, %v; want /x/local-ci-pool/config.toml, nil", got, err)
+	if err != nil || got != "/x/shuntman/config.toml" {
+		t.Fatalf("absolute XDG_CONFIG_HOME, no home: %q, %v; want /x/shuntman/config.toml, nil", got, err)
 	}
 	for _, v := range []string{"", "rel"} {
 		if got, err := resolveSettingsPath(xdg(v), noHome, noUCD, never); err == nil {
@@ -31,7 +31,7 @@ func TestResolveSettingsPathHome(t *testing.T) {
 	}
 	home := func() (string, error) { return "/home/alpha", nil }
 	got, err = resolveSettingsPath(xdg(""), home, noUCD, never)
-	if err != nil || got != "/home/alpha/.config/local-ci-pool/config.toml" {
+	if err != nil || got != "/home/alpha/.config/shuntman/config.toml" {
 		t.Fatalf("home, no user config dir: %q, %v", got, err)
 	}
 }
@@ -41,15 +41,15 @@ func TestSettingsPath(t *testing.T) {
 		home = "/home/alpha"
 		ucd  = "/home/alpha/Library/Application Support"
 	)
-	first := home + "/.config/local-ci-pool/config.toml"
-	fallback := ucd + "/local-ci-pool/config.toml"
+	first := home + "/.config/shuntman/config.toml"
+	fallback := ucd + "/shuntman/config.toml"
 	for _, tc := range []struct {
 		name     string
 		xdg      string
 		existing []string
 		want     string
 	}{
-		{name: "absolute XDG_CONFIG_HOME", xdg: "/x", want: "/x/local-ci-pool/config.toml"},
+		{name: "absolute XDG_CONFIG_HOME", xdg: "/x", want: "/x/shuntman/config.toml"},
 		{name: "relative XDG_CONFIG_HOME", xdg: "rel", want: first},
 		{name: "unset", want: first},
 		{name: "only the user config dir file", existing: []string{fallback}, want: fallback},

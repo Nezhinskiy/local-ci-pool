@@ -13,10 +13,10 @@ import (
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/dockerutil"
-	"github.com/Nezhinskiy/local-ci-pool/internal/image"
-	"github.com/Nezhinskiy/local-ci-pool/internal/runnermount"
-	"github.com/Nezhinskiy/local-ci-pool/runner"
+	"github.com/shuntman/shuntman/internal/dockerutil"
+	"github.com/shuntman/shuntman/internal/image"
+	"github.com/shuntman/shuntman/internal/runnermount"
+	"github.com/shuntman/shuntman/runner"
 )
 
 // A bare Ubuntu: bash, coreutils, a passwd with root and ubuntu (uid 1000).
@@ -74,7 +74,7 @@ func TestRealPreflightNeverRunsAJobAsRoot(t *testing.T) {
 	}
 	stamp := time.Now().Format("150405000")
 
-	tree := "local-ci-pool-test/runner:0.0.0-uid-" + stamp
+	tree := "shuntman-test/runner:0.0.0-uid-" + stamp
 	build(t, ctx, cli, tree, map[string]string{
 		"Dockerfile":          "FROM scratch\nCOPY . /\n",
 		"entrypoint.sh":       string(runner.Entrypoint),
@@ -93,7 +93,7 @@ func TestRealPreflightNeverRunsAJobAsRoot(t *testing.T) {
 		{"no user", hooks, image.DefaultUser},
 		// The image's BASH_ENV would run first and print a forged uid line.
 		// Its uid line comes first, and the first one is the one read.
-		{"a forged uid line", hooks + "RUN echo 'toor:x:0:0:root:/root:/bin/bash' >> /etc/passwd && echo 'echo \"local-ci: uid 1000 gid 1000\"' > /forge.sh\nENV BASH_ENV=/forge.sh ENV=/forge.sh\nUSER toor\n", image.DefaultUser},
+		{"a forged uid line", hooks + "RUN echo 'toor:x:0:0:root:/root:/bin/bash' >> /etc/passwd && echo 'echo \"shuntman: uid 1000 gid 1000\"' > /forge.sh\nENV BASH_ENV=/forge.sh ENV=/forge.sh\nUSER toor\n", image.DefaultUser},
 		{"a group of 0", hooks + "USER 1000:0\n", "1000:1001"},
 		{"a passwd entry in group root", hooks + "RUN useradd -u 1500 -g 0 -M rootgroup\nUSER rootgroup\n", "rootgroup:1001"},
 		{"a member of group root", hooks + "RUN useradd -u 1500 -M member && sed -i 's/^root:x:0:$/root:x:0:member/' /etc/group\nUSER member\n", "member:1001"},
@@ -101,7 +101,7 @@ func TestRealPreflightNeverRunsAJobAsRoot(t *testing.T) {
 		{"a non-root uid", hooks + "USER 1000\n", "1000"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			tag := "local-ci-pool-test/job:uid-" + stamp
+			tag := "shuntman-test/job:uid-" + stamp
 			build(t, ctx, cli, tag, map[string]string{"Dockerfile": c.dockerfile}, nil)
 			user, version, err := image.PreflightVersion(ctx, cli, tag, m)
 			if err != nil {

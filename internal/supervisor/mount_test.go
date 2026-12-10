@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/runnermount"
+	"github.com/shuntman/shuntman/internal/runnermount"
 )
 
 // A new runner release that the project's image fails: the project's runners

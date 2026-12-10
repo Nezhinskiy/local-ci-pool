@@ -14,13 +14,13 @@ import (
 	"github.com/actions/scaleset"
 	"github.com/actions/scaleset/listener"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/admit"
-	"github.com/Nezhinskiy/local-ci-pool/internal/discovery"
-	"github.com/Nezhinskiy/local-ci-pool/internal/github"
-	"github.com/Nezhinskiy/local-ci-pool/internal/machine"
-	"github.com/Nezhinskiy/local-ci-pool/internal/runner"
-	"github.com/Nezhinskiy/local-ci-pool/internal/runnermount"
-	"github.com/Nezhinskiy/local-ci-pool/internal/vm"
+	"github.com/shuntman/shuntman/internal/admit"
+	"github.com/shuntman/shuntman/internal/discovery"
+	"github.com/shuntman/shuntman/internal/github"
+	"github.com/shuntman/shuntman/internal/machine"
+	"github.com/shuntman/shuntman/internal/runner"
+	"github.com/shuntman/shuntman/internal/runnermount"
+	"github.com/shuntman/shuntman/internal/vm"
 )
 
 // project serves one repository's class: its image, its scale set, one

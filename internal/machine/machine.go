@@ -282,7 +282,7 @@ func detect(ctx context.Context, host Host, sys sys, info func(ctx context.Conte
 
 // ownerKey keys the hash of /etc/machine-id: machine-id(5) asks that the id
 // is never used as it is, but hashed with a fixed, application-specific key.
-var ownerKey = []byte("local-ci-pool session owner")
+var ownerKey = []byte("shuntman session owner")
 
 // ownerOf is the session owner: on a Mac from the platform UUID (Owner),
 // elsewhere name plus the first 8 hex of HMAC-SHA256(ownerKey, machine id).

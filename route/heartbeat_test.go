@@ -117,7 +117,7 @@ func TestHeartbeatScriptWritesTheValueRouteAccepts(t *testing.T) {
 	}
 	// <free> is 0: the script does not know what is in use, so it never holds
 	// a pool back in machines.
-	want := "variable|set|CI_POOL_HB_M1|--repo|o/r|--body|1000000 2 0 amd64|"
+	want := "variable|set|SHUNTMAN_HB_M1|--repo|o/r|--body|1000000 2 0 amd64|"
 	if w := r.wrote(); len(w) != 1 || w[0] != want {
 		t.Fatalf("gh variable set calls = %q, want exactly [%q]\nall gh calls: %q", w, want, r.argv)
 	}
@@ -152,7 +152,7 @@ func TestHeartbeatScriptServesOrgPrivateRepo(t *testing.T) {
 	// Visibility is asked of the same repository that is then written.
 	want := []string{
 		"api|repos/some-org/app|--jq|.private|",
-		"variable|set|CI_POOL_HB_M1|--repo|some-org/app|--body|1000000 2 0 arm64|",
+		"variable|set|SHUNTMAN_HB_M1|--repo|some-org/app|--body|1000000 2 0 arm64|",
 	}
 	if strings.Join(r.argv, "\n") != strings.Join(want, "\n") {
 		t.Errorf("gh calls = %q, want exactly %q", r.argv, want)

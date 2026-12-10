@@ -13,11 +13,11 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/discovery"
-	"github.com/Nezhinskiy/local-ci-pool/internal/machine"
+	"github.com/shuntman/shuntman/internal/discovery"
+	"github.com/shuntman/shuntman/internal/machine"
 )
 
-// The fleet view, pool status --machines: every machine that publishes a
+// The fleet view, shuntman status --machines: every machine that publishes a
 // heartbeat in a served repository, read from GitHub with this machine's gh
 // login, so it works while the pool here is down.
 //
@@ -29,7 +29,7 @@ import (
 // string printed passes through clean.
 
 // fleetKey is a heartbeat variable's name as route/route.sh filters it.
-var fleetKey = regexp.MustCompile(`\ACI_POOL_HB_([A-Z0-9]{1,12})\z`)
+var fleetKey = regexp.MustCompile(`\ASHUNTMAN_HB_([A-Z0-9]{1,12})\z`)
 
 // A heartbeat is fresh at most maxAge old and at most maxAhead ahead, as
 // route.sh has it.
@@ -183,7 +183,7 @@ func cmdFleet(ctx context.Context, asJSON bool, stdout, stderr io.Writer, svc se
 	fail := func(repo, msg string) {
 		e := fleetError{Repo: clean(repo), Error: clean(msg)}
 		out.Errors = append(out.Errors, e)
-		_, _ = fmt.Fprintf(stderr, "pool: %s: %s\n", e.Repo, e.Error)
+		_, _ = fmt.Fprintf(stderr, "shuntman: %s: %s\n", e.Repo, e.Error)
 	}
 	for _, r := range slices.Sorted(slices.Values(res.Errored)) {
 		fail(r, "discovery could not read its marker or check its visibility; not shown")

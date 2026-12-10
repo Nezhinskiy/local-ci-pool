@@ -8,8 +8,8 @@ import (
 	"github.com/moby/moby/api/types/system"
 	"github.com/moby/moby/client"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/machine"
-	"github.com/Nezhinskiy/local-ci-pool/internal/runner"
+	"github.com/shuntman/shuntman/internal/machine"
+	"github.com/shuntman/shuntman/internal/runner"
 )
 
 // watchdog reads the settings file (readSettings) and pings Docker every

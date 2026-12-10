@@ -10,11 +10,11 @@ import (
 	"github.com/moby/moby/api/types/events"
 	"github.com/moby/moby/client"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/ghauth"
-	"github.com/Nezhinskiy/local-ci-pool/internal/github"
-	"github.com/Nezhinskiy/local-ci-pool/internal/machine"
-	"github.com/Nezhinskiy/local-ci-pool/internal/runner"
-	"github.com/Nezhinskiy/local-ci-pool/internal/runnermount"
+	"github.com/shuntman/shuntman/internal/ghauth"
+	"github.com/shuntman/shuntman/internal/github"
+	"github.com/shuntman/shuntman/internal/machine"
+	"github.com/shuntman/shuntman/internal/runner"
+	"github.com/shuntman/shuntman/internal/runnermount"
 )
 
 // A bare Ubuntu: bash, no CA bundle, no libicu. The runner never gets as far
@@ -52,7 +52,7 @@ func TestRealRunnerExitReachesWatchExits(t *testing.T) {
 	}
 
 	instance := "probe-test-" + time.Now().Format("150405.000")
-	name := "local-ci-probe-" + time.Now().Format("150405000")
+	name := "shuntman-probe-" + time.Now().Format("150405000")
 
 	// The test's own subscription reads the exit code; WatchExits only maps
 	// names.

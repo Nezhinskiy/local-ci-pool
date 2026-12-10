@@ -1,4 +1,4 @@
-package localcipool
+package shuntman
 
 import (
 	"bytes"
@@ -31,7 +31,7 @@ import (
 const stubUID = "501"
 
 const (
-	label        = "com.local-ci-pool.pool"
+	label        = "io.github.shuntman"
 	templateName = label + ".plist.tmpl"
 )
 
@@ -68,10 +68,10 @@ case "$1 $2" in
 	arch=arm64; os=darwin
 	case "$pattern" in *amd64*) arch=amd64 ;; esac
 	case "$pattern" in *linux*) os=linux ;; esac
-	tar -czf "$dir/local-ci-pool_0.1.0_${os}_$arch.tar.gz" -C "$STUB_ARCHIVE_SRC" .
+	tar -czf "$dir/shuntman_0.1.0_${os}_$arch.tar.gz" -C "$STUB_ARCHIVE_SRC" .
 	exit 0 ;;
 "attestation verify")
-	if [ -e "$HOME/Library/Application Support/local-ci-pool" ] || [ -e "$HOME/Library/LaunchAgents/` + label + `.plist" ] || [ -e "$HOME/.local/share/local-ci-pool" ]; then
+	if [ -e "$HOME/Library/Application Support/shuntman" ] || [ -e "$HOME/Library/LaunchAgents/` + label + `.plist" ] || [ -e "$HOME/.local/share/shuntman" ]; then
 		echo "PLACED-BEFORE-VERIFY" >> "$STUB_LOG"
 	fi
 	exit "${STUB_VERIFY_EXIT:-0}" ;;
@@ -89,7 +89,7 @@ esac
 	"launchctl": `#!/bin/sh
 echo "launchctl $*" >> "$STUB_LOG"
 b=gone; p=gone
-[ -e "$HOME/Library/Application Support/local-ci-pool/bin/pool" ] && b=present
+[ -e "$HOME/Library/Application Support/shuntman/bin/shuntman" ] && b=present
 [ -e "$HOME/Library/LaunchAgents/` + label + `.plist" ] && p=present
 case "$1" in
 bootout)
@@ -148,8 +148,8 @@ bootstrap)
 	touch "$STUB_LOG.loaded"
 	rm -f "$STUB_LOG.out"
 	if [ -n "${STUB_LOG_AT_LOAD:-}" ]; then
-		mkdir -p "$HOME/Library/Logs/local-ci-pool"
-		echo "$STUB_LOG_AT_LOAD" >> "$HOME/Library/Logs/local-ci-pool/pool.log"
+		mkdir -p "$HOME/Library/Logs/shuntman"
+		echo "$STUB_LOG_AT_LOAD" >> "$HOME/Library/Logs/shuntman/shuntman.log"
 	fi
 	exit 0 ;;
 kickstart)
@@ -276,7 +276,7 @@ esac
 
 // stubPool is the pool binary inside the stub archive.
 const stubPool = `#!/bin/sh
-echo "pool $*" >> "$STUB_LOG"
+echo "shuntman $*" >> "$STUB_LOG"
 case "$1" in
 version) echo "v0.1.0 abc1234" ;;
 print-defaults) echo "{\"drain_seconds\":2400,\"stop_seconds\":2580,\"health_addr\":\"${STUB_HEALTH_ADDR:-127.0.0.1:8737}\"}" ;;
@@ -320,7 +320,7 @@ func newEnv(t *testing.T) *env {
 	for name, body := range stubScripts {
 		write(t, filepath.Join(e.stubs, name), body, 0o755)
 	}
-	write(t, filepath.Join(e.archive, "pool"), stubPool, 0o755)
+	write(t, filepath.Join(e.archive, "shuntman"), stubPool, 0o755)
 	tmpl, err := os.ReadFile(filepath.Join("launchd", templateName))
 	if err != nil {
 		t.Fatal(err)
@@ -341,7 +341,7 @@ func write(t *testing.T, path, body string, mode os.FileMode) {
 }
 
 func (e *env) binPath() string {
-	return filepath.Join(e.home, "Library", "Application Support", "local-ci-pool", "bin", "pool")
+	return filepath.Join(e.home, "Library", "Application Support", "shuntman", "bin", "shuntman")
 }
 
 func (e *env) plistPath() string {
@@ -411,12 +411,12 @@ func TestInstallDryRunVerifiesAttestation(t *testing.T) {
 	if index(calls, "gh attestation verify ") < 0 {
 		t.Fatalf("the attestation was never verified; calls: %v", calls)
 	}
-	if !strings.Contains(strings.Join(calls, "\n"), "--repo Nezhinskiy/local-ci-pool") {
+	if !strings.Contains(strings.Join(calls, "\n"), "--repo shuntman/shuntman") {
 		t.Errorf("verify is not pinned to this repository: %v", calls)
 	}
 	verify := calls[index(calls, "gh attestation verify ")]
 	for _, want := range []string{
-		"--signer-workflow Nezhinskiy/local-ci-pool/.github/workflows/release.yml",
+		"--signer-workflow shuntman/shuntman/.github/workflows/release.yml",
 		"--source-ref refs/tags/v0.1.0",
 	} {
 		if !strings.Contains(verify, want) {
@@ -466,7 +466,7 @@ func TestInstallRefusesWhenAttestationFailsAndPlacesNothing(t *testing.T) {
 				t.Error("files were placed although the attestation failed")
 			}
 			for _, c := range e.calls() {
-				if strings.HasPrefix(c, "launchctl ") || strings.HasPrefix(c, "pool ") {
+				if strings.HasPrefix(c, "launchctl ") || strings.HasPrefix(c, "shuntman ") {
 					t.Errorf("%q ran after a failed verification", c)
 				}
 			}
@@ -486,7 +486,7 @@ func TestInstallVerifiesBeforePlacingAndLoadsTheAgent(t *testing.T) {
 			t.Fatal("something was placed before the attestation was verified")
 		}
 	}
-	if !strings.Contains(strings.Join(calls, "\n"), "gh release download v0.1.0 --repo Nezhinskiy/local-ci-pool") {
+	if !strings.Contains(strings.Join(calls, "\n"), "gh release download v0.1.0 --repo shuntman/shuntman") {
 		t.Errorf("the requested version was not downloaded: %v", calls)
 	}
 	uid := stubUID
@@ -501,10 +501,10 @@ func TestInstallVerifiesBeforePlacingAndLoadsTheAgent(t *testing.T) {
 	if fi, err := os.Stat(e.binPath()); err != nil || fi.Mode()&0o111 == 0 {
 		t.Errorf("the binary is not executable: %v %v", fi, err)
 	}
-	if !exists(filepath.Join(e.home, "Library", "Logs", "local-ci-pool")) {
+	if !exists(filepath.Join(e.home, "Library", "Logs", "shuntman")) {
 		t.Error("the log directory was not created")
 	}
-	if !strings.Contains(out, "4 slots") || !strings.Contains(out, "CI_POOL_HB_EXAMPLEMACBO") {
+	if !strings.Contains(out, "4 slots") || !strings.Contains(out, "SHUNTMAN_HB_EXAMPLEMACBO") {
 		t.Errorf("output lacks the slots and the heartbeat variable:\n%s", out)
 	}
 }
@@ -731,9 +731,9 @@ func TestUninstallBootsOutWaitsThenForgets(t *testing.T) {
 	}
 	calls := e.calls()
 	bootout := index(calls, "launchctl bootout gui/"+stubUID+"/"+label)
-	forget := index(calls, "pool forget")
+	forget := index(calls, "shuntman forget")
 	if bootout < 0 || forget < 0 || bootout > forget {
-		t.Fatalf("want bootout, then pool forget; calls: %v", calls)
+		t.Fatalf("want bootout, then shuntman forget; calls: %v", calls)
 	}
 	// The heartbeat dies with the process, so the variable is deleted only
 	// after launchd has let go of the pool: every print is before the forget,
@@ -771,7 +771,7 @@ func TestUninstallGivesUpWhenThePoolNeverLeaves(t *testing.T) {
 	if err == nil || !strings.Contains(out, "launchd still has") {
 		t.Fatalf("want a refusal, got %v\n%s", err, out)
 	}
-	if index(e.calls(), "pool forget") >= 0 || !exists(e.binPath()) || !exists(e.plistPath()) {
+	if index(e.calls(), "shuntman forget") >= 0 || !exists(e.binPath()) || !exists(e.plistPath()) {
 		t.Errorf("the uninstall went on although the pool is still there: %v", e.calls())
 	}
 }
@@ -966,7 +966,7 @@ func TestPlistKeys(t *testing.T) {
 	if len(args) != 2 || args[0] != e.binPath() || args[1] != "run" {
 		t.Errorf("ProgramArguments = %v, want [%s run]", args, e.binPath())
 	}
-	logs := filepath.Join(e.home, "Library", "Logs", "local-ci-pool", "pool.log")
+	logs := filepath.Join(e.home, "Library", "Logs", "shuntman", "shuntman.log")
 	if top["StandardOutPath"] != logs || top["StandardErrorPath"] != logs {
 		t.Errorf("log paths = %v, %v, want %s", top["StandardOutPath"], top["StandardErrorPath"], logs)
 	}
@@ -1037,12 +1037,12 @@ func poolDefaults(t *testing.T) defaultsJSON {
 	if err != nil {
 		t.Skip("no go toolchain on PATH")
 	}
-	cmd := exec.Command(goBin, "run", "./cmd/pool", "print-defaults")
+	cmd := exec.Command(goBin, "run", "./cmd/shuntman", "print-defaults")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("go run ./cmd/pool print-defaults: %v\n%s", err, stderr.String())
+		t.Fatalf("go run ./cmd/shuntman print-defaults: %v\n%s", err, stderr.String())
 	}
 	var d defaultsJSON
 	if err := json.Unmarshal(out, &d); err != nil {
@@ -1326,7 +1326,7 @@ func TestInstallRefusesToRunAsRoot(t *testing.T) {
 			t.Fatalf("%v: want a refusal, got %v\n%s", args, err, out)
 		}
 		for _, c := range e.calls() {
-			if strings.HasPrefix(c, "gh ") || strings.HasPrefix(c, "launchctl ") || strings.HasPrefix(c, "pool ") {
+			if strings.HasPrefix(c, "gh ") || strings.HasPrefix(c, "launchctl ") || strings.HasPrefix(c, "shuntman ") {
 				t.Errorf("%v: %q ran as root", args, c)
 			}
 		}
@@ -1487,7 +1487,7 @@ func TestInstallRequiresTheNewVersionOnHealthz(t *testing.T) {
 		if err != nil || kicks(e.calls()) != 0 {
 			t.Fatalf("a pool still getting ready was restarted or failed (%d restarts): %v\n%s", kicks(e.calls()), err, out)
 		}
-		bin := filepath.Join(e.home, "Library", "Application Support", "local-ci-pool", "bin", "pool")
+		bin := filepath.Join(e.home, "Library", "Application Support", "shuntman", "bin", "shuntman")
 		if strings.Contains(out, "does not answer") || !strings.Contains(out, "the pool v0.1.0 runs and is still getting ready") || !strings.Contains(out, bin+" status") {
 			t.Errorf("the message does not say the pool is getting ready, with %s status:\n%s", bin, out)
 		}
@@ -1495,7 +1495,7 @@ func TestInstallRequiresTheNewVersionOnHealthz(t *testing.T) {
 	t.Run("a job named like a terminal line", func(t *testing.T) {
 		e := newEnv(t)
 		e.vars["STUB_NEW_VERSION"] = "none" // a first start is slow to answer
-		e.vars["STUB_LOG_AT_LOAD"] = `level=INFO msg="job started" runnerRequestId=7 jobId=a1 runner=local-ci-0123456789ab job="terminal: deploy"`
+		e.vars["STUB_LOG_AT_LOAD"] = `level=INFO msg="job started" runnerRequestId=7 jobId=a1 runner=shuntman-0123456789ab job="terminal: deploy"`
 		out, err := e.install()
 		if err != nil {
 			t.Fatalf("%v\n%s", err, out)
@@ -1506,7 +1506,7 @@ func TestInstallRequiresTheNewVersionOnHealthz(t *testing.T) {
 	})
 	t.Run("a terminal line from an earlier run", func(t *testing.T) {
 		e := newEnv(t)
-		write(t, filepath.Join(e.home, "Library", "Logs", "local-ci-pool", "pool.log"),
+		write(t, filepath.Join(e.home, "Library", "Logs", "shuntman", "shuntman.log"),
 			"level=ERROR msg=\"terminal: gh logged out\"\n", 0o644)
 		e.vars["STUB_NEW_VERSION"] = "none" // a first start is slow to answer
 		out, err := e.install()
@@ -1602,7 +1602,7 @@ func TestUninstallHelpStatesTheOrder(t *testing.T) {
 	flat := strings.Join(strings.Fields(out), " ")
 	stop := strings.Index(flat, "stop the pool (SIGTERM, then wait until it has finished its jobs and exited")
 	unload := strings.Index(flat, "unload it from launchd")
-	forget := strings.Index(flat, "delete this Mac's heartbeat variables (pool forget)")
+	forget := strings.Index(flat, "delete this Mac's heartbeat variables (shuntman forget)")
 	remove := strings.Index(flat, "remove the agent and the binary")
 	if stop < 0 || unload < stop || forget < unload || remove < forget {
 		t.Fatalf("the help does not give stop, unload, forget, remove in order:\n%s", out)
@@ -1766,9 +1766,9 @@ func TestUninstallSignalsThePoolItselfBeforeTheBootout(t *testing.T) {
 	term := index(calls, "pool-process TERM")
 	exited := index(calls, "pool-process exit")
 	bootout := index(calls, "launchctl bootout ")
-	forget := index(calls, "pool forget")
+	forget := index(calls, "shuntman forget")
 	if term < 0 || exited < term || bootout < exited || forget < bootout {
-		t.Fatalf("want SIGTERM, the pool's exit, bootout, then pool forget; calls: %v", calls)
+		t.Fatalf("want SIGTERM, the pool's exit, bootout, then shuntman forget; calls: %v", calls)
 	}
 	if exists(e.binPath()) || exists(e.plistPath()) {
 		t.Errorf("binary %v, plist %v still exist", exists(e.binPath()), exists(e.plistPath()))
@@ -1799,7 +1799,7 @@ func TestStopGivesUpWhenThePoolKeepsDraining(t *testing.T) {
 				t.Errorf("the pool was never signalled: %v", calls)
 			}
 			for _, c := range calls {
-				if strings.HasPrefix(c, "launchctl bootout") || strings.HasPrefix(c, "mv ") || strings.HasPrefix(c, "pool forget") {
+				if strings.HasPrefix(c, "launchctl bootout") || strings.HasPrefix(c, "mv ") || strings.HasPrefix(c, "shuntman forget") {
 					t.Errorf("%q ran while the pool was still draining", c)
 				}
 			}
@@ -1834,7 +1834,7 @@ func TestStopWarnsWhenLaunchdShowsNoPid(t *testing.T) {
 // poolLog writes the pool's log, so that the installer can read whether the
 // running pool was already asked to stop.
 func (e *env) poolLog(lines ...string) {
-	write(e.t, filepath.Join(e.home, "Library", "Logs", "local-ci-pool", "pool.log"), strings.Join(lines, "\n")+"\n", 0o644)
+	write(e.t, filepath.Join(e.home, "Library", "Logs", "shuntman", "shuntman.log"), strings.Join(lines, "\n")+"\n", 0o644)
 }
 
 func startLine(pid string) string {
@@ -1976,12 +1976,12 @@ func TestStopKeepsWaitingThroughAFailedPrint(t *testing.T) {
 
 // settingsXDG is the settings file the installed pool reads under launchd.
 func (e *env) settingsXDG() string {
-	return filepath.Join(e.home, ".config", "local-ci-pool", "config.toml")
+	return filepath.Join(e.home, ".config", "shuntman", "config.toml")
 }
 
 // settingsMac is the macOS fallback, beside the installer's bin directory.
 func (e *env) settingsMac() string {
-	return filepath.Join(e.home, "Library", "Application Support", "local-ci-pool", "config.toml")
+	return filepath.Join(e.home, "Library", "Application Support", "shuntman", "config.toml")
 }
 
 const settingsFile = "[jobs]\nmax = 3\n"
@@ -1993,7 +1993,7 @@ func TestInstallWarnsOnForeignXDG(t *testing.T) {
 	const warning = "the installed pool reads its settings from "
 	e := newEnv(t)
 	e.vars["XDG_CONFIG_HOME"] = filepath.Join(e.home, "elsewhere")
-	theirs := filepath.Join(e.home, "elsewhere", "local-ci-pool", "config.toml")
+	theirs := filepath.Join(e.home, "elsewhere", "shuntman", "config.toml")
 	write(t, theirs, settingsFile, 0o600)
 	out, err := e.install()
 	if err != nil {
@@ -2013,7 +2013,7 @@ func TestInstallWarnsOnForeignXDG(t *testing.T) {
 	}
 }
 
-// A dangling symlink at ~/.config/local-ci-pool/config.toml does not exist for
+// A dangling symlink at ~/.config/shuntman/config.toml does not exist for
 // the pool, which then reads the macOS fallback: the uninstall names the
 // fallback, as the pool does.
 func TestUninstallResolvesSettingsAsThePool(t *testing.T) {
@@ -2094,7 +2094,7 @@ func linuxEnv(t *testing.T, wsl bool) *env {
 	return e
 }
 
-const unitTemplate = "local-ci-pool.service.tmpl"
+const unitTemplate = "shuntman.service.tmpl"
 
 // placeLinux puts a stub pool and a unit where a previous install left them.
 func (e *env) placeLinux() {
@@ -2103,11 +2103,11 @@ func (e *env) placeLinux() {
 }
 
 func (e *env) unitPath() string {
-	return filepath.Join(e.root, "etc/systemd/system/local-ci-pool.service")
+	return filepath.Join(e.root, "etc/systemd/system/shuntman.service")
 }
 
 func (e *env) linuxBin() string {
-	return filepath.Join(e.home, ".local/share/local-ci-pool/bin/pool")
+	return filepath.Join(e.home, ".local/share/shuntman/bin/shuntman")
 }
 
 // On Linux the installer refuses before it downloads or runs sudo, and the
@@ -2251,7 +2251,7 @@ func TestLinuxUnitRendering(t *testing.T) {
 	}
 	path := strings.TrimPrefix(e.calls()[i], "gh auth token clean-env PATH=")
 	want := `[Unit]
-Description=local-ci-pool: ephemeral GitHub Actions runners in Docker
+Description=shuntman: ephemeral GitHub Actions runners in Docker
 After=network-online.target docker.service
 Wants=network-online.target
 # launchd never gives up on a failing agent; neither does this.
@@ -2318,13 +2318,13 @@ func TestLinuxInstallOrder(t *testing.T) {
 	calls := e.calls()
 	last := -1
 	for _, step := range []string{
-		"sudo systemctl stop --no-block local-ci-pool",
-		"systemctl is-active local-ci-pool",
+		"sudo systemctl stop --no-block shuntman",
+		"systemctl is-active shuntman",
 		"sudo true",
 		"mv -f " + e.linuxBin() + ".new " + e.linuxBin(),
 		"sudo install -m 0644 ",
 		"sudo systemctl daemon-reload",
-		"sudo systemctl enable --now local-ci-pool",
+		"sudo systemctl enable --now shuntman",
 		"curl ",
 	} {
 		i := index(calls[last+1:], step)
@@ -2354,7 +2354,7 @@ func TestLinuxInstallNeedsNoPasswordUnderNopasswd(t *testing.T) {
 	if out, err := e.install(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if index(e.calls(), "sudo systemctl enable --now local-ci-pool") < 0 {
+	if index(e.calls(), "sudo systemctl enable --now shuntman") < 0 {
 		t.Errorf("the unit was not started: %v", e.calls())
 	}
 }
@@ -2391,13 +2391,13 @@ func TestLinuxRestartsOnceAndReadsTheJournal(t *testing.T) {
 				t.Fatalf("%v\n%s", err, out)
 			}
 			calls := strings.Join(e.calls(), "\n")
-			if !strings.Contains(calls, "sudo systemctl restart local-ci-pool") || !strings.Contains(out, "terminal: already running") {
+			if !strings.Contains(calls, "sudo systemctl restart shuntman") || !strings.Contains(out, "terminal: already running") {
 				t.Errorf("no restart on the journal's terminal line:\n%s\n%s", out, calls)
 			}
 			if got := strings.Contains(calls, "sudo journalctl -q -o cat _SYSTEMD_INVOCATION_ID=inv1"); got != (deny != "") {
 				t.Errorf("sudo journalctl used %v, want %v:\n%s", got, deny, calls)
 			}
-			if n := strings.Count(calls, "journalctl -q -u local-ci-pool -o cat -n 0"); n != 1 {
+			if n := strings.Count(calls, "journalctl -q -u shuntman -o cat -n 0"); n != 1 {
 				t.Errorf("the journal's access was probed %d times, want once:\n%s", n, calls)
 			}
 		})
@@ -2432,8 +2432,8 @@ func TestLinuxUninstall(t *testing.T) {
 	calls := e.calls()
 	last := -1
 	for _, step := range []string{
-		"sudo systemctl stop --no-block local-ci-pool", "systemctl is-active local-ci-pool",
-		"sudo systemctl disable local-ci-pool", "sudo rm -f " + e.unitPath(), "sudo systemctl daemon-reload", "pool forget",
+		"sudo systemctl stop --no-block shuntman", "systemctl is-active shuntman",
+		"sudo systemctl disable shuntman", "sudo rm -f " + e.unitPath(), "sudo systemctl daemon-reload", "shuntman forget",
 	} {
 		i := index(calls[last+1:], step)
 		if i < 0 {
@@ -2444,7 +2444,7 @@ func TestLinuxUninstall(t *testing.T) {
 	if exists(e.unitPath()) || exists(e.linuxBin()) {
 		t.Errorf("unit %v, binary %v left", exists(e.unitPath()), exists(e.linuxBin()))
 	}
-	if !strings.Contains(out, "left in place: the cache in "+e.home+"/.cache/local-ci-pool") || strings.Contains(out, "Library") {
+	if !strings.Contains(out, "left in place: the cache in "+e.home+"/.cache/shuntman") || strings.Contains(out, "Library") {
 		t.Errorf("the uninstall names the wrong leftovers:\n%s", out)
 	}
 }

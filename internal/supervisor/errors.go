@@ -7,8 +7,8 @@ import (
 
 	"github.com/actions/scaleset"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/ghauth"
-	"github.com/Nezhinskiy/local-ci-pool/internal/github"
+	"github.com/shuntman/shuntman/internal/ghauth"
+	"github.com/shuntman/shuntman/internal/github"
 )
 
 // ErrTerminal marks an error whose cause will not fix itself, such as a

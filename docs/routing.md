@@ -23,7 +23,7 @@ jobs:
       local: ${{ steps.route.outputs.local }}
     steps:
       - id: route
-        uses: Nezhinskiy/local-ci-pool/route@<40-hex sha>
+        uses: shuntman/shuntman/route@<40-hex sha>
         with:
           vars-json: ${{ toJSON(vars) }}
           identity: alpha
@@ -57,7 +57,7 @@ Pin the action by its full commit SHA; Renovate's `github-actions` manager keeps
 SHA of the latest release:
 
 ```sh
-gh api "repos/Nezhinskiy/local-ci-pool/commits/$(gh release view --repo Nezhinskiy/local-ci-pool --json tagName --jq .tagName)" --jq .sha
+gh api "repos/shuntman/shuntman/commits/$(gh release view --repo shuntman/shuntman --json tagName --jq .tagName)" --jq .sha
 ```
 
 | Input | Meaning |
@@ -81,7 +81,7 @@ gh api "repos/Nezhinskiy/local-ci-pool/commits/$(gh release view --repo Nezhinsk
 `mode` forces a route whatever the heartbeats say; `fallback` applies only in `auto`, and only when
 no machine is fresh.
 
-A heartbeat is the variable `CI_POOL_HB_<MACHINE>` with the value
+A heartbeat is the variable `SHUNTMAN_HB_<MACHINE>` with the value
 `"<unix epoch> <slots> <free> <arch>"`, for example `"1796916768 3 2 arm64"`: `<slots>` is 1 to 8,
 `<free>` (0 to 8) is the slots that machine would fill now, and `<arch>` is `arm64` or `amd64`. The
 routing counts the slots alone. It is fresh when it is at most 300 seconds old and at most 30 seconds
@@ -92,11 +92,11 @@ and a space, and the newest heartbeat is the newest of that architecture; withou
 empty:
 
 ```
-::notice title=local-ci-pool::no <a>heartbeat found; running on <label>
-::warning title=local-ci-pool::no fresh <a>heartbeat (the newest, CI_POOL_HB_EXAMPLEMACBO, is 1d 18h old); running on <label>
-::warning title=local-ci-pool::no fresh <a>heartbeat (the newest, CI_POOL_HB_EXAMPLEMACBO, is in the future); running on <label>
-::notice title=local-ci-pool::no fresh <a>machine; jobs wait for one on <label>
-::notice title=local-ci-pool::no fresh <a>machine; skip is true
+::notice title=shuntman::no <a>heartbeat found; running on <label>
+::warning title=shuntman::no fresh <a>heartbeat (the newest, SHUNTMAN_HB_EXAMPLEMACBO, is 1d 18h old); running on <label>
+::warning title=shuntman::no fresh <a>heartbeat (the newest, SHUNTMAN_HB_EXAMPLEMACBO, is in the future); running on <label>
+::notice title=shuntman::no fresh <a>machine; jobs wait for one on <label>
+::notice title=shuntman::no fresh <a>machine; skip is true
 ```
 
 ## Tie a job to one architecture
@@ -114,10 +114,10 @@ runs the action twice in its `route` job, with no extra job:
       arm64: ${{ steps.arm64.outputs.label }}
     steps:
       - id: any
-        uses: Nezhinskiy/local-ci-pool/route@<40-hex sha>
+        uses: shuntman/shuntman/route@<40-hex sha>
         with: { vars-json: "${{ toJSON(vars) }}", identity: alpha, hosted-label: ubuntu-24.04-arm, hosted-shards: 1 }
       - id: arm64
-        uses: Nezhinskiy/local-ci-pool/route@<40-hex sha>
+        uses: shuntman/shuntman/route@<40-hex sha>
         with: { vars-json: "${{ toJSON(vars) }}", identity: alpha, arch: arm64, hosted-label: ubuntu-24.04-arm, hosted-shards: 1 }
 ```
 
@@ -143,7 +143,7 @@ The `route` action does not care what serves the local label. For a runner that 
 route/heartbeat.sh --repo OWNER/NAME --machine MYMAC --slots 2 --arch arm64 --check 'docker info >/dev/null'
 ```
 
-It sets `CI_POOL_HB_<MACHINE>` to `"<unix epoch> <slots> 0 <arch>"`; run it every two minutes.
+It sets `SHUNTMAN_HB_<MACHINE>` to `"<unix epoch> <slots> 0 <arch>"`; run it every two minutes.
 `--arch` is required, `arm64` or `amd64`, so that a step with `arch` (and an explicit `local-label`,
 which is used as given) counts the machine only for its architecture. `<free>` is always 0: the
 script does not know what is in use, so it never holds a pool back in `machines`. If `--check`

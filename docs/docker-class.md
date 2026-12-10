@@ -64,7 +64,7 @@ before a repository commits the block.**
   the base's packages change only with the `limactl` version (in the key), and nothing runs an upgrade.
   A repository identity may have at most 24 characters, the room the VM names leave (Lima's socket paths
   are limited); a longer one fails the base build with that reason. The key and the Engine version are stored in
-  `~/Library/Application Support/local-ci-pool/docker-base-<identity>.key` once a build succeeds, and
+  `~/Library/Application Support/shuntman/docker-base-<identity>.key` once a build succeeds, and
   checked at start and on every discovery pass; a key whose base is gone (deleted by hand, a wiped Lima home)
   is built again. A failed build keeps the old base and marks the class
   unhealthy (`docker base: …`), as a failed image build does, and is tried again on the next pass. Each

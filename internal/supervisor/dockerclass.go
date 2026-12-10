@@ -14,12 +14,12 @@ import (
 
 	"github.com/moby/moby/client"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/admit"
-	"github.com/Nezhinskiy/local-ci-pool/internal/discovery"
-	"github.com/Nezhinskiy/local-ci-pool/internal/machine"
-	"github.com/Nezhinskiy/local-ci-pool/internal/runner"
-	"github.com/Nezhinskiy/local-ci-pool/internal/runnermount"
-	"github.com/Nezhinskiy/local-ci-pool/internal/vm"
+	"github.com/shuntman/shuntman/internal/admit"
+	"github.com/shuntman/shuntman/internal/discovery"
+	"github.com/shuntman/shuntman/internal/machine"
+	"github.com/shuntman/shuntman/internal/runner"
+	"github.com/shuntman/shuntman/internal/runnermount"
+	"github.com/shuntman/shuntman/internal/vm"
 )
 
 // The docker class (docs/docker-class.md): a repository whose marker has a

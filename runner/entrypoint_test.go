@@ -401,7 +401,7 @@ func TestEntrypointPreflightPrintsTheVersion(t *testing.T) {
 	}
 	// The effective uid comes first, from the kernel's status, not from
 	// bash's $EUID, which an image's ENV sets.
-	if strings.TrimSpace(string(out)) != "local-ci: uid 1234 gid 2345 groups 0\n2.338.0" {
+	if strings.TrimSpace(string(out)) != "shuntman: uid 1234 gid 2345 groups 0\n2.338.0" {
 		t.Fatalf("output = %q", out)
 	}
 	if r.read("argv") != "" {
@@ -427,7 +427,7 @@ func TestEntrypointPreflightRequiresCABundle(t *testing.T) {
 			if code == 0 {
 				t.Fatal("preflight passed without a CA bundle")
 			}
-			if !strings.Contains(stderr.String(), "local-ci: image has no CA bundle") {
+			if !strings.Contains(stderr.String(), "shuntman: image has no CA bundle") {
 				t.Errorf("stderr = %q", stderr.String())
 			}
 			if strings.Contains(stdout.String(), "2.338.0") {
@@ -459,7 +459,7 @@ func TestEntrypointPreflightSetsInvariantWithoutIcu(t *testing.T) {
 	r.write(filepath.Join(r.mount, "bin", "Runner.Listener"), "#!/bin/sh\necho \"2.338.0 ${DOTNET_SYSTEM_GLOBALIZATION_INVARIANT:-unset}\"\n", 0o755)
 	caFile := filepath.Join(r.dir, "ca.crt")
 	r.write(caFile, "x\n", 0o644)
-	for withICU, want := range map[bool]string{false: "local-ci: uid 1234 gid 2345 groups 0\n2.338.0 1", true: "local-ci: uid 1234 gid 2345 groups 0\n2.338.0 unset"} {
+	for withICU, want := range map[bool]string{false: "shuntman: uid 1234 gid 2345 groups 0\n2.338.0 1", true: "shuntman: uid 1234 gid 2345 groups 0\n2.338.0 unset"} {
 		r.ldconfig(withICU)
 		cmd := r.cmd("", "--preflight")
 		cmd.Env = append(cmd.Env, "LOCAL_CI_CA_PATHS="+caFile)
@@ -487,7 +487,7 @@ func TestEntrypointIgnoresTestHooksWithoutTheSentinel(t *testing.T) {
 	r := newRig(t)
 	cmd := r.cmd(jitSecret + "\n")
 	// An image can set any ENV: without the sentinel the hooks are not read, so
-	// the defaults (/opt/local-ci, which does not exist here) apply.
+	// the defaults (/opt/shuntman, which does not exist here) apply.
 	var env []string
 	for _, e := range cmd.Env {
 		if e != "LOCAL_CI_TEST_HOOKS=1" {
@@ -499,8 +499,8 @@ func TestEntrypointIgnoresTestHooksWithoutTheSentinel(t *testing.T) {
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	code := exitCode(t, cmd.Run())
-	if code == 0 || !strings.Contains(stderr.String(), "/opt/local-ci") {
-		t.Fatalf("exit %d, stderr %q: want a failure about /opt/local-ci", code, stderr.String())
+	if code == 0 || !strings.Contains(stderr.String(), "/opt/shuntman") {
+		t.Fatalf("exit %d, stderr %q: want a failure about /opt/shuntman", code, stderr.String())
 	}
 	if _, err := os.Stat(r.root); err == nil {
 		t.Error("the LOCAL_CI_ROOT hook was honoured without the sentinel")

@@ -14,10 +14,10 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/discovery"
-	"github.com/Nezhinskiy/local-ci-pool/internal/health"
-	"github.com/Nezhinskiy/local-ci-pool/internal/heartbeat"
-	"github.com/Nezhinskiy/local-ci-pool/internal/supervisor"
+	"github.com/shuntman/shuntman/internal/discovery"
+	"github.com/shuntman/shuntman/internal/health"
+	"github.com/shuntman/shuntman/internal/heartbeat"
+	"github.com/shuntman/shuntman/internal/supervisor"
 )
 
 // Exit codes. The service manager restarts the pool on a non-zero status only
@@ -34,7 +34,7 @@ const (
 	exitNotRunning = 3
 )
 
-const usage = `usage: pool <command>
+const usage = `usage: shuntman <command>
 
 commands:
   run [--probe --only-repo OWNER/NAME [--marker-ref BRANCH] [--health-addr ADDR]]
@@ -134,7 +134,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 }
 
 func usageError(stderr io.Writer, msg string) int {
-	_, _ = fmt.Fprintf(stderr, "pool: %s\n\n%s", msg, usage)
+	_, _ = fmt.Fprintf(stderr, "shuntman: %s\n\n%s", msg, usage)
 	return exitUsage
 }
 
@@ -154,7 +154,7 @@ func cmdPrintDefaults(stdout, stderr io.Writer) int {
 		HealthAddr:   supervisor.DefaultHealthAddr,
 	})
 	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "pool: %v\n", err)
+		_, _ = fmt.Fprintf(stderr, "shuntman: %v\n", err)
 		return exitError
 	}
 	_, _ = fmt.Fprintf(stdout, "%s\n", b)

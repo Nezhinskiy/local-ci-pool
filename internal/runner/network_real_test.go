@@ -11,7 +11,7 @@ import (
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/runner"
+	"github.com/shuntman/shuntman/internal/runner"
 )
 
 // A small public image with Python, for a server and its clients.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Routing decision for local-ci-pool (shared-label mode).
+# Routing decision for shuntman (shared-label mode).
 #
 # Reads the repository variables as JSON, finds the fresh machine heartbeats
 # and writes exactly four lines to $GITHUB_OUTPUT: label, shards, local and skip.
@@ -80,7 +80,7 @@ if [[ "$mode" == "auto" ]]; then
   # $: with a trailing newline in a key or value, ^...$ still matches.
   if ! entries="$(printf '%s' "${VARS_JSON-}" | jq -r '
       to_entries[]
-      | select(.key | test("\\ACI_POOL_HB_[A-Z0-9]{1,12}\\z"))
+      | select(.key | test("\\ASHUNTMAN_HB_[A-Z0-9]{1,12}\\z"))
       | select(.value | type == "string")
       | select(.value | test("\\A[0-9]{1,12} [1-8] [0-8] (arm64|amd64)\\z"))
       | "\(.key) \(.value)"' 2> /dev/null)"; then
@@ -133,11 +133,11 @@ fi
 a="${arch:+$arch }"
 if [[ "$mode" == "auto" && "$fresh" -eq 0 ]]; then
   if [[ "$fallback" == "wait" ]]; then
-    printf '::notice title=local-ci-pool::no fresh %smachine; jobs wait for one on %s\n' "$a" "$label"
+    printf '::notice title=shuntman::no fresh %smachine; jobs wait for one on %s\n' "$a" "$label"
   elif [[ "$fallback" == "skip" ]]; then
-    printf '::notice title=local-ci-pool::no fresh %smachine; skip is true\n' "$a"
+    printf '::notice title=shuntman::no fresh %smachine; skip is true\n' "$a"
   elif [[ -z "$newest_key" ]]; then
-    printf '::notice title=local-ci-pool::no %sheartbeat found; running on %s\n' "$a" "$label"
+    printf '::notice title=shuntman::no %sheartbeat found; running on %s\n' "$a" "$label"
   else
     newest_age=$((10#$now - newest_epoch))
     if ((newest_age < 0)); then
@@ -145,7 +145,7 @@ if [[ "$mode" == "auto" && "$fresh" -eq 0 ]]; then
     else
       newest_desc="is $(fmt_age "$newest_age") old"
     fi
-    printf '::warning title=local-ci-pool::no fresh %sheartbeat (the newest, %s, %s); running on %s\n' "$a" "$newest_key" "$newest_desc" "$label"
+    printf '::warning title=shuntman::no fresh %sheartbeat (the newest, %s, %s); running on %s\n' "$a" "$newest_key" "$newest_desc" "$label"
   fi
 fi
 

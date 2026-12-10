@@ -15,20 +15,20 @@ import (
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/runnermount"
+	"github.com/shuntman/shuntman/internal/runnermount"
 )
 
 const (
 	// LabelInstance carries the pool instance ("main", or "probe-<owner>") on
 	// every runner container; the start-up sweep and the exit watcher key on it.
-	LabelInstance = "local-ci-pool"
+	LabelInstance = "io.github.shuntman"
 	// LabelRunner carries the runner name, so an exit maps back to its runner.
-	LabelRunner = "local-ci-pool.runner"
+	LabelRunner = "io.github.shuntman.runner"
 	// LabelProject carries the project's identity on every runner container.
-	LabelProject = "local-ci-pool.project"
+	LabelProject = "io.github.shuntman.project"
 	// LabelPark is "1" on a runner container launched parked, so a restarted
 	// pool wakes it, and only it.
-	LabelPark = "local-ci-pool.park"
+	LabelPark = "io.github.shuntman.park"
 
 	entrypoint = runnermount.Target + "/entrypoint.sh"
 	parkHook   = runnermount.Target + "/park.sh"
@@ -99,7 +99,7 @@ type ContainerSpec struct {
 }
 
 // NetworkName is the bridge network the runners of an instance join.
-func NetworkName(instance string) string { return "local-ci-pool-" + instance }
+func NetworkName(instance string) string { return "shuntman-" + instance }
 
 // networkMu keeps two starts from creating the network at once.
 var networkMu sync.Mutex

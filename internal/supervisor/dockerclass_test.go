@@ -20,14 +20,14 @@ import (
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/admit"
-	"github.com/Nezhinskiy/local-ci-pool/internal/discovery"
-	"github.com/Nezhinskiy/local-ci-pool/internal/github"
-	"github.com/Nezhinskiy/local-ci-pool/internal/image"
-	"github.com/Nezhinskiy/local-ci-pool/internal/machine"
-	"github.com/Nezhinskiy/local-ci-pool/internal/runner"
-	"github.com/Nezhinskiy/local-ci-pool/internal/runnermount"
-	"github.com/Nezhinskiy/local-ci-pool/internal/vm"
+	"github.com/shuntman/shuntman/internal/admit"
+	"github.com/shuntman/shuntman/internal/discovery"
+	"github.com/shuntman/shuntman/internal/github"
+	"github.com/shuntman/shuntman/internal/image"
+	"github.com/shuntman/shuntman/internal/machine"
+	"github.com/shuntman/shuntman/internal/runner"
+	"github.com/shuntman/shuntman/internal/runnermount"
+	"github.com/shuntman/shuntman/internal/vm"
 )
 
 const (
@@ -309,10 +309,10 @@ func (h *harness) dockerHealthy(repo string) bool {
 func TestDockerClassServesASecondScaleSet(t *testing.T) {
 	h := newHarness(t, 2, 1000, "alpha")
 	h.withDocker("alpha")
-	h.lima.list = `{"name":"local-ci-docker-base-main-alpha"}` + "\n" + `{"name":"local-ci-docker-job-main-local-ci-0badc0ffee00"}` + "\n"
-	survivor := instanceLabels("main", "local-ci-5u7v1v0r0000")
+	h.lima.list = `{"name":"shuntman-docker-base-main-alpha"}` + "\n" + `{"name":"shuntman-docker-job-main-shuntman-0badc0ffee00"}` + "\n"
+	survivor := instanceLabels("main", "shuntman-5u7v1v0r0000")
 	survivor[runner.LabelProject] = "alpha"
-	h.docker.addIn("local-ci-5u7v1v0r0000", survivor, container.StateRunning)
+	h.docker.addIn("shuntman-5u7v1v0r0000", survivor, container.StateRunning)
 	h.start()
 	h.eventually("both classes healthy", func() bool { return h.healthy(alphaRepo) && h.dockerHealthy(alphaRepo) })
 
@@ -320,17 +320,17 @@ func TestDockerClassServesASecondScaleSet(t *testing.T) {
 	if ss == nil || !slices.Equal(labelNames(ss), []string{alphaDockerSet, "alpha-docker"}) {
 		t.Fatalf("docker scale set %+v", ss)
 	}
-	if !h.logged("deleted a docker VM left by a previous run") || h.lima.count("delete --force local-ci-docker-job-main-local-ci-0badc0ffee00") != 1 {
+	if !h.logged("deleted a docker VM left by a previous run") || h.lima.count("delete --force shuntman-docker-job-main-shuntman-0badc0ffee00") != 1 {
 		t.Fatalf("the leftover job VM was not swept: %v", h.lima.all())
 	}
-	if n := h.lima.count("create --tty=false --plain --name=local-ci-docker-new-main-alpha"); n != 1 {
+	if n := h.lima.count("create --tty=false --plain --name=shuntman-docker-new-main-alpha"); n != 1 {
 		t.Fatalf("%d base builds, want 1", n)
 	}
 
 	h.actions.Assign(alphaDockerSet, 1)
 	h.eventually("a docker VM runs", func() bool { return len(h.lima.running()) == 1 })
 	r := h.lima.running()[0]
-	if got := h.lima.count("clone --tty=false local-ci-docker-base-main-alpha " + testJobName(r)); got != 1 {
+	if got := h.lima.count("clone --tty=false shuntman-docker-base-main-alpha " + testJobName(r)); got != 1 {
 		t.Fatalf("the runner's clone: %v", h.lima.all())
 	}
 	if s := h.sup.Snapshot(); s.InUse != 1 || h.sup.vmSlots.InUse() != 1 {
@@ -525,7 +525,7 @@ func TestNoCloneWhileItsBaseBuilds(t *testing.T) {
 	h.settings = &fakeSettings{vms: 2}
 	h.start()
 	h.eventually("alpha's docker class healthy", func() bool { return h.dockerHealthy(alphaRepo) })
-	held, release := h.lima.holdOnce("shell local-ci-docker-new-main-alpha")
+	held, release := h.lima.holdOnce("shell shuntman-docker-new-main-alpha")
 	defer release()
 	h.mirror.setDigest("d2") // the next discovery pass rebuilds the base, and the build waits
 	select {
@@ -534,7 +534,7 @@ func TestNoCloneWhileItsBaseBuilds(t *testing.T) {
 		t.Fatal("alpha's rebuild never started")
 	}
 	h.eventually("no free slot offered during the build", func() bool { return h.actions.Capacity(alphaDockerSet) == "0" })
-	clones := func() int { return h.lima.count("clone --tty=false local-ci-docker-base-main-alpha") }
+	clones := func() int { return h.lima.count("clone --tty=false shuntman-docker-base-main-alpha") }
 	before, minted := clones(), h.actions.Count("JIT "+alphaDockerSet)
 	h.actions.IgnoreCapacity(alphaDockerSet) // a job assigned just before the build began
 	h.actions.Assign(alphaDockerSet, 1)
@@ -562,7 +562,7 @@ func TestABuildWaitingForALaunchOffersNoFreeSlot(t *testing.T) {
 	h.settings = &fakeSettings{vms: 3}
 	h.start()
 	h.eventually("alpha's docker class healthy", func() bool { return h.dockerHealthy(alphaRepo) })
-	booting, boot := h.lima.holdOnce("start --tty=false local-ci-docker-job-")
+	booting, boot := h.lima.holdOnce("start --tty=false shuntman-docker-job-")
 	defer boot()
 	h.actions.Assign(alphaDockerSet, 1)
 	select {
@@ -591,7 +591,7 @@ func TestABuildingBaseReportsNoStuckJob(t *testing.T) {
 	h.settings = &fakeSettings{vms: 2}
 	h.start()
 	h.eventually("alpha's docker class healthy", func() bool { return h.dockerHealthy(alphaRepo) })
-	held, release := h.lima.holdOnce("shell local-ci-docker-new-main-alpha")
+	held, release := h.lima.holdOnce("shell shuntman-docker-new-main-alpha")
 	defer release()
 	h.mirror.setDigest("d2")
 	select {
@@ -787,7 +787,7 @@ func TestARebuildWaitsForTheRunningJobsVM(t *testing.T) {
 	h.start()
 	h.eventually("alpha's docker class healthy", func() bool { return h.dockerHealthy(alphaRepo) })
 	creates := func() int {
-		return h.lima.count("create --tty=false --plain --name=local-ci-docker-new-main-alpha")
+		return h.lima.count("create --tty=false --plain --name=shuntman-docker-new-main-alpha")
 	}
 	before := creates()
 	h.actions.Assign(alphaDockerSet, 1)
@@ -812,7 +812,7 @@ func TestFailedDockerRebuildKeepsServing(t *testing.T) {
 	h.withDocker("alpha")
 	h.start()
 	h.eventually("alpha's docker class healthy", func() bool { return h.dockerHealthy(alphaRepo) })
-	h.lima.set(func(f *fakeLima) { f.fail = "shell local-ci-docker-new-main-alpha -- sudo sh -c cd" })
+	h.lima.set(func(f *fakeLima) { f.fail = "shell shuntman-docker-new-main-alpha -- sudo sh -c cd" })
 	h.mirror.setDigest("d2")
 	h.eventually("unhealthy for the base", func() bool {
 		p, _ := h.dockerHealth(alphaRepo)
@@ -836,9 +836,9 @@ func TestDockerBaseIsBuiltFromTheDefaultBranch(t *testing.T) {
 	p := discovery.Project{Identity: "alpha", Repo: alphaRepo, Ref: "feature", DefaultBranch: "main",
 		Marker: discovery.Marker{Docker: &discovery.DockerVM{Provision: "ci/vm/provision.sh", Inputs: []string{"ci/vm"}}}}
 	m := runnermount.Mount{Version: "2.338.0", Spec: mount.Mount{Type: mount.TypeImage, Source: runnermount.Ref("2.338.0")}}
-	extract := "shell local-ci-docker-new-main-alpha -- sudo sh -c " + `mkdir -p "$1" && tar -x -C "$1"` + " sh " + vm.SourceDir
-	tree := "shell local-ci-docker-new-main-alpha -- sudo sh -c " + `mkdir -p "$1" && tar -x -C "$1"` + " sh " + vm.TreeDir
-	create := "create --tty=false --plain --name=local-ci-docker-new-main-alpha"
+	extract := "shell shuntman-docker-new-main-alpha -- sudo sh -c " + `mkdir -p "$1" && tar -x -C "$1"` + " sh " + vm.SourceDir
+	tree := "shell shuntman-docker-new-main-alpha -- sudo sh -c " + `mkdir -p "$1" && tar -x -C "$1"` + " sh " + vm.TreeDir
+	create := "create --tty=false --plain --name=shuntman-docker-new-main-alpha"
 
 	img, err := pr.ensureBase(context.Background(), p, m)
 	if err != nil {
@@ -863,7 +863,7 @@ func TestDockerBaseIsBuiltFromTheDefaultBranch(t *testing.T) {
 	key, _ := os.ReadFile(s.baseKeyPath("alpha"))
 
 	mirror.setDigest("d2")
-	lima.fail = "stop local-ci-docker-new-main-alpha"
+	lima.fail = "stop shuntman-docker-new-main-alpha"
 	if _, err := pr.ensureBase(context.Background(), p, m); err == nil || !strings.HasPrefix(err.Error(), "docker base: ") {
 		t.Fatalf("a failed build: %v", err)
 	}
@@ -1024,17 +1024,17 @@ func TestARunnersErrorIsNotTheReason(t *testing.T) {
 }
 
 // The names a main-instance pool gives its docker VMs (vm.Backend.JobName and BaseName).
-const testJobPrefix = "local-ci-docker-job-main-"
+const testJobPrefix = "shuntman-docker-job-main-"
 
 func testJobName(runner string) string    { return testJobPrefix + runner }
-func testBaseName(identity string) string { return "local-ci-docker-base-main-" + identity }
+func testBaseName(identity string) string { return "shuntman-docker-base-main-" + identity }
 
 // A job clone the start-up sweep cannot delete may still run: the class
 // reports it, builds no base and so registers no runner.
 func TestAFailedSweepStopsTheDockerClass(t *testing.T) {
 	h := newHarness(t, 2, 1000, "alpha")
 	h.withDocker("alpha")
-	left := testJobName("local-ci-left")
+	left := testJobName("shuntman-left")
 	h.lima.set(func(f *fakeLima) {
 		f.list = `{"name":"` + left + `"}` + "\n"
 		f.fail = "delete --force " + left
@@ -1156,21 +1156,21 @@ func TestDockerVMParksUntilAdmitted(t *testing.T) {
 	h := gatedHarness(t, 1)
 	h.actions.Assign(alphaDockerSet, 1)
 	req := h.coreslot.next(t)
-	head, tail := []string{"run", "--restart=no", "--label", "alpha:docker-vm", "--mem", "4864M", "--age"}, []string{"--", "/opt/example/bin/pool", "hold"}
+	head, tail := []string{"run", "--restart=no", "--label", "alpha:docker-vm", "--mem", "4864M", "--age"}, []string{"--", "/opt/example/bin/shuntman", "hold"}
 	if len(req.args) != 11 || !slices.Equal(req.args[:7], head) || !slices.Equal(req.args[8:], tail) {
 		t.Fatalf("request %q", req.args)
 	}
 	h.eventually("the VM runs, parked", func() bool { return len(h.lima.running()) == 1 })
 	job := testJobName(h.lima.running()[0])
-	if in := h.lima.input("shell " + job + " -- sudo -u runner -H /opt/local-ci/entrypoint.sh"); !strings.HasSuffix(in, "\npark\n") {
+	if in := h.lima.input("shell " + job + " -- sudo -u runner -H /opt/shuntman/entrypoint.sh"); !strings.HasSuffix(in, "\npark\n") {
 		t.Fatalf("stdin %q, want the park line", in)
 	}
-	if c := h.coreslotOf(alphaRepo); c.State != "parked" || c.Parked != 1 || h.lima.count("shell "+job+" -- sudo -u runner -H /opt/local-ci/park.sh --wake") != 0 {
+	if c := h.coreslotOf(alphaRepo); c.State != "parked" || c.Parked != 1 || h.lima.count("shell "+job+" -- sudo -u runner -H /opt/shuntman/park.sh --wake") != 0 {
 		t.Fatalf("coreslot health %+v, calls %v", c, h.lima.all())
 	}
 	req.admit(admit.Grant{Hold: "h-1"})
 	h.eventually("the VM woken", func() bool {
-		return h.lima.count("shell "+job+" -- sudo -u runner -H /opt/local-ci/park.sh --wake") == 1
+		return h.lima.count("shell "+job+" -- sudo -u runner -H /opt/shuntman/park.sh --wake") == 1
 	})
 	if c := h.coreslotOf(alphaRepo); c.State != "held" || c.Held != 1 {
 		t.Fatalf("coreslot health %+v once admitted", c)
@@ -1206,7 +1206,7 @@ func TestAdmissionWakesTheRunner(t *testing.T) {
 		t.Fatalf("labels %v, execs %v, request %q", h.docker.labelsOf(r), h.docker.execed(), req.args)
 	}
 	req.admit(admit.Grant{Hold: "h-1"})
-	h.eventually("the runner woken", func() bool { return slices.Equal(h.docker.execed(), []string{r + " /opt/local-ci/park.sh --wake"}) })
+	h.eventually("the runner woken", func() bool { return slices.Equal(h.docker.execed(), []string{r + " /opt/shuntman/park.sh --wake"}) })
 	h.actions.Started(alphaSet, r)
 	h.actions.Completed(alphaSet, r)
 	h.delivered(alphaSet)
@@ -1272,7 +1272,7 @@ func TestRestartWakesOnlyParkedSurvivors(t *testing.T) {
 	h.docker.add(survivorB, labelled(survivorB, "alpha"))
 	h.start()
 	h.eventually("alpha healthy", func() bool { return h.healthy(alphaRepo) })
-	if e := h.docker.execed(); !slices.Equal(e, []string{survivorA + " /opt/local-ci/park.sh --wake"}) {
+	if e := h.docker.execed(); !slices.Equal(e, []string{survivorA + " /opt/shuntman/park.sh --wake"}) {
 		t.Fatalf("execs %v, want the parked survivor's alone", e)
 	}
 }
@@ -1345,7 +1345,7 @@ func TestNoCoreslotRunsAsToday(t *testing.T) {
 	h.actions.Assign(alphaDockerSet, 1)
 	h.eventually("the VM runs", func() bool { return len(h.lima.running()) == 1 })
 	job := testJobName(h.lima.running()[0])
-	if in := h.lima.input("shell " + job + " -- sudo -u runner -H /opt/local-ci/entrypoint.sh"); strings.Contains(in, "park") || h.coreslot.requests() != 0 {
+	if in := h.lima.input("shell " + job + " -- sudo -u runner -H /opt/shuntman/entrypoint.sh"); strings.Contains(in, "park") || h.coreslot.requests() != 0 {
 		t.Fatalf("stdin %q, %d requests without coreslot", in, h.coreslot.requests())
 	}
 }

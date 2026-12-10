@@ -1,4 +1,4 @@
-module github.com/Nezhinskiy/local-ci-pool
+module github.com/shuntman/shuntman
 
 go 1.27.3
 

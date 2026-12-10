@@ -8,8 +8,8 @@ import (
 )
 
 // DefaultPath resolves the settings file's path from the process environment, on every
-// call: $XDG_CONFIG_HOME/local-ci-pool/config.toml when XDG_CONFIG_HOME is absolute, otherwise
-// ~/.config/local-ci-pool/config.toml; when that file does not exist and the one under
+// call: $XDG_CONFIG_HOME/shuntman/config.toml when XDG_CONFIG_HOME is absolute, otherwise
+// ~/.config/shuntman/config.toml; when that file does not exist and the one under
 // os.UserConfigDir() does, the latter.
 func DefaultPath() (string, error) {
 	return resolveSettingsPath(os.Getenv, os.UserHomeDir, os.UserConfigDir, func(p string) bool {
@@ -40,11 +40,11 @@ func settingsPath(getenv func(string) string, home, userConfigDir string, exists
 	if x := getenv("XDG_CONFIG_HOME"); filepath.IsAbs(x) {
 		base = x
 	}
-	first := filepath.Join(base, "local-ci-pool", "config.toml")
+	first := filepath.Join(base, "shuntman", "config.toml")
 	if userConfigDir == "" {
 		return first
 	}
-	if second := filepath.Join(userConfigDir, "local-ci-pool", "config.toml"); second != first &&
+	if second := filepath.Join(userConfigDir, "shuntman", "config.toml"); second != first &&
 		!exists(first) && exists(second) {
 		return second
 	}

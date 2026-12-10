@@ -19,14 +19,14 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/discovery"
+	"github.com/shuntman/shuntman/internal/discovery"
 )
 
 const defaultBaseURL = "https://github.com"
 
 // tokenEnv carries the token to the credential helper. It is set on the git
 // process alone: not in a file, an argument or the pool's own environment.
-const tokenEnv = "LOCAL_CI_POOL_GIT_TOKEN"
+const tokenEnv = "SHUNTMAN_GIT_TOKEN"
 
 // credentialHelper answers git's "get" with the token in tokenEnv and ignores
 // "store" and "erase", so git saves the token nowhere. It used to be

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/github"
+	"github.com/shuntman/shuntman/internal/github"
 )
 
 const stuckRun = "https://github.example/example/alpha/actions/runs/11"

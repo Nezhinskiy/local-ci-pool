@@ -204,7 +204,7 @@ func TestRouteSelection(t *testing.T) {
 				t.Errorf("want at most one annotation before the selected: line, got %q", r.stdout)
 			}
 			for _, l := range lines[:len(lines)-1] {
-				if !strings.HasPrefix(l, "::warning title=local-ci-pool::") && !strings.HasPrefix(l, "::notice title=local-ci-pool::") {
+				if !strings.HasPrefix(l, "::warning title=shuntman::") && !strings.HasPrefix(l, "::notice title=shuntman::") {
 					t.Errorf("unexpected stdout line %q", l)
 				}
 			}
@@ -225,7 +225,7 @@ func TestRouteSelection(t *testing.T) {
 // The table above fixes the clock with ROUTE_TEST_NOW. These two run the
 // script's real default clock (`date +%s`) against a heartbeat stamped now.
 func TestRouteDefaultClockSeesFreshHeartbeat(t *testing.T) {
-	vars := fmt.Sprintf("{\n  \"CI_POOL_HB_ALPHA\": \"%d 2 0 arm64\"\n}\n", time.Now().Unix())
+	vars := fmt.Sprintf("{\n  \"SHUNTMAN_HB_ALPHA\": \"%d 2 0 arm64\"\n}\n", time.Now().Unix())
 	for name, extra := range map[string]map[string]string{
 		"clock_override_unset": {},
 		// A caller workflow's own NOW must not skew freshness.
@@ -420,9 +420,9 @@ func wantOneAnnotation(t *testing.T, r result, want string) {
 
 func TestRouteWarnsWhenHeartbeatsAreStale(t *testing.T) {
 	r := runRoute(t, map[string]string{
-		"VARS_JSON": `{"CI_POOL_HB_M1":"992800 4 0 arm64","CI_POOL_HB_M2":"900000 2 0 amd64"}`, // newest 7200 s old
+		"VARS_JSON": `{"SHUNTMAN_HB_M1":"992800 4 0 arm64","SHUNTMAN_HB_M2":"900000 2 0 amd64"}`, // newest 7200 s old
 	})
-	wantOneAnnotation(t, r, "::warning title=local-ci-pool::no fresh heartbeat (the newest, CI_POOL_HB_M1, is 2h 0m old); running on ubuntu-24.04")
+	wantOneAnnotation(t, r, "::warning title=shuntman::no fresh heartbeat (the newest, SHUNTMAN_HB_M1, is 2h 0m old); running on ubuntu-24.04")
 	got := parseOutputs(t, r)
 	if got["label"] != hostedLabel || got["local"] != "false" {
 		t.Errorf("got %v, want the hosted label", got)
@@ -431,22 +431,22 @@ func TestRouteWarnsWhenHeartbeatsAreStale(t *testing.T) {
 
 func TestRouteNoticeWhenNoHeartbeats(t *testing.T) {
 	r := runRoute(t, map[string]string{"VARS_JSON": "{}"})
-	wantOneAnnotation(t, r, "::notice title=local-ci-pool::no heartbeat found; running on ubuntu-24.04")
+	wantOneAnnotation(t, r, "::notice title=shuntman::no heartbeat found; running on ubuntu-24.04")
 	if got := parseOutputs(t, r); got["label"] != hostedLabel || got["local"] != "false" {
 		t.Errorf("got %v, want the hosted label", got)
 	}
 }
 
 func TestRouteStaleHeartbeatFromTheFuture(t *testing.T) {
-	r := runRoute(t, map[string]string{"VARS_JSON": `{"CI_POOL_HB_M1":"1000100 4 0 arm64"}`}) // 100 s ahead, beyond the 30 s skew
-	wantOneAnnotation(t, r, "::warning title=local-ci-pool::no fresh heartbeat (the newest, CI_POOL_HB_M1, is in the future); running on ubuntu-24.04")
+	r := runRoute(t, map[string]string{"VARS_JSON": `{"SHUNTMAN_HB_M1":"1000100 4 0 arm64"}`}) // 100 s ahead, beyond the 30 s skew
+	wantOneAnnotation(t, r, "::warning title=shuntman::no fresh heartbeat (the newest, SHUNTMAN_HB_M1, is in the future); running on ubuntu-24.04")
 	if got := parseOutputs(t, r); got["label"] != hostedLabel || got["local"] != "false" {
 		t.Errorf("got %v, want the hosted label", got)
 	}
 }
 
 func TestRouteNoAnnotationWhenLocal(t *testing.T) {
-	r := runRoute(t, map[string]string{"VARS_JSON": `{"CI_POOL_HB_M1":"1000000 3 1 arm64"}`})
+	r := runRoute(t, map[string]string{"VARS_JSON": `{"SHUNTMAN_HB_M1":"1000000 3 1 arm64"}`})
 	if r.exit != 0 {
 		t.Fatalf("exit %d: %s", r.exit, r.stderr)
 	}
@@ -459,7 +459,7 @@ func TestRouteNoAnnotationWhenLocal(t *testing.T) {
 }
 
 func TestRouteNoAnnotationWhenForcedHosted(t *testing.T) {
-	r := runRoute(t, map[string]string{"VARS_JSON": `{"CI_POOL_HB_M1":"1000000 3 1 arm64"}`, "MODE": "hosted"})
+	r := runRoute(t, map[string]string{"VARS_JSON": `{"SHUNTMAN_HB_M1":"1000000 3 1 arm64"}`, "MODE": "hosted"})
 	if r.exit != 0 {
 		t.Fatalf("exit %d: %s", r.exit, r.stderr)
 	}
@@ -484,15 +484,15 @@ func TestFmtAge(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.want, func(t *testing.T) {
-			vars := fmt.Sprintf(`{"CI_POOL_HB_M1":"%d 2 0 arm64"}`, 1000000-c.age)
+			vars := fmt.Sprintf(`{"SHUNTMAN_HB_M1":"%d 2 0 arm64"}`, 1000000-c.age)
 			r := runRoute(t, map[string]string{"VARS_JSON": vars})
-			wantOneAnnotation(t, r, "::warning title=local-ci-pool::no fresh heartbeat (the newest, CI_POOL_HB_M1, is "+c.want+" old); running on ubuntu-24.04")
+			wantOneAnnotation(t, r, "::warning title=shuntman::no fresh heartbeat (the newest, SHUNTMAN_HB_M1, is "+c.want+" old); running on ubuntu-24.04")
 		})
 	}
 }
 
 func TestRouteLocalLabelOverride(t *testing.T) {
-	r := runRoute(t, map[string]string{"LOCAL_LABEL": "mac-runner", "VARS_JSON": `{"CI_POOL_HB_M1":"1000000 3 1 arm64"}`})
+	r := runRoute(t, map[string]string{"LOCAL_LABEL": "mac-runner", "VARS_JSON": `{"SHUNTMAN_HB_M1":"1000000 3 1 arm64"}`})
 	if r.exit != 0 {
 		t.Fatalf("exit %d: %s", r.exit, r.stderr)
 	}
@@ -508,7 +508,7 @@ func TestRouteLocalLabelDefault(t *testing.T) {
 		"empty": {"LOCAL_LABEL": ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			env["VARS_JSON"] = `{"CI_POOL_HB_M1":"1000000 3 1 arm64"}`
+			env["VARS_JSON"] = `{"SHUNTMAN_HB_M1":"1000000 3 1 arm64"}`
 			r := runRoute(t, env)
 			if r.exit != 0 {
 				t.Fatalf("exit %d: %s", r.exit, r.stderr)
@@ -527,8 +527,8 @@ func TestRouteIgnoresOtherValueForms(t *testing.T) {
 		"1000000 2", "1000000 2 1", "1000000 2 1 arm64 ", "1000000 2 1 arm64\n",
 		"1000000 2 1 ARM64", "1000000 2 1 x64", "1000000 2 9 arm64", "1000000 2 1 arm64 4",
 	} {
-		r := runRoute(t, map[string]string{"VARS_JSON": fmt.Sprintf(`{"CI_POOL_HB_ALPHA":%q}`, v)})
-		wantOneAnnotation(t, r, "::notice title=local-ci-pool::no heartbeat found; running on ubuntu-24.04")
+		r := runRoute(t, map[string]string{"VARS_JSON": fmt.Sprintf(`{"SHUNTMAN_HB_ALPHA":%q}`, v)})
+		wantOneAnnotation(t, r, "::notice title=shuntman::no heartbeat found; running on ubuntu-24.04")
 		if got := parseOutputs(t, r); got["local"] != "false" {
 			t.Errorf("%q: got %v, want the hosted label", v, got)
 		}
@@ -541,8 +541,8 @@ func TestRouteIgnoresOtherValueForms(t *testing.T) {
 // nothing counted.
 func TestRouteArchMatrix(t *testing.T) {
 	type machine struct{ key, slots, arch string }
-	mac := machine{"CI_POOL_HB_EXAMPLEMAC", "3", "arm64"}
-	pc := machine{"CI_POOL_HB_EXAMPLEPC", "2", "amd64"}
+	mac := machine{"SHUNTMAN_HB_EXAMPLEMAC", "3", "arm64"}
+	pc := machine{"SHUNTMAN_HB_EXAMPLEPC", "2", "amd64"}
 	hb := func(m machine, epoch int) string {
 		return fmt.Sprintf("%q:\"%d %s 1 %s\"", m.key, epoch, m.slots, m.arch)
 	}
@@ -565,10 +565,10 @@ func TestRouteArchMatrix(t *testing.T) {
 		}{
 			{"matching_fresh", "{" + hb(tie.own, 999900) + "," + hb(tie.other, 999900) + "}", tie.both, ""},
 			{"other_fresh_only", "{" + hb(tie.other, 999900) + "}", otherLocal,
-				"::notice title=local-ci-pool::no " + tie.a + "heartbeat found; running on ubuntu-24.04"},
+				"::notice title=shuntman::no " + tie.a + "heartbeat found; running on ubuntu-24.04"},
 			{"matching_stale", "{" + hb(tie.own, 992800) + "," + hb(tie.other, 996400) + "}", "",
-				"::warning title=local-ci-pool::no fresh " + tie.a + "heartbeat (the newest, " + staleNewest + ", is " + staleAge + " old); running on ubuntu-24.04"},
-			{"none", "{}", "", "::notice title=local-ci-pool::no " + tie.a + "heartbeat found; running on ubuntu-24.04"},
+				"::warning title=shuntman::no fresh " + tie.a + "heartbeat (the newest, " + staleNewest + ", is " + staleAge + " old); running on ubuntu-24.04"},
+			{"none", "{}", "", "::notice title=shuntman::no " + tie.a + "heartbeat found; running on ubuntu-24.04"},
 		} {
 			for _, fallback := range []string{"hosted", "wait", "skip"} {
 				t.Run(tie.arch+"/"+sit.name+"/"+fallback, func(t *testing.T) {
@@ -582,10 +582,10 @@ func TestRouteArchMatrix(t *testing.T) {
 					case sit.shards != "":
 					case fallback == "wait":
 						want["shards"] = "1"
-						note = "::notice title=local-ci-pool::no fresh " + tie.a + "machine; jobs wait for one on " + tie.label
+						note = "::notice title=shuntman::no fresh " + tie.a + "machine; jobs wait for one on " + tie.label
 					case fallback == "skip":
 						want = map[string]string{"label": hostedLabel, "shards": hostedShards, "local": "false", "skip": "true"}
-						note = "::notice title=local-ci-pool::no fresh " + tie.a + "machine; skip is true"
+						note = "::notice title=shuntman::no fresh " + tie.a + "machine; skip is true"
 					default:
 						want = map[string]string{"label": hostedLabel, "shards": hostedShards, "local": "false", "skip": "false"}
 						note = sit.note
@@ -605,7 +605,7 @@ func TestRouteArchMatrix(t *testing.T) {
 // An explicit local-label is used as given with arch, for another runner that
 // publishes its architecture with heartbeat.sh --arch.
 func TestRouteArchKeepsExplicitLocalLabel(t *testing.T) {
-	r := runRoute(t, map[string]string{"ARCH": "arm64", "LOCAL_LABEL": "my-mac", "VARS_JSON": `{"CI_POOL_HB_M1":"1000000 2 0 arm64"}`})
+	r := runRoute(t, map[string]string{"ARCH": "arm64", "LOCAL_LABEL": "my-mac", "VARS_JSON": `{"SHUNTMAN_HB_M1":"1000000 2 0 arm64"}`})
 	if got := parseOutputs(t, r); got["label"] != "my-mac" || got["local"] != "true" {
 		t.Errorf("got %v, want label=my-mac local=true", got)
 	}

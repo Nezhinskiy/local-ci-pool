@@ -14,15 +14,15 @@ import (
 
 	"github.com/moby/moby/client"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/admit"
-	"github.com/Nezhinskiy/local-ci-pool/internal/config"
-	"github.com/Nezhinskiy/local-ci-pool/internal/ghauth"
-	"github.com/Nezhinskiy/local-ci-pool/internal/github"
-	"github.com/Nezhinskiy/local-ci-pool/internal/health"
-	"github.com/Nezhinskiy/local-ci-pool/internal/machine"
-	"github.com/Nezhinskiy/local-ci-pool/internal/mirror"
-	"github.com/Nezhinskiy/local-ci-pool/internal/supervisor"
-	"github.com/Nezhinskiy/local-ci-pool/internal/vm"
+	"github.com/shuntman/shuntman/internal/admit"
+	"github.com/shuntman/shuntman/internal/config"
+	"github.com/shuntman/shuntman/internal/ghauth"
+	"github.com/shuntman/shuntman/internal/github"
+	"github.com/shuntman/shuntman/internal/health"
+	"github.com/shuntman/shuntman/internal/machine"
+	"github.com/shuntman/shuntman/internal/mirror"
+	"github.com/shuntman/shuntman/internal/supervisor"
+	"github.com/shuntman/shuntman/internal/vm"
 )
 
 // realServices wires the pool to Docker, GitHub and this machine. Nothing here
@@ -71,7 +71,7 @@ func newRealPool(cfg supervisor.Config, log *slog.Logger) (pool, varWriter, erro
 		// git authenticates with the token the pool already holds: a `gh`
 		// per git call reads the keychain each time, which a loaded Mac can
 		// make time out.
-		Mirror: mirror.Mirror{Root: filepath.Join(cache, "local-ci-pool", "mirror"), Token: tok.Token},
+		Mirror: mirror.Mirror{Root: filepath.Join(cache, "shuntman", "mirror"), Token: tok.Token},
 		Log:    log,
 		Host:   host,
 		Serve:  health.Serve(func() supervisor.Snapshot { return sup.Snapshot() }, supportDir(), log),
@@ -86,7 +86,7 @@ func newRealPool(cfg supervisor.Config, log *slog.Logger) (pool, varWriter, erro
 		VM:       vmBackend(host, home),
 		StateDir: supportDir(),
 		// A docker VM waits for the installed coreslot to admit its room,
-		// asked through `pool hold`; without coreslot it starts at once.
+		// asked through `shuntman hold`; without coreslot it starts at once.
 		Coreslot:   findCoreslot(home),
 		Self:       self,
 		AdmitStart: admit.StartProc,
@@ -151,8 +151,8 @@ func supportDir() string {
 }
 
 // supportDirOn is the directory under Application Support on a Mac, and
-// ~/.local/share/local-ci-pool elsewhere, pinned to HOME rather than
-// XDG_DATA_HOME: the service is given no XDG variables, and pool status run
+// ~/.local/share/shuntman elsewhere, pinned to HOME rather than
+// XDG_DATA_HOME: the service is given no XDG variables, and shuntman status run
 // from a shell that sets one must find the token the service wrote.
 func supportDirOn(goos string) string {
 	if goos == "darwin" {
@@ -160,13 +160,13 @@ func supportDirOn(goos string) string {
 		if err != nil {
 			return ""
 		}
-		return filepath.Join(dir, "local-ci-pool")
+		return filepath.Join(dir, "shuntman")
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(home, ".local", "share", "local-ci-pool")
+	return filepath.Join(home, ".local", "share", "shuntman")
 }
 
 // fetchHealth is GET http://<addr>/healthz, with the pool's health token when

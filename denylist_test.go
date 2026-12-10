@@ -1,4 +1,4 @@
-package localcipool
+package shuntman
 
 import (
 	"os"

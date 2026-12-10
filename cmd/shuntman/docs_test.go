@@ -6,11 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/supervisor"
+	"github.com/shuntman/shuntman/internal/supervisor"
 )
 
 // The README's quickstart and the runbook's "CI went hosted" quote what
-// `pool status` prints. A reader compares their own output with those blocks,
+// `shuntman status` prints. A reader compares their own output with those blocks,
 // so each must be what formatStatus prints for the state it describes,
 // character for character. The quickstart's pool runs without a cap on jobs,
 // which is what a plain ./install.sh gives. docker-class.md quotes a Linux
@@ -72,7 +72,7 @@ func TestDocsQuoteStatusOutput(t *testing.T) {
 		// with that indent removed too.
 		want := formatStatus(c.snap, c.goos)
 		if !strings.Contains(string(doc), want) && !strings.Contains(dedent(string(doc)), want) {
-			t.Errorf("%s does not quote what pool status prints:\n%s", c.file, want)
+			t.Errorf("%s does not quote what shuntman status prints:\n%s", c.file, want)
 		}
 	}
 }
@@ -85,7 +85,7 @@ func TestRunbookQuotesTheFleet(t *testing.T) {
 		t.Fatal(err)
 	}
 	if want := formatFleet(fleetRows(fleetExample(), fleetNow)); !strings.Contains(string(doc), want) {
-		t.Errorf("docs/runbook.md does not quote what pool status --machines prints:\n%s", want)
+		t.Errorf("docs/runbook.md does not quote what shuntman status --machines prints:\n%s", want)
 	}
 }
 

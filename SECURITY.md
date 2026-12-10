@@ -59,7 +59,7 @@ container is code from those repositories. It is not a sandbox for untrusted cod
   it would also break every image whose jobs rely on `sudo`. Keep such programs out of the images
   you serve.
 - Job containers join one bridge network per pool instance, shared by every project the instance
-  serves: `local-ci-pool-<instance>`, where the instance is `main` for the installed pool and
+  serves: `shuntman-<instance>`, where the instance is `main` for the installed pool and
   `probe-<owner>` for a probe.
   It is not one network per project. Traffic between the containers on it is off
   (`com.docker.network.bridge.enable_icc=false`), so a job cannot reach a port that another job
@@ -74,7 +74,7 @@ container is code from those repositories. It is not a sandbox for untrusted cod
 
 ## The routing and the heartbeat variables
 
-The `route` action decides from repository variables, `CI_POOL_HB_<MACHINE>`, and anyone with write
+The `route` action decides from repository variables, `SHUNTMAN_HB_<MACHINE>`, and anyone with write
 access to the repository can set a variable. That person can already edit the workflows, so running
 code gives them nothing they lack. What the variable gives them is routing:
 
@@ -144,8 +144,8 @@ whether each is healthy, and a fixed class for why one is not (`setup`, `image`,
 reasons themselves can quote another project's build or preflight output, so they, the image
 references and the names of stuck jobs go only to a request that carries the pool's health token.
 The pool writes a new random token at each start to `health-<port>.token` (mode 0600) in
-`~/Library/Application Support/local-ci-pool` on macOS and `~/.local/share/local-ci-pool` on Linux,
-which `pool status` reads and no job can. On Linux, and under WSL2 with NAT networking, with rootful
+`~/Library/Application Support/shuntman` on macOS and `~/.local/share/shuntman` on Linux,
+which `shuntman status` reads and no job can. On Linux, and under WSL2 with NAT networking, with rootful
 Docker Engine a job cannot reach `/healthz` at all. The redaction remains for the setups where it
 can: a Mac, Docker Desktop's WSL backend, and, untested, WSL2's mirrored networking.
 

@@ -16,7 +16,7 @@ import (
 )
 
 // namePrefix starts every runner name and container name the pool creates.
-const namePrefix = "local-ci-"
+const namePrefix = "shuntman-"
 
 // Every call the scaler makes runs under the listener's context, which the
 // Adapter strips of cancellation while it handles a message, so each is

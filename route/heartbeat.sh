@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Heartbeat writer for local-ci-pool's routing action, for runners that are not
+# Heartbeat writer for shuntman's routing action, for runners that are not
 # this pool (deckhand, runscaler, mac-runner, a plain self-hosted runner).
 #
 #   heartbeat.sh --repo OWNER/NAME --machine NAME --slots N --arch ARCH [--check CMD]
 #
-# It sets the repository variable CI_POOL_HB_<MACHINE> to
+# It sets the repository variable SHUNTMAN_HB_<MACHINE> to
 # "<unix epoch> <slots> 0 <arch>", the value route.sh accepts as a fresh
 # heartbeat for five minutes. The third field, the free slots, is always 0: the
 # script does not know what is in use, so it never holds a pool back in
@@ -139,4 +139,4 @@ if [[ "$have_check" == true ]]; then
   fi
 fi
 
-exec gh variable set "CI_POOL_HB_${machine}" --repo "$repo" --body "$now $slots 0 $arch"
+exec gh variable set "SHUNTMAN_HB_${machine}" --repo "$repo" --body "$now $slots 0 $arch"

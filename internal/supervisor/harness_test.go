@@ -23,13 +23,13 @@ import (
 	"github.com/moby/moby/api/types/system"
 	"github.com/moby/moby/client"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/admit"
-	"github.com/Nezhinskiy/local-ci-pool/internal/discovery"
-	"github.com/Nezhinskiy/local-ci-pool/internal/fakeactions"
-	"github.com/Nezhinskiy/local-ci-pool/internal/github"
-	"github.com/Nezhinskiy/local-ci-pool/internal/machine"
-	"github.com/Nezhinskiy/local-ci-pool/internal/runner"
-	"github.com/Nezhinskiy/local-ci-pool/internal/runnermount"
+	"github.com/shuntman/shuntman/internal/admit"
+	"github.com/shuntman/shuntman/internal/discovery"
+	"github.com/shuntman/shuntman/internal/fakeactions"
+	"github.com/shuntman/shuntman/internal/github"
+	"github.com/shuntman/shuntman/internal/machine"
+	"github.com/shuntman/shuntman/internal/runner"
+	"github.com/shuntman/shuntman/internal/runnermount"
 )
 
 const (
@@ -1043,7 +1043,7 @@ func (h *harness) deps() Deps {
 		Mirror:     h.mirrorDep(),
 		StateDir:   h.stateDir,
 		Coreslot:   h.coreslotPath,
-		Self:       "/opt/example/bin/pool",
+		Self:       "/opt/example/bin/shuntman",
 		AdmitStart: h.coreslot.start,
 	}
 }

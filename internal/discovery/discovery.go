@@ -1,5 +1,5 @@
 // Package discovery finds the repositories that opted in to the pool by
-// committing .github/local-ci.json, and parses that marker.
+// committing .github/shuntman.json, and parses that marker.
 package discovery
 
 import (
@@ -16,14 +16,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/github"
-	"github.com/Nezhinskiy/local-ci-pool/internal/machine"
+	"github.com/shuntman/shuntman/internal/github"
+	"github.com/shuntman/shuntman/internal/machine"
 )
 
 // MarkerPath is where a repository commits its opt-in marker.
-const MarkerPath = ".github/local-ci.json"
+const MarkerPath = ".github/shuntman.json"
 
-// Marker is a parsed .github/local-ci.json. Exactly one form is set: Image, or
+// Marker is a parsed .github/shuntman.json. Exactly one form is set: Image, or
 // Dockerfile together with Inputs. Docker is optional and independent of the
 // form.
 type Marker struct {
@@ -295,7 +295,7 @@ type Options struct {
 	OnlyRepo  string // owner/name; consider this repository only
 	MarkerRef string // read the marker at this branch instead of the default branch
 	// Cache keeps marker reads between passes; nil reads every marker (a
-	// one-shot pass, such as pool forget).
+	// one-shot pass, such as shuntman forget).
 	Cache *Cache
 }
 

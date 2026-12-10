@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/fakeactions"
-	"github.com/Nezhinskiy/local-ci-pool/internal/runner"
+	"github.com/shuntman/shuntman/internal/fakeactions"
+	"github.com/shuntman/shuntman/internal/runner"
 )
 
 // Each listener advertises the slots its project could use: the free slots

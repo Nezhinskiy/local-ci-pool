@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/admit"
-	"github.com/Nezhinskiy/local-ci-pool/internal/supervisor"
+	"github.com/shuntman/shuntman/internal/admit"
+	"github.com/shuntman/shuntman/internal/supervisor"
 )
 
 // cmdStatus prints the state of the pool that is running on this machine, read
@@ -45,11 +45,11 @@ func cmdStatus(ctx context.Context, args []string, stdout, stderr io.Writer, svc
 
 	status, body, err := svc.fetchHealth(ctx, *addr)
 	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "pool: not running (nothing answers on %s); %s\n", *addr, notRunningHint(svc.goos))
+		_, _ = fmt.Fprintf(stderr, "shuntman: not running (nothing answers on %s); %s\n", *addr, notRunningHint(svc.goos))
 		return exitNotRunning
 	}
 	if status != http.StatusOK && status != http.StatusServiceUnavailable {
-		_, _ = fmt.Fprintf(stderr, "pool: %s answered HTTP %d, which is not the pool's health endpoint\n", *addr, status)
+		_, _ = fmt.Fprintf(stderr, "shuntman: %s answered HTTP %d, which is not the pool's health endpoint\n", *addr, status)
 		return exitError
 	}
 	code := exitOK
@@ -61,11 +61,11 @@ func cmdStatus(ctx context.Context, args []string, stdout, stderr io.Writer, svc
 	// sequences to the terminal.
 	var snap supervisor.Snapshot
 	if err := json.Unmarshal(body, &snap); err != nil {
-		_, _ = fmt.Fprintf(stderr, "pool: %s answered something that is not the pool's state: %v\n", *addr, err)
+		_, _ = fmt.Fprintf(stderr, "shuntman: %s answered something that is not the pool's state: %v\n", *addr, err)
 		return exitError
 	}
 	if snap.Version == "" {
-		_, _ = fmt.Fprintf(stderr, "pool: %s answered JSON that is not the pool's state (no version)\n", *addr)
+		_, _ = fmt.Fprintf(stderr, "shuntman: %s answered JSON that is not the pool's state (no version)\n", *addr)
 		return exitError
 	}
 	if *asJSON {
@@ -80,9 +80,9 @@ func cmdStatus(ctx context.Context, args []string, stdout, stderr io.Writer, svc
 // service manager on this OS.
 func notRunningHint(goos string) string {
 	if goos == "darwin" {
-		return "see launchctl print gui/$(id -u)/com.local-ci-pool.pool"
+		return "see launchctl print gui/$(id -u)/io.github.shuntman"
 	}
-	return "see systemctl status local-ci-pool and journalctl -u local-ci-pool"
+	return "see systemctl status shuntman and journalctl -u shuntman"
 }
 
 // clean makes s safe to print on a terminal: every control character (below
@@ -156,7 +156,7 @@ func formatStatus(s supervisor.Snapshot, goos string) string {
 		}
 	}
 	if s.Redacted {
-		b.WriteString("reasons shown as classes only: the pool's health token could not be read; run pool status as the user the pool runs as\n")
+		b.WriteString("reasons shown as classes only: the pool's health token could not be read; run shuntman status as the user the pool runs as\n")
 	}
 	return b.String()
 }

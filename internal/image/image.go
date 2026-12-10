@@ -21,9 +21,9 @@ import (
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/discovery"
-	"github.com/Nezhinskiy/local-ci-pool/internal/dockerutil"
-	"github.com/Nezhinskiy/local-ci-pool/internal/runnermount"
+	"github.com/shuntman/shuntman/internal/discovery"
+	"github.com/shuntman/shuntman/internal/dockerutil"
+	"github.com/shuntman/shuntman/internal/runnermount"
 )
 
 const (
@@ -65,7 +65,7 @@ type Mirror interface {
 // Ensure makes the project's job image available and returns the reference to
 // run. The image form is pulled by digest and the digest is checked on the pulled
 // image. The Dockerfile form is built from a git archive of the marker's inputs
-// at the ref's commit, tagged local-ci/<identity>:<TagDigest>; an
+// at the ref's commit, tagged shuntman-job/<identity>:<TagDigest>; an
 // existing tag is reused, so a commit that leaves the inputs alone costs nothing.
 func Ensure(ctx context.Context, d Docker, m Mirror, p discovery.Project) (string, error) {
 	switch {
@@ -124,7 +124,7 @@ func ensureBuilt(ctx context.Context, d Docker, m Mirror, p discovery.Project) (
 	if err != nil {
 		return "", fmt.Errorf("digesting the build inputs of %s: %w", p.Repo, err)
 	}
-	tag := "local-ci/" + p.Identity + ":" + TagDigest(digest, p.Marker.Dockerfile)
+	tag := "shuntman-job/" + p.Identity + ":" + TagDigest(digest, p.Marker.Dockerfile)
 	if _, err := d.ImageInspect(ctx, tag); err == nil {
 		return tag, nil
 	}
@@ -247,7 +247,7 @@ type ids struct {
 	rootGroup bool
 }
 
-var idLine = regexp.MustCompile(`^local-ci: uid ([0-9]+) gid ([0-9]+) groups((?: [0-9]+)*)$`)
+var idLine = regexp.MustCompile(`^shuntman: uid ([0-9]+) gid ([0-9]+) groups((?: [0-9]+)*)$`)
 
 // preflightAs runs the entrypoint with --preflight as user and returns the
 // effective uid and gid and the runner version it printed. The entrypoint is set as
@@ -267,7 +267,7 @@ func preflightAs(ctx context.Context, d Docker, ref string, m runnermount.Mount,
 			// An image's BASH_ENV (or ENV) would run before the entrypoint
 			// and could print a uid line of its own; empty, bash reads none.
 			Env:    []string{"HOME=/tmp/home", "BASH_ENV=", "ENV="},
-			Labels: map[string]string{"local-ci-pool": "preflight"},
+			Labels: map[string]string{"io.github.shuntman": "preflight"},
 		},
 		HostConfig: &container.HostConfig{
 			Init:        &init,

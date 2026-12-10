@@ -1,7 +1,7 @@
 // Package admit asks coreslot, the Mac's memory admission, for room for a
 // runner that took its job and is parked before the job's first step. Each
 // parked runner gets one request: `coreslot run` with the class's size, whose
-// command, `pool hold`, reports the admission on one stdout line and then waits
+// command, `shuntman hold`, reports the admission on one stdout line and then waits
 // on its stdin, so the room stays held until the pool closes that pipe.
 //
 // A request can only fail towards waking the runner without the budget, never

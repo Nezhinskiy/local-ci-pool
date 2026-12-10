@@ -1,6 +1,6 @@
-name: local-ci-pool route
+name: shuntman route
 description: >-
-  Choose between the local-ci-pool runners and a GitHub-hosted label from the
+  Choose between the shuntman runners and a GitHub-hosted label from the
   machine heartbeats stored in the repository variables.
 
 inputs:

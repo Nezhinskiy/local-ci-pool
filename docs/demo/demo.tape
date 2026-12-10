@@ -2,7 +2,7 @@
 #
 # Nothing here is faked or typed in by hand afterwards: every line on screen is printed by the real
 # programs of this checkout, run against fixtures in a scratch directory with a scratch HOME:
-#   - `pool status` is the real binary (built from ./cmd/pool). It reads a health endpoint, and that
+#   - `shuntman status` is the real binary (built from ./cmd/shuntman). It reads a health endpoint, and that
 #     endpoint is a stand-in: fake-healthz.py serves docs/demo/healthz.json (neutral names, not a
 #     real pool). So the machine name, the repositories and the slot count are fixture data.
 #   - `./route.sh` is the real route/route.sh, the script behind the `route` action. The heartbeat
@@ -31,12 +31,12 @@ Show
 
 Type "# A Mac with the pool running serves two private repositories." Enter
 Sleep 600ms
-Type "pool status --health-addr 127.0.0.1:18477" Enter
+Type "shuntman status --health-addr 127.0.0.1:18477" Enter
 Sleep 4s
 
 Type "# Its heartbeat is a repository variable: unix time and slots. This one is 60 s old." Enter
 Sleep 600ms
-Type `VARS_JSON='{"CI_POOL_HB_EXAMPLEMAC":"1792999940 7"}' ./route.sh` Enter
+Type `VARS_JSON='{"SHUNTMAN_HB_EXAMPLEMAC":"1792999940 7"}' ./route.sh` Enter
 Sleep 5s
 
 Hide
@@ -45,12 +45,12 @@ Sleep 500ms
 Show
 Type "# The Mac goes to sleep. Nothing answers any more." Enter
 Sleep 600ms
-Type "pool status --health-addr 127.0.0.1:18477; echo exit $?" Enter
+Type "shuntman status --health-addr 127.0.0.1:18477; echo exit $?" Enter
 Sleep 4s
 
 Type "# Ten minutes on, the last heartbeat is stale." Enter
 Sleep 600ms
-Type `VARS_JSON='{"CI_POOL_HB_EXAMPLEMAC":"1792999400 7"}' ./route.sh` Enter
+Type `VARS_JSON='{"SHUNTMAN_HB_EXAMPLEMAC":"1792999400 7"}' ./route.sh` Enter
 Sleep 7s
 
 Hide

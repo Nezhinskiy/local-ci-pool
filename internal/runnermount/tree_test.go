@@ -89,10 +89,10 @@ func TestTreeIsTheImageWithoutTheInitLayer(t *testing.T) {
 	if want := []string{"bin/", "bin/Runner.Listener", "entrypoint.sh", "run.sh"}; !slices.Equal(got, want) {
 		t.Fatalf("tree %v, want %v", got, want)
 	}
-	if len(f.created) != 1 || f.created[0].Config.Image != Ref("2.338.0") || f.created[0].Name != "local-ci-tree-2.338.0" {
+	if len(f.created) != 1 || f.created[0].Config.Image != Ref("2.338.0") || f.created[0].Name != "shuntman-tree-2.338.0" {
 		t.Fatalf("created %+v", f.created)
 	}
-	if want := []string{"local-ci-tree-2.338.0", "local-ci-tree-2.338.0"}; !slices.Equal(f.removed, want) {
+	if want := []string{"shuntman-tree-2.338.0", "shuntman-tree-2.338.0"}; !slices.Equal(f.removed, want) {
 		t.Fatalf("removed %v, want %v", f.removed, want)
 	}
 }

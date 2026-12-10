@@ -1,5 +1,5 @@
 # Benchmark workload: the same Go tests on three runner labels, to compare a
-# Mac served by local-ci-pool with GitHub-hosted runners.
+# Mac served by shuntman with GitHub-hosted runners.
 #
 # This is a template, not a workflow of this repository: it lives outside
 # .github/workflows so it never runs here. To use it, copy it into the
@@ -21,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Commit of Nezhinskiy/local-ci-pool whose tests are timed
+        description: Commit of shuntman/shuntman whose tests are timed
         type: string
         default: b1a51f5ff796b32928614e558129ad2efbb94688
 
@@ -43,7 +43,7 @@ jobs:
       # The repository is public, so no token is needed.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: Nezhinskiy/local-ci-pool
+          repository: shuntman/shuntman
           ref: ${{ inputs.ref }}
           persist-credentials: false
       - name: Set up Go

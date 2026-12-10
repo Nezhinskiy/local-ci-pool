@@ -16,11 +16,11 @@ import (
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/ghauth"
-	"github.com/Nezhinskiy/local-ci-pool/internal/github"
-	"github.com/Nezhinskiy/local-ci-pool/internal/image"
-	"github.com/Nezhinskiy/local-ci-pool/internal/machine"
-	"github.com/Nezhinskiy/local-ci-pool/internal/runnermount"
+	"github.com/shuntman/shuntman/internal/ghauth"
+	"github.com/shuntman/shuntman/internal/github"
+	"github.com/shuntman/shuntman/internal/image"
+	"github.com/shuntman/shuntman/internal/machine"
+	"github.com/shuntman/shuntman/internal/runnermount"
 )
 
 const (
@@ -115,7 +115,7 @@ func TestRealMount(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("runner %s mount %+v", m.Version, m.Spec)
-	if m.Spec.Type != mount.TypeImage || !m.Spec.ReadOnly || m.Spec.Target != "/opt/local-ci" || m.Spec.Source != "local-ci-pool/runner:"+m.Version {
+	if m.Spec.Type != mount.TypeImage || !m.Spec.ReadOnly || m.Spec.Target != "/opt/shuntman" || m.Spec.Source != "shuntman/runner:"+m.Version {
 		t.Fatalf("unexpected mount %+v", m.Spec)
 	}
 	if gh.downloads.Load() != 1 {
@@ -125,7 +125,7 @@ func TestRealMount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if img.Config == nil || len(img.Config.Labels["local-ci-pool.runner-sha256"]) != 64 || len(img.Config.Labels["local-ci-pool.entrypoint-sha256"]) != 64 {
+	if img.Config == nil || len(img.Config.Labels["io.github.shuntman.runner-sha256"]) != 64 || len(img.Config.Labels["io.github.shuntman.entrypoint-sha256"]) != 64 {
 		t.Fatalf("the image carries no verification labels: %+v", img.Config)
 	}
 
@@ -142,7 +142,7 @@ func TestRealMount(t *testing.T) {
 	if !haveImage(ctx, cli, bareUbuntu) {
 		t.Skipf("%s is not available locally", bareUbuntu)
 	}
-	code, out := runOnce(t, ctx, cli, bareUbuntu, m, "1001", []string{"/bin/sh", "-c", "touch /opt/local-ci/x 2>&1; ls /opt/local-ci"}, nil)
+	code, out := runOnce(t, ctx, cli, bareUbuntu, m, "1001", []string{"/bin/sh", "-c", "touch /opt/shuntman/x 2>&1; ls /opt/shuntman"}, nil)
 	t.Logf("read-only check (exit %d):\n%s", code, out)
 	if !strings.Contains(out, "Read-only file system") {
 		t.Errorf("the mount is writable:\n%s", out)
@@ -152,7 +152,7 @@ func TestRealMount(t *testing.T) {
 			t.Errorf("the mount lacks %s:\n%s", want, out)
 		}
 	}
-	code, out = runOnce(t, ctx, cli, bareUbuntu, m, "1001", []string{"/opt/local-ci/entrypoint.sh"}, nil)
+	code, out = runOnce(t, ctx, cli, bareUbuntu, m, "1001", []string{"/opt/shuntman/entrypoint.sh"}, nil)
 	if code != 2 || !strings.Contains(out, "no JIT configuration") {
 		t.Errorf("entrypoint without a configuration: exit %d, output %q", code, out)
 	}
@@ -178,20 +178,11 @@ func TestRealMount(t *testing.T) {
 	})
 
 	// 5. Prune removes an older unused runner image and spares the current one
-	// and any image a container mounts. It also removes the trees an older pool
-	// left under local-ci/runner, so it does not run where such a pool may
-	// still be installed: its next job would find no tree.
-	olds, err := cli.ImageList(ctx, client.ImageListOptions{Filters: make(client.Filters).Add("reference", "local-ci/runner:*").Add("label", "local-ci-pool.runner-sha256")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(olds.Items) > 0 {
-		t.Skipf("skipping Prune: runner trees under local-ci/runner may belong to an installed pool")
-	}
+	// and any image a container mounts.
 	cleanup := func(tag string) {
 		_, _ = cli.ImageRemove(context.WithoutCancel(ctx), tag, client.ImageRemoveOptions{Force: true})
 	}
-	const stale, busy = "local-ci-pool/runner:0.0.1-smoke-stale", "local-ci-pool/runner:0.0.2-smoke-busy"
+	const stale, busy = "shuntman/runner:0.0.1-smoke-stale", "shuntman/runner:0.0.2-smoke-busy"
 	for _, tag := range []string{stale, busy} {
 		if _, err := cli.ImageTag(ctx, client.ImageTagOptions{Source: m.Spec.Source, Target: tag}); err != nil {
 			t.Fatal(err)
@@ -200,7 +191,7 @@ func TestRealMount(t *testing.T) {
 	}
 	held, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Config:     &container.Config{Image: bareUbuntu, Cmd: []string{"true"}},
-		HostConfig: &container.HostConfig{Mounts: []mount.Mount{{Type: mount.TypeImage, Source: busy, Target: "/opt/local-ci", ReadOnly: true}}},
+		HostConfig: &container.HostConfig{Mounts: []mount.Mount{{Type: mount.TypeImage, Source: busy, Target: "/opt/shuntman", ReadOnly: true}}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -211,7 +202,7 @@ func TestRealMount(t *testing.T) {
 	if err := runnermount.Prune(ctx, cli, m.Version); err != nil {
 		t.Fatal(err)
 	}
-	left, err := cli.ImageList(ctx, client.ImageListOptions{Filters: make(client.Filters).Add("reference", "local-ci-pool/runner:*")})
+	left, err := cli.ImageList(ctx, client.ImageListOptions{Filters: make(client.Filters).Add("reference", "shuntman/runner:*")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +228,7 @@ func TestRealMount(t *testing.T) {
 // stub that reports the signal it gets, then execs the pool's real entrypoint.
 // run.sh and run-helper.sh are the real ones from the release.
 const termScript = `set -e
-mkdir -p /tmp/m && cp -a /opt/local-ci/. /tmp/m/
+mkdir -p /tmp/m && cp -a /opt/shuntman/. /tmp/m/
 cat > /tmp/m/bin/Runner.Listener <<'X'
 #!/bin/bash
 trap 'echo LISTENER-GOT-INT; exit 9' INT
@@ -247,7 +238,7 @@ while :; do sleep 0.05; done
 X
 chmod +x /tmp/m/bin/Runner.Listener
 export LOCAL_CI_TEST_HOOKS=1 LOCAL_CI_MOUNT=/tmp/m LOCAL_CI_ROOT=/tmp/root
-exec /opt/local-ci/entrypoint.sh <<< JIT-VALUE
+exec /opt/shuntman/entrypoint.sh <<< JIT-VALUE
 `
 
 func containerLogs(ctx context.Context, cli *client.Client, id string) string {

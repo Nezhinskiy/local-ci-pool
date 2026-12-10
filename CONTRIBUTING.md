@@ -3,7 +3,7 @@
 ## Tests
 
 - Building from source needs Go 1.27.3 or newer, the `go` line of `go.mod`; CI and the release use
-  the current stable Go. `go build ./cmd/pool` builds the binary. The installer never uses it: it
+  the current stable Go. `go build ./cmd/shuntman` builds the binary. The installer never uses it: it
   installs a published release.
 - Run `go test -race ./...` before every change. CI runs the same command.
 - CI also runs `gofmt -l .`, `go vet`, `staticcheck`, `govulncheck`, `actionlint` and `shellcheck`
@@ -24,7 +24,7 @@ You may use coding assistants. In the pull request, say which parts a tool wrote
 and be ready to explain any of them. Pull requests that cannot answer a reviewer's question about
 their own code are closed. Issues and comments must be written or checked by you; do not paste
 unreviewed model output. Open tasks are labelled
-[`help wanted`](https://github.com/Nezhinskiy/local-ci-pool/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22).
+[`help wanted`](https://github.com/shuntman/shuntman/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22).
 
 ## Public repository hygiene
 

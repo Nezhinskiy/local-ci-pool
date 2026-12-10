@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/fakeactions"
+	"github.com/shuntman/shuntman/internal/fakeactions"
 )
 
 func TestHeld(t *testing.T) {
@@ -18,7 +18,7 @@ func TestHeld(t *testing.T) {
 	}
 	order := []string{"ALPHA", "BETA"}
 	room := func(m string, age int, free string) map[string]string {
-		return map[string]string{"CI_POOL_HB_" + m: hb(age, "2", free)}
+		return map[string]string{"SHUNTMAN_HB_" + m: hb(age, "2", free)}
 	}
 	for _, c := range []struct {
 		name     string
@@ -41,13 +41,13 @@ func TestHeld(t *testing.T) {
 		{"unlisted_after_listed_by_name/later_by_name", order, "DELTA", "", room("GAMMA", 0, "1"), false},
 		{"unlisted_after_listed_by_name/after_self", order, "BETA", "", room("DELTA", 0, "1"), false},
 		{"other_architecture_does_not_hold", order, "BETA", "amd64", room("ALPHA", 0, "1"), false},
-		{"same_architecture_holds/amd64", order, "BETA", "amd64", map[string]string{"CI_POOL_HB_ALPHA": fmt.Sprintf("%d 2 1 amd64", now.Unix())}, true},
-		{"malformed_does_not_hold/three_fields", order, "BETA", "arm64", map[string]string{"CI_POOL_HB_ALPHA": fmt.Sprintf("%d 2 1", now.Unix())}, false},
-		{"malformed_does_not_hold/trailing_space", order, "BETA", "arm64", map[string]string{"CI_POOL_HB_ALPHA": hb(0, "2", "1") + " "}, false},
-		{"malformed_does_not_hold/upper_case_arch", order, "BETA", "arm64", map[string]string{"CI_POOL_HB_ALPHA": fmt.Sprintf("%d 2 1 ARM64", now.Unix())}, false},
+		{"same_architecture_holds/amd64", order, "BETA", "amd64", map[string]string{"SHUNTMAN_HB_ALPHA": fmt.Sprintf("%d 2 1 amd64", now.Unix())}, true},
+		{"malformed_does_not_hold/three_fields", order, "BETA", "arm64", map[string]string{"SHUNTMAN_HB_ALPHA": fmt.Sprintf("%d 2 1", now.Unix())}, false},
+		{"malformed_does_not_hold/trailing_space", order, "BETA", "arm64", map[string]string{"SHUNTMAN_HB_ALPHA": hb(0, "2", "1") + " "}, false},
+		{"malformed_does_not_hold/upper_case_arch", order, "BETA", "arm64", map[string]string{"SHUNTMAN_HB_ALPHA": fmt.Sprintf("%d 2 1 ARM64", now.Unix())}, false},
 		{"spill_ignores_malformed_and_future", order, "GAMMA", "arm64", map[string]string{
-			"CI_POOL_HB_alpha": hb(0, "2", "1"), "CI_POOL_HB_ALPHA": hb(0, "2", "9"), "CI_POOL_HB_ALPHA\n": hb(0, "2", "1"),
-			"CI_POOL_HB_ABCDEFGHIJKLM": hb(0, "2", "1"), "CI_POOL_HB_DELTA": hb(0, "2", "1") + "\n", "CI_POOL_HB_BETA": hb(-100000, "2", "1"),
+			"SHUNTMAN_HB_alpha": hb(0, "2", "1"), "SHUNTMAN_HB_ALPHA": hb(0, "2", "9"), "SHUNTMAN_HB_ALPHA\n": hb(0, "2", "1"),
+			"SHUNTMAN_HB_ABCDEFGHIJKLM": hb(0, "2", "1"), "SHUNTMAN_HB_DELTA": hb(0, "2", "1") + "\n", "SHUNTMAN_HB_BETA": hb(-100000, "2", "1"),
 		}, false},
 	} {
 		if c.selfArch == "" {
@@ -71,7 +71,7 @@ func spillHarness(t *testing.T, factor time.Duration, order string) *harness {
 
 // A fresh ALPHA heartbeat with room, at the clock's time.
 func (h *harness) alphaHasRoom(string) (map[string]string, error) {
-	return map[string]string{"CI_POOL_HB_ALPHA": fmt.Sprintf("%d 2 1 arm64", h.clock.Now().Unix())}, nil
+	return map[string]string{"SHUNTMAN_HB_ALPHA": fmt.Sprintf("%d 2 1 arm64", h.clock.Now().Unix())}, nil
 }
 
 // Without a machine order nothing reads the variables, and the capacity is
@@ -107,7 +107,7 @@ func TestSpillHoldsTheCapacity(t *testing.T) {
 	h.gh.variables = func(full string) (map[string]string, error) {
 		vars, err := h.alphaHasRoom(full)
 		if stale.Load() {
-			vars["CI_POOL_HB_ALPHA"] = fmt.Sprintf("%d 2 1 arm64", h.clock.Now().Unix()-301)
+			vars["SHUNTMAN_HB_ALPHA"] = fmt.Sprintf("%d 2 1 arm64", h.clock.Now().Unix()-301)
 		}
 		return vars, err
 	}

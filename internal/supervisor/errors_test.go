@@ -7,7 +7,7 @@ import (
 
 	"github.com/actions/scaleset"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/github"
+	"github.com/shuntman/shuntman/internal/github"
 )
 
 // The scale set errors below are shaped as actions/scaleset's

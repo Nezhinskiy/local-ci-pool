@@ -1,4 +1,4 @@
-package localcipool
+package shuntman
 
 import (
 	"encoding/json"
@@ -179,14 +179,14 @@ func TestReleaseBuildsLinuxWithTheSystemdTemplate(t *testing.T) {
 	for _, want := range []string{
 		`(?m)^    goos:\n      - darwin\n      - linux\n`,
 		`(?m)^    goarch:\n      - arm64\n      - amd64\n`,
-		`(?m)^      - src: launchd/com\.local-ci-pool\.pool\.plist\.tmpl\n        dst: launchd/com\.local-ci-pool\.pool\.plist\.tmpl\n`,
-		`(?m)^      - src: systemd/local-ci-pool\.service\.tmpl\n        dst: systemd/local-ci-pool\.service\.tmpl\n`,
+		`(?m)^      - src: launchd/io\.github\.shuntman\.plist\.tmpl\n        dst: launchd/io\.github\.shuntman\.plist\.tmpl\n`,
+		`(?m)^      - src: systemd/shuntman\.service\.tmpl\n        dst: systemd/shuntman\.service\.tmpl\n`,
 	} {
 		if !regexp.MustCompile(want).Match(b) {
 			t.Errorf(".goreleaser.yaml lacks %q", want)
 		}
 	}
-	if _, err := os.Stat("systemd/local-ci-pool.service.tmpl"); err != nil {
+	if _, err := os.Stat("systemd/shuntman.service.tmpl"); err != nil {
 		t.Error(err)
 	}
 }

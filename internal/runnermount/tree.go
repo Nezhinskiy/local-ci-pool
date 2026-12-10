@@ -31,7 +31,7 @@ var initLayer = map[string]bool{
 // mount: it exports a never-started container of the tree image, without the files Docker adds to every
 // container. Close removes the container. A container a killed pool left is removed before the next export.
 func Tree(ctx context.Context, d TreeDocker, m Mount) (io.ReadCloser, error) {
-	name := "local-ci-tree-" + m.Version
+	name := "shuntman-tree-" + m.Version
 	remove := func() {
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()

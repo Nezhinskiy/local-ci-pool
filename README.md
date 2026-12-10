@@ -1,7 +1,7 @@
-# local-ci-pool
+# shuntman
 
-[![ci](https://github.com/Nezhinskiy/local-ci-pool/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Nezhinskiy/local-ci-pool/actions/workflows/ci.yml?query=branch%3Amain)
-[![Latest release](https://img.shields.io/github/v/release/Nezhinskiy/local-ci-pool)](https://github.com/Nezhinskiy/local-ci-pool/releases/latest)
+[![ci](https://github.com/shuntman/shuntman/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/shuntman/shuntman/actions/workflows/ci.yml?query=branch%3Amain)
+[![Latest release](https://img.shields.io/github/v/release/shuntman/shuntman)](https://github.com/shuntman/shuntman/releases/latest)
 
 A pool of ephemeral GitHub Actions runners on the Macs you already own, and on Linux machines and
 Windows PCs (through WSL2), for private repositories on a personal account. A machine runs each job
@@ -16,9 +16,9 @@ the installer and the service, without a real job; other combinations are untest
 
 ![Each Mac writes a heartbeat into a repository variable; a hosted route job reads it and sends the jobs to the Mac's label, or to a hosted label when no heartbeat is fresh](docs/img/routing.svg)
 
-![pool status, then route: a Mac with a fresh heartbeat gets the job, a sleeping one falls back to hosted](docs/demo/demo.gif)
+![shuntman status, then route: a Mac with a fresh heartbeat gets the job, a sleeping one falls back to hosted](docs/demo/demo.gif)
 
-*Recorded against fixtures with the real `pool` and `route.sh`; see [docs/demo](docs/demo).*
+*Recorded against fixtures with the real `shuntman` and `route.sh`; see [docs/demo](docs/demo).*
 
 ## Why
 
@@ -50,9 +50,9 @@ that meets the [Requirements](#requirements):
 ```sh
 gh auth login --scopes repo,workflow,read:org
 # in a private repository you own: commit the marker and the route job (Quick Start steps 2 and 3)
-gh repo clone Nezhinskiy/local-ci-pool && cd local-ci-pool
+gh repo clone shuntman/shuntman && cd shuntman
 git checkout "$(gh release view --json tagName --jq .tagName)" && ./install.sh
-"$HOME/Library/Application Support/local-ci-pool/bin/pool" status   # Linux: ~/.local/share/local-ci-pool/bin/pool status
+"$HOME/Library/Application Support/shuntman/bin/shuntman" status   # Linux: ~/.local/share/shuntman/bin/shuntman status
 ```
 
 ## Requirements
@@ -121,7 +121,7 @@ If it fails: the installer in step 4 names the same checks and says what to chan
 ### 2. Mark a repository
 
 Opt a private repository that your account owns in by committing [the marker](#the-marker),
-`.github/local-ci.json`, to its default branch. (For a trial, create one with `gh repo create alpha
+`.github/shuntman.json`, to its default branch. (For a trial, create one with `gh repo create alpha
 --private --clone --add-readme`, and `cd` into it.) The job runs in the image the marker names, not in GitHub's runner image. To start, let
 the pool build a minimal one from the repository itself:
 
@@ -141,10 +141,10 @@ The pool needs three things from any job image, and this one has them:
 - `bash`: the pool's entrypoint is a bash script.
 - glibc and a CA bundle, at `/etc/ssl/certs/ca-certificates.crt` or `/etc/pki/tls/certs/ca-bundle.crt`
   and not empty: without one the runner retries its TLS handshake forever, so the preflight refuses
-  the image (`local-ci: image has no CA bundle`). A bare `ubuntu:24.04` fails that way.
+  the image (`shuntman: image has no CA bundle`). A bare `ubuntu:24.04` fails that way.
 - A user that is not root. Without a non-root `USER` in the Dockerfile the job runs as `1001:1001`.
 
-The pool mounts the runner at `/opt/local-ci` and starts its own entrypoint there, so the image needs
+The pool mounts the runner at `/opt/shuntman` and starts its own entrypoint there, so the image needs
 no runner and no `ENTRYPOINT`. The image has no toolchain and no `git`; add what your jobs need to
 the Dockerfile, and pin `FROM` by digest once it works. The marker can also name a prebuilt image
 pinned by digest ([below](#the-marker)).
@@ -153,16 +153,16 @@ Write the two files, then commit and push them to the default branch. `OWNER/NAM
 later steps is your repository as `gh repo view --json nameWithOwner --jq .nameWithOwner` prints it:
 
 ```sh
-git add .github/local-ci.json ci/Dockerfile
-git commit -m "Opt in to local-ci-pool"
+git add .github/shuntman.json ci/Dockerfile
+git commit -m "Opt in to shuntman"
 git push
-gh api repos/OWNER/NAME/contents/.github/local-ci.json --jq .path
+gh api repos/OWNER/NAME/contents/.github/shuntman.json --jq .path
 ```
 
 You should see the file on the default branch:
 
 ```
-.github/local-ci.json
+.github/shuntman.json
 ```
 
 If it fails: the marker is read when the pool starts and then on every discovery pass, within 10
@@ -177,7 +177,7 @@ name reduced to `[a-z0-9-]` ([how](#the-marker)), and `<40-hex sha>` replaced by
 latest release:
 
 ```sh
-gh api "repos/Nezhinskiy/local-ci-pool/commits/$(gh release view --repo Nezhinskiy/local-ci-pool --json tagName --jq .tagName)" --jq .sha
+gh api "repos/shuntman/shuntman/commits/$(gh release view --repo shuntman/shuntman --json tagName --jq .tagName)" --jq .sha
 ```
 
 ```yaml
@@ -190,7 +190,7 @@ jobs:
       label: ${{ steps.route.outputs.label }}
     steps:
       - id: route
-        uses: Nezhinskiy/local-ci-pool/route@<40-hex sha>
+        uses: shuntman/shuntman/route@<40-hex sha>
         with:
           vars-json: ${{ toJSON(vars) }}
           identity: alpha
@@ -225,7 +225,7 @@ The installer downloads the latest release, verifies its build provenance with `
 starts a launchd agent. `./install.sh --dry-run` shows what it would do first.
 
 ```sh
-gh repo clone Nezhinskiy/local-ci-pool && cd local-ci-pool
+gh repo clone shuntman/shuntman && cd shuntman
 git checkout "$(gh release view --json tagName --jq .tagName)"
 ./install.sh
 ```
@@ -235,7 +235,7 @@ answering (the version is the latest release; the machine name is your `LocalHos
 and cut to its letters and digits, at most 12):
 
 ```
-machine: examplemacbo (3 slots; heartbeat variable CI_POOL_HB_EXAMPLEMACBO)
+machine: examplemacbo (3 slots; heartbeat variable SHUNTMAN_HB_EXAMPLEMACBO)
 downloading v0.9.0 for darwin_arm64
 verifying the build provenance of …
 release: v0.9.0 9a7290a
@@ -248,19 +248,19 @@ If it fails, it says why, and the checks run before it replaces anything: `gh is
 … did not verify; nothing was installed`. See [Install](docs/runbook.md#install). A pool that is not
 ready within a minute is only reported: the first start downloads the runner and builds its image.
 The installed binary is not on your `PATH`, and the pool does not run in your shell; it logs to
-`~/Library/Logs/local-ci-pool/pool.log`.
+`~/Library/Logs/shuntman/shuntman.log`.
 
-On Linux and WSL2 the same commands install the pool as the systemd unit `local-ci-pool`. The
+On Linux and WSL2 the same commands install the pool as the systemd unit `shuntman`. The
 installer prints the commands it runs with `sudo` before the first one, and `--dry-run` lists them.
-The binary is `~/.local/share/local-ci-pool/bin/pool`, and the logs are in the journal
-(`journalctl -u local-ci-pool`). A first start that is still building the runner image after
+The binary is `~/.local/share/shuntman/bin/shuntman`, and the logs are in the journal
+(`journalctl -u shuntman`). A first start that is still building the runner image after
 about a minute ends with `the pool … runs and is still getting ready`. The [runbook](docs/runbook.md#linux-and-wsl2) has the
 rest, WSL2's lifetime settings included.
 
 ### 5. Check the pool and run a job
 
 ```sh
-"$HOME/Library/Application Support/local-ci-pool/bin/pool" status
+"$HOME/Library/Application Support/shuntman/bin/shuntman" status
 ```
 
 While the runner and your image are being fetched or built, the project is not healthy yet:
@@ -280,18 +280,18 @@ pool v0.9.0 (9a7290a) on examplemacbo: docker ok, login ok, 3 slots, 0 in use
 
 `alice/beta` stands for any other repository you opted in. A healthy project gets its heartbeat
 within two minutes: `gh variable list --repo OWNER/NAME`
-shows `CI_POOL_HB_<MACHINE>` (here `CI_POOL_HB_EXAMPLEMACBO`). Then push a commit and open the
+shows `SHUNTMAN_HB_<MACHINE>` (here `SHUNTMAN_HB_EXAMPLEMACBO`). Then push a commit and open the
 run's `test` job. The "Set up job" step names the runner, and the step prints it too: it reads
-`runner local-ci-… on aarch64` when a Mac ran the job.
+`runner shuntman-… on aarch64` when a Mac ran the job.
 
-`pool status` exits 0 when the pool is up (whatever its projects' health), 1 when it answers 503
+`shuntman status` exits 0 when the pool is up (whatever its projects' health), 1 when it answers 503
 (Docker down or `gh` login lost), and 3 when nothing answers; with `--json` it prints the
 `/healthz` body as it is.
 
 If it fails:
 
-- `pool: not running (nothing answers …)`, exit 3: the agent is not loaded. Run
-  `launchctl print gui/$(id -u)/com.local-ci-pool.pool` and read `pool.log`; see
+- `shuntman: not running (nothing answers …)`, exit 3: the agent is not loaded. Run
+  `launchctl print gui/$(id -u)/io.github.shuntman` and read `shuntman.log`; see
   [Health and logs](docs/runbook.md#health-and-logs).
 - Your repository is missing from the list: [A repository is not served](docs/runbook.md#a-repository-is-not-served).
 - The project stays `unhealthy`: the reason after the colon names the failure (an image that did
@@ -306,8 +306,8 @@ To remove everything the installer placed, run `./install.sh --uninstall` (see
 
 ## How it works
 
-1. A repository opts in by committing a marker, `.github/local-ci.json`, on its default branch.
-2. A `pool` program on each machine registers one scale set per served repository and starts one
+1. A repository opts in by committing a marker, `.github/shuntman.json`, on its default branch.
+2. A `shuntman` program on each machine registers one scale set per served repository and starts one
    ephemeral runner container per job, up to the machine's slot limit.
 3. Each machine publishes a heartbeat as a repository variable. A hosted `route` job reads the
    heartbeats and decides whether the expensive jobs run on your machines or on a hosted runner.
@@ -369,7 +369,7 @@ you pass otherwise. With `arch: arm64` or `arch: amd64` it counts only the machi
 architecture and emits their label, so a job that needs one architecture takes its label from such
 a step ([docs/routing.md](docs/routing.md#tie-a-job-to-one-architecture)). The workflow of
 [step 3](#3-route-a-workflow) is the minimal form; [docs/routing.md](docs/routing.md) has the sharded
-form, every input and output, and the heartbeat format. `pool status --machines` shows every machine
+form, every input and output, and the heartbeat format. `shuntman status --machines` shows every machine
 of the pool with its architecture and heartbeat ([runbook](docs/runbook.md#the-fleet)).
 
 With several machines, the marker can order them: `"machines": ["ALPHA", "BETA"]` lists heartbeat machine
@@ -388,15 +388,15 @@ When `route` falls back in `auto` mode, it says so in the run, as an annotation 
 The jobs still run, on the hosted label. With the workflow of step 3, the three cases read:
 
 ```
-::notice title=local-ci-pool::no heartbeat found; running on ubuntu-24.04-arm
-::warning title=local-ci-pool::no fresh heartbeat (the newest, CI_POOL_HB_EXAMPLEMACBO, is 1d 18h old); running on ubuntu-24.04-arm
-::warning title=local-ci-pool::no fresh heartbeat (the newest, CI_POOL_HB_EXAMPLEMACBO, is in the future); running on ubuntu-24.04-arm
+::notice title=shuntman::no heartbeat found; running on ubuntu-24.04-arm
+::warning title=shuntman::no fresh heartbeat (the newest, SHUNTMAN_HB_EXAMPLEMACBO, is 1d 18h old); running on ubuntu-24.04-arm
+::warning title=shuntman::no fresh heartbeat (the newest, SHUNTMAN_HB_EXAMPLEMACBO, is in the future); running on ubuntu-24.04-arm
 ```
 
 - The notice: the repository has no heartbeat variable at all. No Mac has ever published one, or
   they were deleted.
 - The first warning: the newest heartbeat is too old. It names the machine and its age; here the Mac
-  went quiet 42 hours ago. Start with `pool status` on that Mac, and see
+  went quiet 42 hours ago. Start with `shuntman status` on that Mac, and see
   [CI went hosted](docs/runbook.md#ci-went-hosted).
 - The second warning: the newest heartbeat is more than 30 seconds ahead of the runner's clock.
 
@@ -450,7 +450,7 @@ pages we read describe no built-in fallback to GitHub-hosted runners.
 
 | Project | Host | Ephemeral | Hosted fallback | Secret needed for fallback | Personal accounts |
 |---|---|---|---|---|---|
-| local-ci-pool | macOS, Linux, WSL2; Docker Engine 28+ | yes, a container per job | built in (`route`, heartbeat variables) | none | yes (only) |
+| shuntman | macOS, Linux, WSL2; Docker Engine 28+ | yes, a container per job | built in (`route`, heartbeat variables) | none | yes (only) |
 | [deckhand](https://github.com/roark-dev/deckhand) | macOS or Linux; Colima, OrbStack, Docker Desktop | yes, a container per job (optional warm runners) | none | n/a | yes (repository scale sets; reuses the `gh` login) |
 | [runscaler](https://github.com/ysya/runscaler) | Linux or macOS | yes (container or Tart macOS VM) | none | n/a | repository or organization |
 | [gharp](https://github.com/muhac/actions-runner-pool) | any Docker host; needs a public HTTPS URL | yes (webhook-driven containers) | none | n/a | yes |
@@ -476,12 +476,12 @@ max = 4      # a whole number, 1 or more
 vms = 2      # docker-class VMs at once, 1 to 4; 1 without it
 ```
 
-The file is `~/.config/local-ci-pool/config.toml`; on a Mac, when only
-`~/Library/Application Support/local-ci-pool/config.toml` exists, the pool reads that one
+The file is `~/.config/shuntman/config.toml`; on a Mac, when only
+`~/Library/Application Support/shuntman/config.toml` exists, the pool reads that one
 ([the exact rule](docs/runbook.md#limiting-concurrent-jobs)). Without the file, or without `max`, the
 slots alone decide. With it, at most `min(slots, max)` container jobs run, and container jobs and the
 docker VMs together never exceed `max`. Each docker VM keeps its own 4 CPUs and 6 GiB of the Mac. The pool reads the file again every 30 seconds, so an edit
-takes effect without a restart; a lowered cap stops no running job. `pool status` shows the cap
+takes effect without a restart; a lowered cap stops no running job. `shuntman status` shows the cap
 (`at most 4 jobs`), and `/healthz` as `"jobs":{"max":4}`. A file the pool cannot use is ignored,
 the last valid cap staying in force, and reported (`config invalid`); the runbook has
 [the details](docs/runbook.md#limiting-concurrent-jobs). Nothing writes the file for you.
@@ -490,18 +490,18 @@ the last valid cap staying in force, and reported (`config invalid`); the runboo
 (Linux experimental); the pool runs without it, and finds it on any OS. The pool has run with it on
 macOS only. Where coreslot is installed
 ([runbook](docs/runbook.md#coreslot)), each job's runner takes its job at once and
-parks before the first step until coreslot admits its memory; `pool status` shows the parked runners
+parks before the first step until coreslot admits its memory; `shuntman status` shows the parked runners
 (`coreslot: parked 1, held 0`). That needs a coreslot whose `coreslot run` accepts `--age` and whose
 `coreslot status --json` has `mem.admits_mib`. With an older coreslot the pool runs as it does
-without coreslot, and `pool status` says so under each class:
+without coreslot, and `shuntman status` says so under each class:
 `coreslot: off, jobs run without the memory budget: the installed coreslot is too old for the budget (coreslot-too-old)`.
 Without coreslot the jobs run at once.
 
 
 ## Status
 
-The latest release is the one `install.sh` installs, and `pool version` prints it; the
-[releases page](https://github.com/Nezhinskiy/local-ci-pool/releases) lists them, each with notes on
+The latest release is the one `install.sh` installs, and `shuntman version` prints it; the
+[releases page](https://github.com/shuntman/shuntman/releases) lists them, each with notes on
 what changed. A release has `darwin_arm64`, `darwin_amd64`, `linux_amd64` and `linux_arm64`
 archives, their checksums and build provenance. Jobs have run on `darwin_arm64` with Docker Desktop
 on macOS 27 and on `linux_amd64` under WSL2, with Docker Engine and with Docker Desktop's WSL
@@ -525,7 +525,7 @@ Supported upstream: `actions/scaleset v0.5.0`, pinned exactly.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the tests, the checks CI runs and the rules that keep this
 public repository free of private names. Open tasks are labelled
-[`help wanted`](https://github.com/Nezhinskiy/local-ci-pool/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22).
+[`help wanted`](https://github.com/shuntman/shuntman/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22).
 You may use coding assistants: say in the pull request which parts a tool wrote, and be ready to
 explain every changed line ([the rule](CONTRIBUTING.md#ai-assisted-contributions)). Report a vulnerability as [SECURITY.md](SECURITY.md#reporting)
 describes. The code that adapts `actions/scaleset` is credited in [third_party/NOTICE](third_party/NOTICE).

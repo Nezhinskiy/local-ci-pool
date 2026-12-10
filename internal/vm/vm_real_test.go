@@ -38,8 +38,8 @@ IFS= read -r jit
 [ "$(id -un)" = runner ] || exit 12
 id -nG | grep -qw docker || exit 13
 docker info >/dev/null || exit 14
-[ -f /etc/local-ci-provisioned ] || exit 15
-[ ! -e /opt/local-ci-source ] || exit 16
+[ -f /etc/shuntman-provisioned ] || exit 15
+[ ! -e /opt/shuntman-source ] || exit 16
 ! mount | grep -qE ' type (virtiofs|9p|fuse.sshfs) ' || exit 17
 exit 0
 `
@@ -53,16 +53,16 @@ exit 0
 		t.Fatal("a provision under a symlinked directory built a base")
 	}
 	if _, err := b.BuildBase(ctx, identity, tarOf(t, map[string]string{"entrypoint.sh": entrypoint}),
-		tarOf(t, map[string]string{"ci/vm/provision.sh": "touch /etc/local-ci-provisioned\n"}), "ci/vm/provision.sh"); err != nil {
+		tarOf(t, map[string]string{"ci/vm/provision.sh": "touch /etc/shuntman-provisioned\n"}), "ci/vm/provision.sh"); err != nil {
 		t.Fatal(err)
 	}
 	// A second build replaces the first through the swap; the first base is gone afterwards.
 	if _, err := b.BuildBase(ctx, identity, tarOf(t, map[string]string{"entrypoint.sh": entrypoint}),
-		tarOf(t, map[string]string{"ci/vm/provision.sh": "touch /etc/local-ci-provisioned\n"}), "ci/vm/provision.sh"); err != nil {
+		tarOf(t, map[string]string{"ci/vm/provision.sh": "touch /etc/shuntman-provisioned\n"}), "ci/vm/provision.sh"); err != nil {
 		t.Fatalf("rebuild: %v", err)
 	}
 	done := make(chan error, 1)
-	if err := b.Launch(ctx, identity, "local-ci-smoke", "JIT-SMOKE", false, func(err error) { done <- err }); err != nil {
+	if err := b.Launch(ctx, identity, "shuntman-smoke", "JIT-SMOKE", false, func(err error) { done <- err }); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -77,7 +77,7 @@ exit 0
 	if err != nil {
 		t.Fatal(err)
 	}
-	jobName, _ := b.JobName("local-ci-smoke")
+	jobName, _ := b.JobName("shuntman-smoke")
 	if strings.Contains(string(out), jobName) {
 		t.Fatal("the job clone survived its runner")
 	}

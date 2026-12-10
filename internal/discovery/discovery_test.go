@@ -11,7 +11,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/github"
+	"github.com/shuntman/shuntman/internal/github"
 )
 
 const digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -310,7 +310,7 @@ func TestDiscoverSkips(t *testing.T) {
 		}
 	}
 	for _, r := range src.readPaths {
-		if r != ".github/local-ci.json" {
+		if r != ".github/shuntman.json" {
 			t.Errorf("read %q", r)
 		}
 	}

@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/ghauth"
-	"github.com/Nezhinskiy/local-ci-pool/internal/github"
-	"github.com/Nezhinskiy/local-ci-pool/internal/machine"
-	"github.com/Nezhinskiy/local-ci-pool/internal/supervisor"
+	"github.com/shuntman/shuntman/internal/ghauth"
+	"github.com/shuntman/shuntman/internal/github"
+	"github.com/shuntman/shuntman/internal/machine"
+	"github.com/shuntman/shuntman/internal/supervisor"
 )
 
 // The routing action accepts exactly the shapes in route/route.sh; the tests
@@ -36,7 +36,7 @@ func routeRegexps() (key, value *regexp.Regexp) {
 	for _, m := range re.FindAllStringSubmatch(string(b), -1) {
 		x := regexp.MustCompile("^" + m[1] + "$")
 		switch {
-		case strings.HasPrefix(m[1], "CI_POOL_HB_"):
+		case strings.HasPrefix(m[1], "SHUNTMAN_HB_"):
 			key = x
 		case strings.HasPrefix(m[1], "[0-9]"):
 			value = x
@@ -152,8 +152,8 @@ func TestHeartbeatWritesOnlyHealthy(t *testing.T) {
 		if w.repo != "example/alpha" {
 			t.Errorf("wrote %q for %s, which is not healthy", w.name, w.repo)
 		}
-		if w.name != "CI_POOL_HB_EXAMPLEMAC" {
-			t.Errorf("name = %q, want CI_POOL_HB_EXAMPLEMAC", w.name)
+		if w.name != "SHUNTMAN_HB_EXAMPLEMAC" {
+			t.Errorf("name = %q, want SHUNTMAN_HB_EXAMPLEMAC", w.name)
 		}
 		if w.value != "1800000000 2 0 amd64" {
 			t.Errorf("value = %q, want the clock's epoch, the slots, the free slots and the architecture", w.value)
@@ -271,10 +271,10 @@ func TestVarNameValidatesLikeRouting(t *testing.T) {
 		want    string
 		ok      bool
 	}{
-		{"examplemac", "CI_POOL_HB_EXAMPLEMAC", true},
-		{"mac2", "CI_POOL_HB_MAC2", true},
-		{"examplemacb", "CI_POOL_HB_EXAMPLEMACB", true},
-		{"123456789012", "CI_POOL_HB_123456789012", true},
+		{"examplemac", "SHUNTMAN_HB_EXAMPLEMAC", true},
+		{"mac2", "SHUNTMAN_HB_MAC2", true},
+		{"examplemacb", "SHUNTMAN_HB_EXAMPLEMACB", true},
+		{"123456789012", "SHUNTMAN_HB_123456789012", true},
 		{"", "", false},
 		{"1234567890123", "", false},
 		{"example-mac", "", false},

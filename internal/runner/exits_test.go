@@ -57,7 +57,7 @@ func TestWatchExitsFiltersAndMapsRunnerNames(t *testing.T) {
 	if !f["event"]["die"] || len(f["event"]) != 1 {
 		t.Fatalf("event filter %v", f["event"])
 	}
-	if !f["label"]["local-ci-pool=main"] || len(f["label"]) != 1 {
+	if !f["label"]["io.github.shuntman=main"] || len(f["label"]) != 1 {
 		t.Fatalf("label filter %v", f["label"])
 	}
 }

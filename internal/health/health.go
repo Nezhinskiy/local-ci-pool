@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/supervisor"
+	"github.com/shuntman/shuntman/internal/supervisor"
 )
 
 const (
@@ -30,7 +30,7 @@ const (
 // either way, so the cause of a 503 is in it. Every other path is a 404 and every other method a 405.
 //
 // The full Snapshot goes only to a request that carries token as a bearer
-// token (pool status reads it from TokenPath). Any other request gets the
+// token (shuntman status reads it from TokenPath). Any other request gets the
 // redacted one (Redact): a job reaches the endpoint through the host gateway
 // on Docker Desktop and in mirrored WSL (not on Linux with rootful Docker
 // Engine, whose bridge drops packets for loopback), and a reason can carry
@@ -159,7 +159,7 @@ func loopbackHost(next http.Handler) http.Handler {
 // is the pool's single-instance lock, so Serve never opens one of its own.
 // Only once the lock is held does it write a new token to TokenPath in dir, so
 // a second pool that loses the lock never replaces the token of the first. A
-// token that cannot be written leaves pool status the redacted body.
+// token that cannot be written leaves shuntman status the redacted body.
 func Serve(snap func() supervisor.Snapshot, dir string, log *slog.Logger) func(ctx context.Context, ln net.Listener) {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
@@ -169,7 +169,7 @@ func Serve(snap func() supervisor.Snapshot, dir string, log *slog.Logger) func(c
 		if dir != "" {
 			var err error
 			if token, err = writeToken(TokenPath(dir, ln.Addr().String())); err != nil {
-				log.Warn("writing the health token; pool status shows reasons as classes only", "error", err.Error())
+				log.Warn("writing the health token; shuntman status shows reasons as classes only", "error", err.Error())
 			}
 		}
 		srv := &http.Server{

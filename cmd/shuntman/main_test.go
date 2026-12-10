@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/github"
-	"github.com/Nezhinskiy/local-ci-pool/internal/supervisor"
+	"github.com/shuntman/shuntman/internal/github"
+	"github.com/shuntman/shuntman/internal/supervisor"
 )
 
 // fakePool stands in for the supervisor. Run blocks until the context ends
@@ -170,7 +170,7 @@ func TestHeartbeatLoginLossExitsZeroAsTerminal(t *testing.T) {
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if len(v.writes) != 1 || v.writes[0].name != "CI_POOL_HB_EXAMPLEMAC" || !strings.HasSuffix(v.writes[0].value, " 2 0 arm64") {
+	if len(v.writes) != 1 || v.writes[0].name != "SHUNTMAN_HB_EXAMPLEMAC" || !strings.HasSuffix(v.writes[0].value, " 2 0 arm64") {
 		t.Fatalf("writes = %+v", v.writes)
 	}
 }

@@ -88,14 +88,14 @@ func TestVariablesReadsEveryPage(t *testing.T) {
 		}
 		if r.URL.Query().Get("page") == "" {
 			w.Header().Set("Link", fmt.Sprintf(`<%s/repos/o/alpha/actions/variables?per_page=30&page=2>; rel="next"`, srvURL))
-			_, _ = io.WriteString(w, `{"total_count":2,"variables":[{"name":"CI_POOL_HB_ALPHA","value":"1000 2 1"}]}`)
+			_, _ = io.WriteString(w, `{"total_count":2,"variables":[{"name":"SHUNTMAN_HB_ALPHA","value":"1000 2 1"}]}`)
 			return
 		}
 		_, _ = io.WriteString(w, `{"total_count":2,"variables":[{"name":"OTHER","value":"x"}]}`)
 	})
 	srvURL = srv.URL
 	got, err := c.Variables(context.Background(), "o/alpha")
-	if err != nil || len(got) != 2 || got["CI_POOL_HB_ALPHA"] != "1000 2 1" || got["OTHER"] != "x" {
+	if err != nil || len(got) != 2 || got["SHUNTMAN_HB_ALPHA"] != "1000 2 1" || got["OTHER"] != "x" {
 		t.Fatalf("Variables = %v, %v", got, err)
 	}
 	if _, err := c.Variables(context.Background(), "o/../x"); err == nil {
@@ -131,7 +131,7 @@ func TestRepoAndReadFile(t *testing.T) {
 		switch r.URL.Path {
 		case "/repos/o/alpha":
 			_, _ = io.WriteString(w, `{"full_name":"o/alpha","name":"alpha","default_branch":"main","private":false,"pushed_at":"2026-12-10T08:00:00Z"}`)
-		case "/repos/o/alpha/contents/.github/local-ci.json":
+		case "/repos/o/alpha/contents/.github/shuntman.json":
 			if got := r.Header.Get("Accept"); got != "application/vnd.github.raw" {
 				t.Errorf("Accept = %q", got)
 			}
@@ -151,7 +151,7 @@ func TestRepoAndReadFile(t *testing.T) {
 	if err != nil || r.FullName != "o/alpha" || r.Private || !r.PushedAt.Equal(time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)) {
 		t.Fatalf("Repo = %+v, %v", r, err)
 	}
-	b, err := c.ReadFile(ctx, "o/alpha", "feature/x", ".github/local-ci.json")
+	b, err := c.ReadFile(ctx, "o/alpha", "feature/x", ".github/shuntman.json")
 	if err != nil || string(b) != `{"image":"x"}` {
 		t.Fatalf("ReadFile = %q, %v", b, err)
 	}
@@ -225,7 +225,7 @@ func TestSetVariablePatchThenPost(t *testing.T) {
 				w.WriteHeader(http.StatusCreated)
 			}
 		})
-		if err := c.SetVariable(context.Background(), "o/alpha", "CI_POOL_HB_EXAMPLEMAC", "1000 2"); err != nil {
+		if err := c.SetVariable(context.Background(), "o/alpha", "SHUNTMAN_HB_EXAMPLEMAC", "1000 2"); err != nil {
 			t.Fatal(err)
 		}
 		return calls
@@ -236,12 +236,12 @@ func TestSetVariablePatchThenPost(t *testing.T) {
 		if len(calls) != 2 {
 			t.Fatalf("calls = %+v", calls)
 		}
-		if calls[0].method != "PATCH" || calls[0].path != "/repos/o/alpha/actions/variables/CI_POOL_HB_EXAMPLEMAC" {
+		if calls[0].method != "PATCH" || calls[0].path != "/repos/o/alpha/actions/variables/SHUNTMAN_HB_EXAMPLEMAC" {
 			t.Errorf("first call = %+v", calls[0])
 		}
 		p := calls[1]
 		if p.method != "POST" || p.path != "/repos/o/alpha/actions/variables" ||
-			p.body["name"] != "CI_POOL_HB_EXAMPLEMAC" || p.body["value"] != "1000 2" {
+			p.body["name"] != "SHUNTMAN_HB_EXAMPLEMAC" || p.body["value"] != "1000 2" {
 			t.Errorf("second call = %+v", p)
 		}
 	})
@@ -256,21 +256,21 @@ func TestSetVariablePatchThenPost(t *testing.T) {
 func TestDeleteVariableTreats404AsSuccess(t *testing.T) {
 	status := http.StatusNotFound
 	c, _, _ := newClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodDelete || r.URL.Path != "/repos/o/alpha/actions/variables/CI_POOL_HB_EXAMPLEMAC" {
+		if r.Method != http.MethodDelete || r.URL.Path != "/repos/o/alpha/actions/variables/SHUNTMAN_HB_EXAMPLEMAC" {
 			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
 		}
 		w.WriteHeader(status)
 	})
 	ctx := context.Background()
-	if err := c.DeleteVariable(ctx, "o/alpha", "CI_POOL_HB_EXAMPLEMAC"); err != nil {
+	if err := c.DeleteVariable(ctx, "o/alpha", "SHUNTMAN_HB_EXAMPLEMAC"); err != nil {
 		t.Fatalf("404: %v", err)
 	}
 	status = http.StatusNoContent
-	if err := c.DeleteVariable(ctx, "o/alpha", "CI_POOL_HB_EXAMPLEMAC"); err != nil {
+	if err := c.DeleteVariable(ctx, "o/alpha", "SHUNTMAN_HB_EXAMPLEMAC"); err != nil {
 		t.Fatalf("204: %v", err)
 	}
 	status = http.StatusForbidden
-	if err := c.DeleteVariable(ctx, "o/alpha", "CI_POOL_HB_EXAMPLEMAC"); err == nil {
+	if err := c.DeleteVariable(ctx, "o/alpha", "SHUNTMAN_HB_EXAMPLEMAC"); err == nil {
 		t.Fatal("403 must be an error")
 	}
 }

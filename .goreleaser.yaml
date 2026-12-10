@@ -1,16 +1,16 @@
 # GoReleaser configuration; the release workflow runs it on a v* tag.
 version: 2
 
-project_name: local-ci-pool
+project_name: shuntman
 
 before:
   hooks:
     - go mod verify
 
 builds:
-  - id: pool
-    main: ./cmd/pool
-    binary: pool
+  - id: shuntman
+    main: ./cmd/shuntman
+    binary: shuntman
     env:
       - CGO_ENABLED=0
     goos:
@@ -26,9 +26,9 @@ builds:
     mod_timestamp: "{{ .CommitTimestamp }}"
 
 archives:
-  - id: pool
+  - id: shuntman
     ids:
-      - pool
+      - shuntman
     formats:
       - tar.gz
     # Archive names carry the OS and the architecture (darwin_arm64,
@@ -41,10 +41,10 @@ archives:
     # systemd/ on Linux.
     files:
       - LICENSE
-      - src: launchd/com.local-ci-pool.pool.plist.tmpl
-        dst: launchd/com.local-ci-pool.pool.plist.tmpl
-      - src: systemd/local-ci-pool.service.tmpl
-        dst: systemd/local-ci-pool.service.tmpl
+      - src: launchd/io.github.shuntman.plist.tmpl
+        dst: launchd/io.github.shuntman.plist.tmpl
+      - src: systemd/shuntman.service.tmpl
+        dst: systemd/shuntman.service.tmpl
 
 checksum:
   name_template: checksums.txt

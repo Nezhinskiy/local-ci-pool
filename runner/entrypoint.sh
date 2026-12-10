@@ -8,7 +8,7 @@
 #   entrypoint.sh --preflight  check that this image can run the runner and
 #                              print the runner version
 #
-# The runner tree is mounted read-only at /opt/local-ci. The runner writes next
+# The runner tree is mounted read-only at /opt/shuntman. The runner writes next
 # to its binaries, so the tree is copied to a writable root first; a symlinked
 # root fails because the runner resolves its root through bin/.
 #
@@ -23,7 +23,7 @@
 
 set -eu
 
-mount_dir=/opt/local-ci
+mount_dir=/opt/shuntman
 root_dir=/tmp/runner
 ca_paths="/etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt"
 proc_status=/proc/self/status
@@ -39,12 +39,12 @@ case "${1:-}" in
 '') ;;
 --preflight) mode=preflight ;;
 *)
-	echo "local-ci: usage: entrypoint.sh [--preflight]" >&2
+	echo "shuntman: usage: entrypoint.sh [--preflight]" >&2
 	exit 2
 	;;
 esac
 if [ "$#" -gt 1 ]; then
-	echo "local-ci: usage: entrypoint.sh [--preflight]" >&2
+	echo "shuntman: usage: entrypoint.sh [--preflight]" >&2
 	exit 2
 fi
 
@@ -55,7 +55,7 @@ hook=
 if [ "$mode" = job ]; then
 	IFS= read -r local_ci_jit || [ -n "${local_ci_jit:-}" ] || true
 	if [ -z "${local_ci_jit:-}" ]; then
-		echo "local-ci: no JIT configuration on stdin" >&2
+		echo "shuntman: no JIT configuration on stdin" >&2
 		exit 2
 	fi
 	park=
@@ -69,7 +69,7 @@ fi
 # the owner is not an error for a non-root user. The root's own mode is copied
 # too, so make it writable for the owner again.
 if [ ! -d "$mount_dir" ]; then
-	echo "local-ci: runner tree $mount_dir not found" >&2
+	echo "shuntman: runner tree $mount_dir not found" >&2
 	exit 2
 fi
 mkdir -p "$root_dir"
@@ -113,7 +113,7 @@ if [ "$mode" = preflight ]; then
 	euid=${euid%%[[:space:]]*}
 	egid=${egid#*[[:space:]]}
 	egid=${egid%%[[:space:]]*}
-	echo "local-ci: uid $euid gid $egid groups $groups"
+	echo "shuntman: uid $euid gid $egid groups $groups"
 	# A runner in an image with no CA bundle retries its TLS handshake forever
 	# while `--version` still passes, so the bundle is part of the check.
 	ca_ok=
@@ -124,7 +124,7 @@ if [ "$mode" = preflight ]; then
 		fi
 	done
 	if [ -z "$ca_ok" ]; then
-		echo "local-ci: image has no CA bundle" >&2
+		echo "shuntman: image has no CA bundle" >&2
 		exit 3
 	fi
 	if [ "$icu" = 1 ]; then

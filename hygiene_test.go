@@ -1,4 +1,4 @@
-package localcipool
+package shuntman
 
 import (
 	"bytes"
@@ -97,16 +97,14 @@ func TestRunsOnCheckDiscriminates(t *testing.T) {
 }
 
 // ownerPath matches any "<owner>/<repo>" reference to the repository owner.
-// The one allowed match is this repository itself; every other match is a
-// private repository name that must not reach the public tree. The secret
-// driven deny-list job in CI is the half of the guard that knows the names.
+// Every match is a private repository name that must not reach the public
+// tree. The secret driven deny-list job in CI is the half of the guard that
+// knows the names.
 var ownerPath = regexp.MustCompile(`(?i)nezhinskiy/[a-z0-9._-]+`)
-
-const allowedOwnerPath = "nezhinskiy/local-ci-pool"
 
 // scanOwnerPaths scans the contents of the files git tracks in dir (plus
 // untracked, non-ignored files, so the guard works before the first add) and
-// returns one finding per disallowed owner path.
+// returns one finding per owner path.
 func scanOwnerPaths(dir string) ([]string, error) {
 	cmd := exec.Command("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard")
 	cmd.Dir = dir
@@ -129,10 +127,7 @@ func scanOwnerPaths(dir string) ([]string, error) {
 			return nil, err
 		}
 		for _, m := range ownerPath.FindAll(b, -1) {
-			norm := strings.ToLower(strings.TrimRight(string(m), "."))
-			if norm != allowedOwnerPath {
-				findings = append(findings, fmt.Sprintf("%s: %s", name, m))
-			}
+			findings = append(findings, fmt.Sprintf("%s: %s", name, m))
 		}
 	}
 	return findings, nil
@@ -194,8 +189,7 @@ func TestHygieneOracleDiscriminates(t *testing.T) {
 
 func TestOwnerPathScanBoundaries(t *testing.T) {
 	dir := gitInit(t, map[string]string{
-		"self.txt":    "uses: " + plantedPath("local-ci-pool") + "/route@abc\nupper " + strings.ToUpper(plantedPath("local-ci-pool")) + ".\n",
-		"near.txt":    plantedPath("local-ci-pool-evil") + "\n",
+		"near.txt":    plantedPath("shuntman-evil") + "\n",
 		"mixed.txt":   strings.ToLower(plantedPath("Beta.Private_x")) + "\n",
 		"nothing.txt": "no owner here\n",
 	})

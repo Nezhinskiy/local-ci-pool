@@ -35,7 +35,7 @@
 
   <rect class="box" x="300" y="30" width="200" height="80" rx="8"/>
   <text class="t" x="400" y="62" text-anchor="middle" font-weight="600">Repository variables</text>
-  <text class="code" x="400" y="86" text-anchor="middle">CI_POOL_HB_&lt;MACHINE&gt;</text>
+  <text class="code" x="400" y="86" text-anchor="middle">SHUNTMAN_HB_&lt;MACHINE&gt;</text>
   <text class="s" x="400" y="102" text-anchor="middle">no token in the repo</text>
 
   <rect class="box gh" x="580" y="30" width="200" height="80" rx="8"/>

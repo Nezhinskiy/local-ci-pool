@@ -24,18 +24,18 @@ func fleetExample() []fleetRepo {
 	var repos []fleetRepo
 	for i := range 6 {
 		r := fleetRepo{Repo: fmt.Sprintf("alice/r%d", i), Vars: map[string]string{
-			"CI_POOL_HB_EXAMPLEMACBO": hb(120, "3 1 arm64"),
+			"SHUNTMAN_HB_EXAMPLEMACBO": hb(120, "3 1 arm64"),
 		}}
 		if i == 5 {
-			r.Vars["CI_POOL_HB_EXAMPLEMACBO"] = hb(60, "3 2 arm64") // the newest is the row
+			r.Vars["SHUNTMAN_HB_EXAMPLEMACBO"] = hb(60, "3 2 arm64") // the newest is the row
 		}
 		if i < 4 {
-			r.Vars["CI_POOL_HB_EXAMPLEPC"] = hb(180, "6 4 amd64")
+			r.Vars["SHUNTMAN_HB_EXAMPLEPC"] = hb(180, "6 4 amd64")
 		} else {
 			r.Marker.Arch = []string{"arm64"}
 		}
 		if i == 0 {
-			r.Vars["CI_POOL_HB_OLDMAC"] = hb(2*86400+3*3600, "2 1 arm64")
+			r.Vars["SHUNTMAN_HB_OLDMAC"] = hb(2*86400+3*3600, "2 1 arm64")
 		}
 		repos = append(repos, r)
 	}
@@ -71,15 +71,15 @@ func TestFmtAge(t *testing.T) {
 // nothing they write reaches the terminal.
 func TestFleetIgnoresHostileVariables(t *testing.T) {
 	repos := []fleetRepo{{Repo: "alice/alpha", Vars: map[string]string{
-		"CI_POOL_HB_lower":          hb(10, "3 1 arm64"),
-		"CI_POOL_HB_\x1b[2J":        hb(10, "3 1 arm64"),
-		"CI_POOL_HB_TOOLONGNAME123": hb(10, "3 1 arm64"),
-		"CI_POOL_HB_ESC":            hb(10, "3 1 arm64\x1b[2J"),
-		"CI_POOL_HB_TRAIL":          hb(10, "3 1 arm64 "),
-		"CI_POOL_HB_NEWLINE":        hb(10, "3 1 arm64\n"),
-		"CI_POOL_HB_THREE":          hb(10, "3 1"),
-		"CI_POOL_HB_TWO":            hb(10, "3"),
-		"CI_POOL_HB_GOOD":           hb(10, "3 1 arm64"),
+		"SHUNTMAN_HB_lower":          hb(10, "3 1 arm64"),
+		"SHUNTMAN_HB_\x1b[2J":        hb(10, "3 1 arm64"),
+		"SHUNTMAN_HB_TOOLONGNAME123": hb(10, "3 1 arm64"),
+		"SHUNTMAN_HB_ESC":            hb(10, "3 1 arm64\x1b[2J"),
+		"SHUNTMAN_HB_TRAIL":          hb(10, "3 1 arm64 "),
+		"SHUNTMAN_HB_NEWLINE":        hb(10, "3 1 arm64\n"),
+		"SHUNTMAN_HB_THREE":          hb(10, "3 1"),
+		"SHUNTMAN_HB_TWO":            hb(10, "3"),
+		"SHUNTMAN_HB_GOOD":           hb(10, "3 1 arm64"),
 	}}}
 	got := formatFleet(fleetRows(repos, fleetNow))
 	want := "machine  arch   heartbeat      slots  free  repositories\nGOOD     arm64  fresh, 0m ago  3      1     1 of 1\n"
@@ -93,12 +93,12 @@ func TestFleetIgnoresHostileVariables(t *testing.T) {
 func TestFleetFutureValues(t *testing.T) {
 	repos := []fleetRepo{
 		{Repo: "alice/alpha", Vars: map[string]string{
-			"CI_POOL_HB_ALPHA": hb(-3600, "8 8 amd64"),
-			"CI_POOL_HB_BETA":  hb(-3600, "3 3 arm64"),
-			"CI_POOL_HB_GAMMA": hb(-30, "3 3 arm64"),
+			"SHUNTMAN_HB_ALPHA": hb(-3600, "8 8 amd64"),
+			"SHUNTMAN_HB_BETA":  hb(-3600, "3 3 arm64"),
+			"SHUNTMAN_HB_GAMMA": hb(-30, "3 3 arm64"),
 		}},
 		{Repo: "alice/beta", Vars: map[string]string{
-			"CI_POOL_HB_ALPHA": hb(60, "3 1 arm64"),
+			"SHUNTMAN_HB_ALPHA": hb(60, "3 1 arm64"),
 		}},
 	}
 	rows := fleetRows(repos, fleetNow)
@@ -149,7 +149,7 @@ func fleetServices(t *testing.T, src *fakeSource, vars *fakeVars) services {
 func fresh(names ...string) map[string]string {
 	m := map[string]string{}
 	for _, n := range names {
-		m["CI_POOL_HB_"+n] = hb(60, "3 1 arm64")
+		m["SHUNTMAN_HB_"+n] = hb(60, "3 1 arm64")
 	}
 	return m
 }
@@ -219,7 +219,7 @@ func TestFleetJSON(t *testing.T) {
 		"example/beta":  {private: true, marker: `{"arch":["amd64"],` + goodMarker[1:]},
 	}}
 	vars := &fakeVars{vars: map[string]map[string]string{
-		"example/alpha": {"CI_POOL_HB_EXAMPLEMAC": hb(60, "3 2 arm64"), "CI_POOL_HB_OLDMAC": hb(4000, "2 1 arm64")},
+		"example/alpha": {"SHUNTMAN_HB_EXAMPLEMAC": hb(60, "3 2 arm64"), "SHUNTMAN_HB_OLDMAC": hb(4000, "2 1 arm64")},
 		"example/beta":  {},
 	}}
 	code, stdout, stderr := do(t, fleetServices(t, src, vars), "status", "--machines", "--json")

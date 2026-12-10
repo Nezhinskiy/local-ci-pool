@@ -4,13 +4,13 @@
 # pool or its launchd is read or written. Names are the neutral ones of CONTRIBUTING.md.
 
 DEMO_REPO="$PWD"
-DEMO_DIR="$(mktemp -d "${TMPDIR:-/tmp}/local-ci-pool-demo.XXXXXX")"
+DEMO_DIR="$(mktemp -d "${TMPDIR:-/tmp}/shuntman-demo.XXXXXX")"
 DEMO_PORT=18477
 
 mkdir -p "$DEMO_DIR/bin" "$DEMO_DIR/home" "$DEMO_DIR/work"
 
 # The real pool binary, built from this checkout (before HOME changes: go needs its own caches).
-go build -o "$DEMO_DIR/bin/pool" ./cmd/pool
+go build -o "$DEMO_DIR/bin/shuntman" ./cmd/shuntman
 
 # The real routing script, linked into the working directory.
 ln -s "$DEMO_REPO/route/route.sh" "$DEMO_DIR/work/route.sh"

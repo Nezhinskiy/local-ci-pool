@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/supervisor"
+	"github.com/shuntman/shuntman/internal/supervisor"
 )
 
 func sample() supervisor.Snapshot {
@@ -24,7 +24,7 @@ func sample() supervisor.Snapshot {
 		Jobs: supervisor.JobsHealth{Max: 2, Error: "config"},
 		Projects: []supervisor.ProjectHealth{
 			{Repo: "example/alpha", Identity: "alpha", Image: "example.invalid/alpha@sha256:0", Healthy: true},
-			{Repo: "example/beta", Identity: "beta", Image: "local-ci/beta:0123456789ab", Reason: "preflight failed: no CA bundle; build arg SECRET_URL=https://example.invalid/x", Class: "preflight",
+			{Repo: "example/beta", Identity: "beta", Image: "shuntman-job/beta:0123456789ab", Reason: "preflight failed: no CA bundle; build arg SECRET_URL=https://example.invalid/x", Class: "preflight",
 				Stuck: []supervisor.StuckJob{{RunURL: "https://github.com/example/beta/actions/runs/1", Job: "deploy", QueuedS: 900}}},
 		},
 	}
@@ -74,7 +74,7 @@ func TestHealthzWithoutTheTokenIsRedacted(t *testing.T) {
 				t.Fatalf("status = %d, want 200: the status code is not a secret", rec.Code)
 			}
 			body := rec.Body.String()
-			for _, leak := range []string{"SECRET_URL", "no CA bundle", "deploy", "actions/runs", "local-ci/beta", "example.invalid/alpha"} {
+			for _, leak := range []string{"SECRET_URL", "no CA bundle", "deploy", "actions/runs", "shuntman-job/beta", "example.invalid/alpha"} {
 				if strings.Contains(body, leak) {
 					t.Errorf("the redacted body carries %q: %s", leak, body)
 				}

@@ -467,7 +467,7 @@ func TestNoJobExitsCountOnlyRunnersThatNeverTookAJob(t *testing.T) {
 	if n := h.scaler.NoJobExits(); n != 1 {
 		t.Fatalf("no-job exits %d after an idle runner's exit, want 1", n)
 	}
-	h.scaler.Completed("local-ci-000000000000") // late, for a runner already gone
+	h.scaler.Completed("shuntman-000000000000") // late, for a runner already gone
 	if n := h.scaler.NoJobExits(); n != 0 {
 		t.Fatalf("no-job exits %d after a job report, want 0", n)
 	}

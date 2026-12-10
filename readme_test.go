@@ -1,4 +1,4 @@
-package localcipool
+package shuntman
 
 import (
 	"os"
@@ -33,8 +33,8 @@ func TestReadmeQuotesRouteMessages(t *testing.T) {
 	cases := []struct{ name, vars string }{
 		{"no heartbeat", `{}`},
 		// The pool of 2026-10-21 was down for 42 hours: 151200 s before now.
-		{"stale heartbeat", `{"CI_POOL_HB_EXAMPLEMACBO":"848800 4 0 arm64"}`},
-		{"heartbeat from the future", `{"CI_POOL_HB_EXAMPLEMACBO":"1000100 4 0 arm64"}`},
+		{"stale heartbeat", `{"SHUNTMAN_HB_EXAMPLEMACBO":"848800 4 0 arm64"}`},
+		{"heartbeat from the future", `{"SHUNTMAN_HB_EXAMPLEMACBO":"1000100 4 0 arm64"}`},
 	}
 	// Three cases, three lines: a value route.sh ignores would read as "no
 	// heartbeat" and quote the notice three times.

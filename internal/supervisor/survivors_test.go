@@ -12,10 +12,10 @@ import (
 
 	"github.com/moby/moby/api/types/container"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/runner"
+	"github.com/shuntman/shuntman/internal/runner"
 )
 
-const survivorA, survivorB = "local-ci-ssssssssssss", "local-ci-tttttttttttt"
+const survivorA, survivorB = "shuntman-ssssssssssss", "shuntman-tttttttttttt"
 
 // A pool killed while a job ran (a logout, kill -9, launchd's 60 s exit
 // timeout) leaves that job's container running. The next start keeps it, and
@@ -29,9 +29,9 @@ func TestSurvivorHoldsItsSlotUntilItDies(t *testing.T) {
 	labels := instanceLabels("main", survivorA)
 	h.docker.add(survivorA, labels)
 	finished := map[string]container.ContainerState{
-		"local-ci-cccccccccccc": container.StateCreated,
-		"local-ci-dddddddddddd": container.StateDead,
-		"local-ci-eeeeeeeeeeee": container.StateExited,
+		"shuntman-cccccccccccc": container.StateCreated,
+		"shuntman-dddddddddddd": container.StateDead,
+		"shuntman-eeeeeeeeeeee": container.StateExited,
 	}
 	for id, st := range finished {
 		h.docker.addIn(id, instanceLabels("main", id), st)
@@ -239,7 +239,7 @@ func TestProjectStartLabelsTheContainer(t *testing.T) {
 	h.sup.mu.Lock()
 	pr := h.sup.projects[alphaRepo]
 	h.sup.mu.Unlock()
-	const name = "local-ci-zzzzzzzzzzzz"
+	const name = "shuntman-zzzzzzzzzzzz"
 	if err := pr.start(context.Background(), name, "jit", false); err != nil {
 		t.Fatal(err)
 	}

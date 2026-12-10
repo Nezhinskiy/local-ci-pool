@@ -1,6 +1,6 @@
 // Package heartbeat tells GitHub that this machine can take jobs. For every
 // project that is healthy it keeps one repository variable,
-// CI_POOL_HB_<MACHINE>, at "<unix epoch> <slots> <free> <arch>"
+// SHUNTMAN_HB_<MACHINE>, at "<unix epoch> <slots> <free> <arch>"
 // (machine.Value); the routing action in a workflow treats a fresh value as
 // "a machine of that architecture is available". <free> is the slots this
 // machine would fill now, which the pools of the other machines of the same
@@ -20,12 +20,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/machine"
-	"github.com/Nezhinskiy/local-ci-pool/internal/supervisor"
+	"github.com/shuntman/shuntman/internal/machine"
+	"github.com/shuntman/shuntman/internal/supervisor"
 )
 
 // Prefix starts the name of every heartbeat variable.
-const Prefix = "CI_POOL_HB_"
+const Prefix = "SHUNTMAN_HB_"
 
 // Every is the heartbeat period.
 const Every = 120 * time.Second
@@ -40,7 +40,7 @@ const wakeGap = 15 * time.Second
 // skip never reaches GitHub; the value's shape is machine.Value's.
 var nameRE = regexp.MustCompile(`^` + Prefix + `[A-Z0-9]{1,12}$`)
 
-// VarName is the heartbeat variable of a machine: CI_POOL_HB_ and the machine
+// VarName is the heartbeat variable of a machine: SHUNTMAN_HB_ and the machine
 // name in upper case. It fails for a name the routing action would not accept.
 func VarName(machine string) (string, error) {
 	name := Prefix + strings.ToUpper(machine)

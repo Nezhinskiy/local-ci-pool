@@ -168,7 +168,7 @@ func (c *Client) once(ctx context.Context, method, rawURL, accept string, body [
 	}
 	req.Header.Set("Accept", accept)
 	req.Header.Set("X-GitHub-Api-Version", apiVersion)
-	req.Header.Set("User-Agent", "local-ci-pool")
+	req.Header.Set("User-Agent", "shuntman")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -441,7 +441,7 @@ func (c *Client) Download(ctx context.Context, rawURL string) (io.ReadCloser, er
 		cancel()
 		return nil, fmt.Errorf("github: download: %w", err)
 	}
-	req.Header.Set("User-Agent", "local-ci-pool")
+	req.Header.Set("User-Agent", "shuntman")
 	resp, err := c.download.Do(req)
 	if err != nil {
 		cancel()

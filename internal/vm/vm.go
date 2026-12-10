@@ -38,7 +38,7 @@ import (
 )
 
 const (
-	prefix = "local-ci-docker-"
+	prefix = "shuntman-docker-"
 	// Template is the Lima template every base starts from: Ubuntu, with Docker Engine installed by Docker's
 	// install script on first boot. The Engine version is therefore not pinned: the caller reads it back
 	// from the built base and records it in the base's key.
@@ -47,12 +47,12 @@ const (
 	// own VM and nowhere else.
 	RunnerUser = "runner"
 	// TreeDir is where the base holds the runner tree that entrypoint.sh copies from, as in a container.
-	TreeDir = "/opt/local-ci"
+	TreeDir = "/opt/shuntman"
 	// SourceDir is where the default branch's archive lies while provision runs; it is removed afterwards.
-	SourceDir = "/opt/local-ci-source"
+	SourceDir = "/opt/shuntman-source"
 	// MaxNameLen bounds every VM name: Lima keeps sockets under ~/.lima/<name>/, and a Unix socket path is
 	// limited to about 104 bytes on macOS. For the main instance that leaves 24 characters for a repository
-	// identity (local-ci-docker-base-main-<identity>).
+	// identity (shuntman-docker-base-main-<identity>).
 	MaxNameLen = 50
 	// DefaultJobTimeout bounds a job VM when Backend.JobTimeout is zero: GitHub's default job timeout of
 	// six hours, plus a margin for the boot and the runner's own start.

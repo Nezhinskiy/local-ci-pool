@@ -13,11 +13,11 @@ import (
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/system"
 
-	"github.com/Nezhinskiy/local-ci-pool/internal/ghauth"
-	"github.com/Nezhinskiy/local-ci-pool/internal/github"
-	"github.com/Nezhinskiy/local-ci-pool/internal/machine"
-	"github.com/Nezhinskiy/local-ci-pool/internal/runner"
-	"github.com/Nezhinskiy/local-ci-pool/internal/runnermount"
+	"github.com/shuntman/shuntman/internal/ghauth"
+	"github.com/shuntman/shuntman/internal/github"
+	"github.com/shuntman/shuntman/internal/machine"
+	"github.com/shuntman/shuntman/internal/runner"
+	"github.com/shuntman/shuntman/internal/runnermount"
 )
 
 // Two slots, both held by alpha; beta wants one and gets none. Beta advertises
@@ -157,8 +157,8 @@ func TestDeleteLeavesTheScaleSetAtTheDrainBound(t *testing.T) {
 func TestRestartAfterKillReopensSession(t *testing.T) {
 	h := newHarness(t, 2, 1000, "alpha")
 	id := h.actions.AddScaleSet(alphaSet, alphaSet, "alpha-local", "alpha-local-arm64")
-	h.docker.addIn("local-ci-aaaaaaaaaaaa", instanceLabels("main", "local-ci-aaaaaaaaaaaa"), container.StateExited)
-	h.docker.addIn("local-ci-bbbbbbbbbbbb", instanceLabels(probeInst, "local-ci-bbbbbbbbbbbb"), container.StateExited)
+	h.docker.addIn("shuntman-aaaaaaaaaaaa", instanceLabels("main", "shuntman-aaaaaaaaaaaa"), container.StateExited)
+	h.docker.addIn("shuntman-bbbbbbbbbbbb", instanceLabels(probeInst, "shuntman-bbbbbbbbbbbb"), container.StateExited)
 	h.docker.add("unrelated", map[string]string{"other": "x"})
 	h.actions.SessionConflicts(2)
 	h.actions.StaleOnOpen()
@@ -170,7 +170,7 @@ func TestRestartAfterKillReopensSession(t *testing.T) {
 	if got := h.actions.ScaleSet(alphaSet); got == nil || got.ID != id {
 		t.Fatalf("scale set %+v, want the existing one, id %d", got, id)
 	}
-	if got := h.docker.removedIDs(); !slices.Equal(got, []string{"local-ci-aaaaaaaaaaaa"}) {
+	if got := h.docker.removedIDs(); !slices.Equal(got, []string{"shuntman-aaaaaaaaaaaa"}) {
 		t.Fatalf("swept %v, want only this instance's container", got)
 	}
 	h.delivered(alphaSet)
@@ -507,8 +507,8 @@ func TestProbeModeIsolation(t *testing.T) {
 	h := newHarness(t, 2, 1000, "alpha", "beta")
 	h.arch = "x64"
 	h.cfg.Probe, h.cfg.OnlyRepo, h.cfg.MarkerRef = true, alphaRepo, "probe-branch"
-	h.docker.addIn("local-ci-aaaaaaaaaaaa", instanceLabels("main", "local-ci-aaaaaaaaaaaa"), container.StateExited)
-	h.docker.addIn("local-ci-bbbbbbbbbbbb", instanceLabels(probeInst, "local-ci-bbbbbbbbbbbb"), container.StateExited)
+	h.docker.addIn("shuntman-aaaaaaaaaaaa", instanceLabels("main", "shuntman-aaaaaaaaaaaa"), container.StateExited)
+	h.docker.addIn("shuntman-bbbbbbbbbbbb", instanceLabels(probeInst, "shuntman-bbbbbbbbbbbb"), container.StateExited)
 	h.start()
 	h.eventually("alpha healthy", func() bool { return h.healthy(alphaRepo) })
 	if !h.sup.Snapshot().Probe {
@@ -524,7 +524,7 @@ func TestProbeModeIsolation(t *testing.T) {
 	if h.actions.ScaleSet(alphaSet) != nil || h.actions.ScaleSet("probe-"+betaSet) != nil || h.actions.ScaleSet(betaSet) != nil {
 		t.Fatal("probe mode touched a scale set other than the probe repository's")
 	}
-	if got := h.docker.removedIDs(); !slices.Equal(got, []string{"local-ci-bbbbbbbbbbbb"}) {
+	if got := h.docker.removedIDs(); !slices.Equal(got, []string{"shuntman-bbbbbbbbbbbb"}) {
 		t.Fatalf("swept %v, want only the probe instance's container", got)
 	}
 	h.actions.Assign("probe-"+alphaSet, 1)
@@ -584,10 +584,10 @@ func TestReconcileReleasesLostExit(t *testing.T) {
 	h.actions.Started(alphaSet, r)
 	h.actions.Completed(alphaSet, r)
 	h.delivered(alphaSet)
-	h.docker.add("local-ci-cccccccccccc", instanceLabels("main", "local-ci-cccccccccccc"))
+	h.docker.add("shuntman-cccccccccccc", instanceLabels("main", "shuntman-cccccccccccc"))
 	h.docker.vanish(r)
 	h.eventually("the lost runner's slot released", func() bool { return h.sup.Snapshot().InUse == 0 })
-	h.eventually("the unheld container removed", func() bool { return !h.docker.has("local-ci-cccccccccccc") })
+	h.eventually("the unheld container removed", func() bool { return !h.docker.has("shuntman-cccccccccccc") })
 }
 
 // A discovered image change is preflighted and used by the next runners.
@@ -1040,7 +1040,7 @@ func TestExcludedArchitectureServesNothing(t *testing.T) {
 			h.start()
 			h.eventually("two more discovery passes", func() bool { return h.gh.listings() >= 3 })
 			if _, ok := h.health(alphaRepo); ok {
-				t.Fatal("pool status lists a repository its marker keeps off this machine")
+				t.Fatal("shuntman status lists a repository its marker keeps off this machine")
 			}
 			h.mu.Lock()
 			checked := slices.Clone(h.checked)
