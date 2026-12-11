@@ -44,7 +44,7 @@ jobs:
       - name: govulncheck
         run: govulncheck ./...
       - name: shellcheck
-        run: shellcheck install.sh route/route.sh route/heartbeat.sh runner/entrypoint.sh scripts/bench-report.sh scripts/deny-list.sh scripts/real-docker-tests.sh
+        run: git ls-files -z '*.sh' | xargs -0 shellcheck
       - name: go test
         run: go test -race ./...
       - name: actionlint
