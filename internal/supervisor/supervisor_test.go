@@ -344,7 +344,9 @@ func TestDiscoveryReadsAMarkerOnlyAfterAPush(t *testing.T) {
 	h.start()
 	h.eventually("alpha healthy", func() bool { return h.healthy(alphaRepo) })
 	reads, asks, n := h.gh.markerAsks(), h.gh.repoAsks(), h.gh.listings()
-	h.eventually("two more passes", func() bool { return h.gh.listings() >= n+2 })
+	// A pass begins with its listing, so listing n+3 marks the end of passes
+	// n+1 and n+2, re-checks included.
+	h.eventually("two more passes", func() bool { return h.gh.listings() >= n+3 })
 	if got := h.gh.markerAsks(); got != reads {
 		t.Fatalf("marker reads went from %d to %d without a push", reads, got)
 	}
@@ -372,7 +374,7 @@ func TestTransientRepoErrorKeepsProject(t *testing.T) {
 			})
 			h.eventually("beta drained", func() bool { return h.actions.ScaleSet(betaSet) == nil })
 			n := h.gh.listings()
-			h.eventually("two more passes", func() bool { return h.gh.listings() >= n+2 })
+			h.eventually("two more passes", func() bool { return h.gh.listings() >= n+3 })
 			if !h.healthy(alphaRepo) || h.actions.Count("DELETE session "+alphaSet) != 0 {
 				t.Fatal("a transient error on alpha changed it")
 			}
@@ -1069,7 +1071,7 @@ func TestArchitectureLineHasItsOwnKey(t *testing.T) {
 	h.gh.edit(func() { h.gh.repos[alphaRepo].marker = withArch(dockerMarker(), "arm64") })
 	h.eventually("the architecture line", func() bool { return h.logged(archLine) })
 	n := h.gh.listings()
-	h.eventually("two more passes", func() bool { return h.gh.listings() >= n+2 })
+	h.eventually("two more passes", func() bool { return h.gh.listings() >= n+3 })
 	if a, d := h.linesWith(archLine), h.linesWith("the docker class runs on macOS only"); len(a) != 1 || len(d) != 1 {
 		t.Fatalf("architecture lines %q, docker-class lines %q; want one each", a, d)
 	}
