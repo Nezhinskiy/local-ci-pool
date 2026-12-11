@@ -57,7 +57,6 @@ func newRealPool(cfg supervisor.Config, log *slog.Logger) (pool, varWriter, erro
 	if err != nil {
 		return nil, nil, err
 	}
-	host := deps.Host
 	cache, err := os.UserCacheDir()
 	if err != nil {
 		return nil, nil, fmt.Errorf("finding the cache directory: %w", err)
@@ -73,31 +72,22 @@ func newRealPool(cfg supervisor.Config, log *slog.Logger) (pool, varWriter, erro
 	tok := ghauth.NewSource(nil)
 	gh := github.New(tok, "")
 	var sup *supervisor.Supervisor
-	sup = supervisor.New(cfg, supervisor.Deps{
-		Docker:  deps.Docker,
-		GitHub:  gh,
-		Token:   tok,
-		Clients: supervisor.NewClientFactory(""),
-		// The mirrors are derived state: deleting them costs a fetch.
-		// git authenticates with the token the pool already holds: a `gh`
-		// per git call reads the keychain each time, which a loaded Mac can
-		// make time out.
-		Mirror: mirror.Mirror{Root: filepath.Join(cache, "shuntman", "mirror"), Token: tok.Token},
-		Log:    log,
-		Host:   host,
-		Serve:  health.Serve(func() supervisor.Snapshot { return sup.Snapshot() }, supportDir(), log),
-		// The settings file at its default path, read at start and on every
-		// watchdog tick.
-		Settings: config.NewFile(nil, log).Load,
-		// The host's memory, which bounds a job's memory share; none on WSL.
-		HostMem:  machine.HostMemory(host),
-		VM:       vmBackend(host, home),
-		StateDir: supportDir(),
-		// A docker VM waits for the installed coreslot to admit its room,
-		// asked through `shuntman hold`; without coreslot it starts at once.
-		Coreslot: findCoreslot(home),
-		Self:     self,
-	})
+	deps.GitHub, deps.Token, deps.Clients, deps.Log = gh, tok, supervisor.NewClientFactory(""), log
+	// The mirrors are derived state: deleting them costs a fetch. git
+	// authenticates with the token the pool already holds: a `gh` per git call
+	// reads the keychain each time, which a loaded Mac can make time out.
+	deps.Mirror = mirror.Mirror{Root: filepath.Join(cache, "shuntman", "mirror"), Token: tok.Token}
+	deps.Serve = health.Serve(func() supervisor.Snapshot { return sup.Snapshot() }, supportDir(), log)
+	// The settings file at its default path, read at start and on every
+	// watchdog tick.
+	deps.Settings = config.NewFile(nil, log).Load
+	// The host's memory, which bounds a job's memory share; none on WSL.
+	deps.HostMem = machine.HostMemory(deps.Host)
+	deps.VM, deps.StateDir = vmBackend(deps.Host, home), supportDir()
+	// A docker VM waits for the installed coreslot to admit its room, asked
+	// through `shuntman hold`; without coreslot it starts at once.
+	deps.Coreslot, deps.Self = findCoreslot(home), self
+	sup = supervisor.New(cfg, deps)
 	return sup, gh, nil
 }
 
