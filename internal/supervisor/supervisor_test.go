@@ -433,11 +433,12 @@ func TestSecondInstanceIsTerminal(t *testing.T) {
 	}
 }
 
-// Mutation: one text for every host turns the Linux row red.
+// Each host names its fix. Mutation: one text for every host turns two rows
+// red.
 func TestTooLittleDockerIsTerminal(t *testing.T) {
 	for host, want := range map[machine.Host]string{
-		machine.Darwin: "one slot needs 6 GB of memory and 2 CPUs",
-		machine.WSL:    "one slot needs 6 GB of memory and 2 CPUs",
+		machine.Darwin: "one slot needs 6 GB of memory and 2 CPUs; raise the Docker VM's memory limit",
+		machine.WSL:    "one slot needs 6 GB of memory and 2 CPUs in the WSL VM; raise memory= and processors= in .wslconfig",
 		machine.Linux:  "on Linux one slot needs 12 GB of memory and 2 CPUs, since 8 GB stays with the host",
 	} {
 		h := newHarness(t, 0, 1000, "alpha")
@@ -766,7 +767,7 @@ func TestBadHealthAddressIsTerminal(t *testing.T) {
 // turns one of the rows red.
 func TestInvalidHostNameIsTerminal(t *testing.T) {
 	for host, want := range map[machine.Host]string{
-		machine.Darwin: "set a LocalHostName with letters or digits",
+		machine.Darwin: "set a LocalHostName with letters or digits in System Settings > General > Sharing",
 		machine.Linux:  "set a host name with letters or digits (hostnamectl set-hostname, or [network] hostname in /etc/wsl.conf)",
 		machine.WSL:    "set a host name with letters or digits (hostnamectl set-hostname, or [network] hostname in /etc/wsl.conf)",
 	} {

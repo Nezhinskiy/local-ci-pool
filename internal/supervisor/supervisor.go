@@ -1179,7 +1179,7 @@ func (s *Supervisor) CheckStart(ctx context.Context) (m machine.Machine, arch, l
 	if errors.Is(err, machine.ErrHostName) {
 		fix := "set a host name with letters or digits (hostnamectl set-hostname, or [network] hostname in /etc/wsl.conf)"
 		if s.deps.Host == machine.Darwin {
-			fix = "set a LocalHostName with letters or digits"
+			fix = "set a LocalHostName with letters or digits in System Settings > General > Sharing"
 		}
 		return m, "", "", terminal("%v: %s", err, fix)
 	}
@@ -1190,9 +1190,12 @@ func (s *Supervisor) CheckStart(ctx context.Context) (m machine.Machine, arch, l
 		return m, "", "", terminal("%v", err)
 	}
 	if m.Slots < 1 {
-		need := "one slot needs 6 GB of memory and 2 CPUs"
-		if s.deps.Host == machine.Linux {
+		need := "one slot needs 6 GB of memory and 2 CPUs; raise the Docker VM's memory limit"
+		switch s.deps.Host {
+		case machine.Linux:
 			need = "on Linux one slot needs 12 GB of memory and 2 CPUs, since 8 GB stays with the host"
+		case machine.WSL:
+			need = "one slot needs 6 GB of memory and 2 CPUs in the WSL VM; raise memory= and processors= in .wslconfig"
 		}
 		return m, "", "", terminal("Docker gives the pool %.1f GB of memory and %d CPUs, too little for one runner slot: %s",
 			float64(m.FP.Mem)/(1<<30), m.FP.CPUs, need)
