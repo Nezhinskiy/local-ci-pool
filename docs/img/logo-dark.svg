@@ -1,5 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 20 630 100" width="400" height="63" role="img" aria-label="shuntman">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-30 3 682 135" width="433" height="86" role="img" aria-label="shuntman">
 <title>shuntman</title>
+<rect x="-30" y="3" width="682" height="135" rx="22" fill="#0D1117"/>
 <g transform="translate(-14 4) scale(.84)">
 <path d="M30 61V52L22 41C20 37 23 34 28 32C37 28 48 26 60 26C72 26 83 28 92 32C97 34 100 37 98 41L90 52V61C90 68 76 70 60 70C44 70 30 68 30 61Z" fill="#F0EDE3"/>
 <path d="M30 52H90V60H30Z" fill="#E9B04D"/>

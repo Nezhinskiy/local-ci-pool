@@ -1,8 +1,6 @@
 <h1 align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/img/logo-dark.svg">
-    <img src="docs/img/logo-light.svg" alt="shuntman" width="400">
-  </picture>
+  <img src="docs/img/logo-light.svg#gh-light-mode-only" alt="shuntman" width="433">
+  <img src="docs/img/logo-dark.svg#gh-dark-mode-only" alt="shuntman" width="433">
 </h1>
 
 <p align="center">
@@ -33,7 +31,8 @@ throwaway Docker container, and no token is stored in the repository.
 
 Status: 1.x, one maintainer. Jobs have run on Apple silicon with Docker Desktop on macOS 27; on bare Ubuntu 24.04, x86_64 and arm64, with Docker Engine; and on Ubuntu 24.04 under WSL2 on an x86_64 Windows PC, with Docker Engine in the distro and with Docker Desktop's WSL backend. Other combinations are untested ([Requirements](#requirements)).
 
-![Each Mac writes a heartbeat into a repository variable; a hosted route job reads it and sends the jobs to the Mac's label, or to a hosted label when no heartbeat is fresh](docs/img/routing.svg)
+![Your machines (a Mac, a Linux PC, a Windows PC through WSL2) write heartbeats into repository variables; a GitHub-hosted route job reads them and sends the jobs to the machines' label, or applies the fallback (hosted by default, wait or skip) when no heartbeat is fresh](docs/img/routing-light.svg#gh-light-mode-only)
+![Your machines (a Mac, a Linux PC, a Windows PC through WSL2) write heartbeats into repository variables; a GitHub-hosted route job reads them and sends the jobs to the machines' label, or applies the fallback (hosted by default, wait or skip) when no heartbeat is fresh](docs/img/routing-dark.svg#gh-dark-mode-only)
 
 ## Why run GitHub Actions on your own machines
 
