@@ -10,6 +10,7 @@ name: e2e
 on:
   push:
     branches: [main, 'e2e/*']
+    paths-ignore: ['**.md', 'docs/img/**']
   workflow_dispatch:
 
 permissions:

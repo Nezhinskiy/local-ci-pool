@@ -5,7 +5,9 @@
 - Building from source needs Go 1.27.3 or newer, the `go` line of `go.mod`; CI and the release use
   the current stable Go. `go build ./cmd/shuntman` builds the binary. The installer never uses it: it
   installs a published release.
-- Run `go test -race ./...` before every change. CI runs the same command.
+- Run `go test -race ./...` before every change. CI runs the same command, except on a change to
+  `*.md` files and `docs/img` alone: then it runs only the tests that read the docs, listed in
+  `ci.yml`, and skips `docker-linux` and e2e. A new test that reads a document joins that list.
 - CI also runs `gofmt -l .`, `go vet`, `staticcheck`, `govulncheck`, `actionlint` and `shellcheck`
   on every script. Run them locally with the same versions the workflow installs.
 - A test ships with the mutation that reddens it. If you add an assertion, break the code under

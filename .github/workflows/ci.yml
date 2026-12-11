@@ -12,7 +12,39 @@ on:
 permissions: {}
 
 jobs:
+  changes:
+    # prose is true when a pull request or a branch push changes only *.md
+    # files and docs/img: then the race suite and docker-linux are skipped, and
+    # the tests that read the docs run alone. A tag (release.yml), a new branch
+    # or a failure of this job runs everything.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      prose: ${{ steps.diff.outputs.prose }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: diff
+        env:
+          FROM: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          TO: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          files=
+          case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
+            pull_request:* | push:refs/heads/*) files="$(git diff --name-only "$FROM...$TO")" || files= ;;
+          esac
+          printf '%s\n' "$files"
+          prose=false
+          if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qvE '\.md$|^docs/img/'; then prose=true; fi
+          echo "prose=$prose" | tee -a "$GITHUB_OUTPUT"
+
   test:
+    needs: changes
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -46,7 +78,11 @@ jobs:
       - name: shellcheck
         run: git ls-files -z '*.sh' | xargs -0 shellcheck
       - name: go test
+        if: needs.changes.outputs.prose != 'true'
         run: go test -race ./...
+      - name: go test, the tests that read the docs
+        if: needs.changes.outputs.prose == 'true'
+        run: go test -run '^(TestReadmeQuotesRouteMessages|TestReadmeQuotesTheInstallerOutput|TestScalesetPinIsNamed|TestDocsQuoteStatusOutput|TestRunbookQuotesTheFleet)$' ./...
       - name: actionlint
         run: actionlint
       - uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94 # v7.2.3
@@ -59,6 +95,8 @@ jobs:
     # The real-Docker tests (build tag docker) against the hosted image's
     # Docker Engine. gh reads public actions/runner releases with the job's
     # own token, which reaches no other repository.
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.prose != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
