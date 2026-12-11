@@ -494,7 +494,7 @@ func TestRouteLocalLabelDefault(t *testing.T) {
 	}
 }
 
-// One value format (spec §3): anything but "<epoch> <slots> <free> <arch>"
+// One value format: anything but "<epoch> <slots> <free> <arch>"
 // is no heartbeat, however close.
 func TestRouteIgnoresOtherValueForms(t *testing.T) {
 	for _, v := range []string{
@@ -509,7 +509,7 @@ func TestRouteIgnoresOtherValueForms(t *testing.T) {
 	}
 }
 
-// The tie (spec §4): with arch, only machines of that architecture count, the
+// The tie: with arch, only machines of that architecture count, the
 // newest in an annotation is one of them, and the annotations name the
 // architecture. Untied, every fresh machine counts. fallback acts only when
 // nothing counted.
