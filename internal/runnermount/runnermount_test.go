@@ -491,7 +491,7 @@ func TestPruneKeepsEveryVersionInUse(t *testing.T) {
 	}
 }
 
-func TestPruneAcceptsAFullReferenceAndJoinsErrors(t *testing.T) {
+func TestPruneJoinsErrors(t *testing.T) {
 	d := &fakeDocker{
 		list: []image.Summary{
 			summary("sha256:cur", "shuntman/runner:2.338.0"),
@@ -500,7 +500,7 @@ func TestPruneAcceptsAFullReferenceAndJoinsErrors(t *testing.T) {
 		},
 		removeErrOn: "shuntman/runner:2.337.0",
 	}
-	err := Prune(context.Background(), d, "shuntman/runner:2.338.0")
+	err := Prune(context.Background(), d, "2.338.0")
 	if err == nil || !strings.Contains(err.Error(), "2.337.0") {
 		t.Fatalf("want the removal error, got %v", err)
 	}

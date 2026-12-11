@@ -117,10 +117,11 @@ type Clock interface {
 	After(d time.Duration) <-chan time.Time
 }
 
-type wallClock struct{}
+// WallClock is the wall clock.
+type WallClock struct{}
 
-func (wallClock) Now() time.Time                         { return time.Now() }
-func (wallClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
+func (WallClock) Now() time.Time                         { return time.Now() }
+func (WallClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
 
 type runnerState int
 
@@ -183,7 +184,7 @@ func NewScaler(cfg ScalerConfig) *Scaler {
 	abort, aborted := context.WithCancel(context.Background())
 	clock := cfg.Clock
 	if clock == nil {
-		clock = wallClock{}
+		clock = WallClock{}
 	}
 	return &Scaler{
 		abort:      abort,
@@ -229,7 +230,7 @@ func (s *Scaler) activeLocked() int {
 // idle and busy ones reach min(slots, count) or no slot is free, and then
 // removes the idle ones beyond count. It never waits for a slot: a count the
 // global limit blocks is retried on the listener's next call. It returns the
-// number of starting, idle and busy runners, and never an error.
+// number of starting, idle and busy runners.
 //
 // count is the scale set's assigned jobs, which include the jobs the
 // project's survivors run: Desired counts those survivors against it, so a
@@ -240,7 +241,7 @@ func (s *Scaler) activeLocked() int {
 // While Admit is budgeted each new runner is launched parked; this call never
 // waits for coreslot. queued are the GitHub queue times of the jobs this
 // call's message assigned, one per new runner, oldest first.
-func (s *Scaler) Desired(ctx context.Context, count int, queued ...time.Time) (int, error) {
+func (s *Scaler) Desired(ctx context.Context, count int, queued ...time.Time) int {
 	// Budgeted may stat a file: once per call, never under s.mu.
 	park := s.admit != nil && s.admit.Budgeted()
 	// A survivor's job is vetted too: an idle survivor could take any job
@@ -276,7 +277,7 @@ func (s *Scaler) Desired(ctx context.Context, count int, queued ...time.Time) (i
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.activeLocked(), nil
+	return s.activeLocked()
 }
 
 // vetted asks Vet, within vetTimeout, and reports whether it passed. A refusal
@@ -477,26 +478,23 @@ func (s *Scaler) startRunner(ctx context.Context, name string, park bool) (minte
 func (s *Scaler) forget(ctx context.Context, name string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), forgetTimeout)
 	defer cancel()
-	if err := s.unregister(ctx, name); err != nil {
+	if err := Unregister(ctx, s.registry, name); err != nil {
 		s.log.Warn("unregistering a runner that did not start", slog.String("runner", name), slog.String("error", err.Error()))
 	}
 }
 
-// unregister removes the runner's registration on GitHub. A runner GitHub does
+// Unregister removes the runner's registration on GitHub. A runner GitHub does
 // not know counts as unregistered. A runner that is running a job is refused
 // with an error matching scaleset.JobStillRunningError.
-func (s *Scaler) unregister(ctx context.Context, name string) error {
-	if s.registry == nil {
-		return errors.New("no runner registry is configured")
-	}
-	ref, err := s.registry.GetRunnerByName(ctx, name)
+func Unregister(ctx context.Context, reg Registry, name string) error {
+	ref, err := reg.GetRunnerByName(ctx, name)
 	if err != nil {
 		return fmt.Errorf("looking up the runner: %w", err)
 	}
 	if ref == nil {
 		return nil
 	}
-	if err := s.registry.RemoveRunner(ctx, int64(ref.ID)); err != nil && !errors.Is(err, scaleset.RunnerNotFoundError) {
+	if err := reg.RemoveRunner(ctx, int64(ref.ID)); err != nil && !errors.Is(err, scaleset.RunnerNotFoundError) {
 		return fmt.Errorf("unregistering runner %d: %w", ref.ID, err)
 	}
 	return nil
@@ -534,7 +532,7 @@ func (s *Scaler) reap(ctx context.Context, count int) {
 func (s *Scaler) reapOne(ctx context.Context, name string) {
 	ctx, cancel := s.bounded(ctx, reapTimeout)
 	defer cancel()
-	err := s.unregister(ctx, name)
+	err := Unregister(ctx, s.registry, name)
 	switch {
 	case errors.Is(err, scaleset.JobStillRunningError):
 		s.log.Info("idle runner is running a job; keeping it", slog.String("runner", name))

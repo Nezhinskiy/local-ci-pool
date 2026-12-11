@@ -152,9 +152,10 @@ func TestFetchRejectsBadArguments(t *testing.T) {
 		{"../alpha", "main"},
 		{"alpha", "main"},
 		{"o/../x", "main"},
+		{"o/.", "main"},
 		{"o/a b", "main"},
 	} {
-		if _, err := m.Fetch(context.Background(), tc.repo, tc.ref); err == nil || !strings.Contains(err.Error(), "invalid") {
+		if _, err := m.Fetch(context.Background(), tc.repo, tc.ref); err == nil || !strings.Contains(err.Error(), "invalid") && !strings.Contains(err.Error(), "owner/repo") {
 			t.Errorf("Fetch(%q, %q): want an invalid-argument error, got %v", tc.repo, tc.ref, err)
 		}
 	}

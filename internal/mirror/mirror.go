@@ -20,6 +20,7 @@ import (
 	"sync"
 
 	"github.com/shuntman/shuntman/internal/discovery"
+	"github.com/shuntman/shuntman/internal/github"
 )
 
 const defaultBaseURL = "https://github.com"
@@ -29,7 +30,7 @@ const defaultBaseURL = "https://github.com"
 const tokenEnv = "SHUNTMAN_GIT_TOKEN"
 
 // credentialHelper answers git's "get" with the token in tokenEnv and ignores
-// "store" and "erase", so git saves the token nowhere. It used to be
+// "store" and "erase", so git saves the token nowhere. It is not
 // `gh auth git-credential`, which reads the keychain on every git call: under
 // launchd's background QoS on a loaded Mac that read times out, gh exits 1,
 // and git, with prompts off, fails with "could not read Username".
@@ -47,18 +48,10 @@ type Mirror struct {
 }
 
 var (
-	repoRE   = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
 	refRE    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
 	commitRE = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 	locks    sync.Map // dir -> *sync.Mutex
 )
-
-func checkRepo(repo string) error {
-	if !repoRE.MatchString(repo) || strings.Contains(repo, "..") {
-		return fmt.Errorf("invalid repository name %q", repo)
-	}
-	return nil
-}
 
 func checkRef(ref string) error {
 	if !refRE.MatchString(ref) || strings.Contains(ref, "..") || strings.Contains(ref, "//") ||
@@ -166,7 +159,7 @@ func tail(s string) string {
 // as refs/heads/<ref>: git would resolve a bare name to a tag of the same
 // name first, and anyone who can push a tag would then decide what is built.
 func (m Mirror) Fetch(ctx context.Context, repo, ref string) (string, error) {
-	if err := checkRepo(repo); err != nil {
+	if err := github.CheckFullName(repo); err != nil {
 		return "", err
 	}
 	if err := checkRef(ref); err != nil {

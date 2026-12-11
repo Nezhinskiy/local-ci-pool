@@ -16,10 +16,10 @@ import (
 	"io"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
-	"github.com/moby/moby/api/types/image"
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
 
@@ -291,11 +291,10 @@ func cleanName(name string) (string, error) {
 }
 
 // Prune removes the shuntman/runner images other than those in keep that
-// no container uses. Each keep is a version ("2.338.0") or a full reference: the
-// newest version, and any older one a project still runs on because its image
-// failed the preflight with the newest. Images of other
-// repositories are never touched. A failure on one image does not stop the
-// others; the errors are joined.
+// no container uses. Each keep is a version ("2.338.0"): the newest version,
+// and any older one a project still runs on because its image failed the
+// preflight with the newest. Images of other repositories are never touched.
+// A failure on one image does not stop the others; the errors are joined.
 //
 // Rebuilding a version (a new entrypoint, say) moves its tag to the new image
 // and leaves the old one untagged but still carrying the pool's labels, so those
@@ -305,39 +304,24 @@ func cleanName(name string) (string, error) {
 // untagged ones are therefore removed only when no container mounts any
 // runner image at all.
 func Prune(ctx context.Context, d Docker, keep ...string) error {
-	kept := map[string]bool{}
-	for _, k := range keep {
-		if !strings.Contains(k, ":") {
-			k = Ref(k)
-		}
-		kept[k] = true
-	}
 	listed, err := d.ImageList(ctx, client.ImageListOptions{Filters: make(client.Filters).Add("reference", Repository+":*")})
 	if err != nil {
 		return fmt.Errorf("listing runner images: %w", err)
 	}
-	images := listed.Items
 	found, err := d.ContainerList(ctx, client.ContainerListOptions{All: true})
 	if err != nil {
 		return fmt.Errorf("listing containers: %w", err)
 	}
-	containers := found.Items
 	inUse := map[string]bool{}
-	for _, c := range containers {
+	runnerMounted := false
+	for _, c := range found.Items {
 		inUse[c.ImageID] = true
 		inUse[c.Image] = true
 		for _, m := range c.Mounts {
 			if m.Type == mount.TypeImage {
 				inUse[m.Source] = true
 				inUse[m.Name] = true
-			}
-		}
-	}
-	runnerMounted := false
-	for _, c := range containers {
-		for _, m := range c.Mounts {
-			if m.Type == mount.TypeImage && strings.HasPrefix(m.Name, Repository+":") {
-				runnerMounted = true
+				runnerMounted = runnerMounted || strings.HasPrefix(m.Name, Repository+":")
 			}
 		}
 	}
@@ -354,18 +338,14 @@ func Prune(ctx context.Context, d Docker, keep ...string) error {
 			errs = append(errs, fmt.Errorf("removing untagged %s: %w", img.ID, err))
 		}
 	}
-	remove := func(img image.Summary, tag string) {
-		if inUse[img.ID] || inUse[tag] {
-			return
-		}
-		if _, err := d.ImageRemove(ctx, tag, client.ImageRemoveOptions{}); err != nil {
-			errs = append(errs, fmt.Errorf("removing %s: %w", tag, err))
-		}
-	}
-	for _, img := range images {
+	for _, img := range listed.Items {
 		for _, tag := range img.RepoTags {
-			if strings.HasPrefix(tag, Repository+":") && !kept[tag] {
-				remove(img, tag)
+			version, ours := strings.CutPrefix(tag, Repository+":")
+			if !ours || slices.Contains(keep, version) || inUse[img.ID] || inUse[tag] {
+				continue
+			}
+			if _, err := d.ImageRemove(ctx, tag, client.ImageRemoveOptions{}); err != nil {
+				errs = append(errs, fmt.Errorf("removing %s: %w", tag, err))
 			}
 		}
 	}

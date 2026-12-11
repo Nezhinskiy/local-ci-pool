@@ -1229,7 +1229,7 @@ func (s *Supervisor) prune(ctx context.Context) {
 
 // checkImage is the default Deps.Check.
 func (s *Supervisor) checkImage(ctx context.Context, ref string, m runnermount.Mount) (string, error) {
-	user, err := image.Preflight(ctx, s.deps.Docker, ref, m)
+	user, _, err := image.Preflight(ctx, s.deps.Docker, ref, m)
 	if err != nil {
 		return "", fmt.Errorf("preflight failed: %w", err)
 	}

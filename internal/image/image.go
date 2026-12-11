@@ -165,7 +165,7 @@ func TagDigest(inputsDigest, dockerfile string) string {
 // or root, in which case DefaultUser, and with a root group replaced by
 // defaultGroup. Root is "root" or any number Docker reads as 0 ("0", "00",
 // "+0"). A passwd name with uid 0, or whose primary group is 0, only a run can
-// tell; the preflight does (PreflightVersion).
+// tell; the preflight does (Preflight).
 func RunUser(ctx context.Context, d Docker, ref string) (string, error) {
 	info, err := d.ImageInspect(ctx, ref)
 	if err != nil {
@@ -192,17 +192,11 @@ func isRoot(spec string) bool {
 	return spec == "" || spec == "root" || (err == nil && n == 0)
 }
 
-// Preflight runs the runner's own start path once in the image, with the runner
-// mount, fails when it cannot start, and returns the user the job runs as.
-func Preflight(ctx context.Context, d Docker, ref string, m runnermount.Mount) (string, error) {
-	user, _, err := PreflightVersion(ctx, d, ref, m)
-	return user, err
-}
-
 var versionLine = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+`)
 
-// PreflightVersion is Preflight that also returns the runner version the image
-// printed. The run starts as RunUser of the image. When the entrypoint reports
+// Preflight runs the runner's own start path once in the image, with the runner
+// mount, fails when it cannot start, and returns the user the job runs as and
+// the runner version the image printed. The run starts as RunUser of the image. When the entrypoint reports
 // that it runs as uid 0 (a passwd name such as toor), it runs again as
 // DefaultUser; when it reports gid 0 or group 0 among its supplementary groups
 // (a passwd entry whose primary group is root, a member of root in
@@ -214,7 +208,7 @@ var versionLine = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+`)
 // that is root by mistake, not one built to be: such an image could fake the
 // line, as it could ship a setuid sudo. Its author already runs the job's code,
 // which the threat model in SECURITY.md accepts.
-func PreflightVersion(ctx context.Context, d Docker, ref string, m runnermount.Mount) (user, version string, err error) {
+func Preflight(ctx context.Context, d Docker, ref string, m runnermount.Mount) (user, version string, err error) {
 	user, err = RunUser(ctx, d, ref)
 	if err != nil {
 		return "", "", err

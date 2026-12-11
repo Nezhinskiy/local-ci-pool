@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"strconv"
 	"strings"
@@ -15,9 +16,9 @@ import (
 	"github.com/google/uuid"
 )
 
-// The responses below follow what github.com answered in the Wave A probes:
-// the session conflict is a 409 carrying RunnerScaleSetSessionConflictException,
-// the same for a stale session of the same owner and for another live owner.
+// The responses below follow what github.com answers: the session conflict is
+// a 409 carrying RunnerScaleSetSessionConflictException, the same for a stale
+// session of the same owner and for another live owner.
 const (
 	conflictException     = "RunnerScaleSetSessionConflictException"
 	stillRunningException = "JobStillRunningException"
@@ -31,7 +32,7 @@ const (
 // sessions and message queues, and the runners registered to them. Tests
 // script it with the methods below; every request is logged.
 type Actions struct {
-	*actionsServer
+	*httptest.Server
 	t testing.TB
 	// Now is the time Assign records as each job's QueueTime; nil is time.Now.
 	Now func() time.Time
@@ -96,12 +97,9 @@ func New(t testing.TB) *Actions {
 		polls:       map[int]int{},
 		anyCapacity: map[int]bool{},
 	}
-	a.actionsServer = newServer(t, http.HandlerFunc(a.serve), WithRunnerRegistrationTokenHandler(a.registrationToken))
+	a.Server = newServer(t, http.HandlerFunc(a.serve), a.registrationToken)
 	return a
 }
-
-// ConfigURL is the GitHub configuration URL of a repository (owner/name).
-func (a *Actions) ConfigURL(repo string) string { return a.URL + "/" + repo }
 
 // ---- scripting ----
 
@@ -372,20 +370,6 @@ func (a *Actions) Pending(name string) int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return len(a.queues[a.idLocked(name)])
-}
-
-// Runners lists the runner names registered to the scale set.
-func (a *Actions) Runners(name string) []string {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	id := a.idLocked(name)
-	var out []string
-	for n, r := range a.runners {
-		if r.scaleSet == id {
-			out = append(out, n)
-		}
-	}
-	return out
 }
 
 // Log returns the requests served, one line each, such as
