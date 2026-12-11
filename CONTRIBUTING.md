@@ -30,9 +30,8 @@ unreviewed model output. Open tasks are labelled
 
 This repository is public and serves private ones. Keep every fixture, comment, document and
 commit message free of private repository names, machine names and owner handles. Use neutral
-names: `alpha`, `beta`, `examplemac`, `Example-MacBook`. `hygiene_test.go` rejects any `owner/repo`
-reference other than this repository, and the `deny-list` CI job (`scripts/deny-list.sh`) checks the
-tree, the file names, each pushed commit's message, author and committer, and every annotated tag's
+names: `alpha`, `beta`, `examplemac`, `Example-MacBook`. The `deny-list` CI job
+(`scripts/deny-list.sh`) checks the tree, the file names, each pushed commit's message, author and committer, and every annotated tag's
 name, tagger and message against a list that lives in an Actions secret.
 
 ## Workflows

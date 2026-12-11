@@ -85,13 +85,10 @@ code gives them nothing they lack. What the variable gives them is routing:
 - With the `local-label` input, a different target. A heartbeat routes jobs to whatever self-hosted
   runner serves that label, which may be another machine than the one you meant.
 
-`route/heartbeat.sh` writes a heartbeat for runners that are not this pool. Run it with a
-fine-grained personal access token limited to that one repository, with *Variables: read and
-write*, passed as `GH_TOKEN`, and not with the ambient `gh` login, which is usually a broad
-`repo`-scoped token on a machine where the script runs unattended. Keep the file that holds the token
-private (`chmod 600`). `heartbeat.sh` refuses a public repository (exit 2), as the pool does, because a
-pull request from a fork would run on your machine. The check is the repository's visibility, not
-its owner, so a private repository owned by an organization is served.
+`route/heartbeat.sh`, the heartbeat for runners that are not this pool, runs unattended with a token:
+give it a fine-grained one limited to that one repository, with *Variables: read and write*, never
+the ambient `gh` login, and keep the file that holds it private. Like the pool, it refuses a public
+repository; its header has the details.
 
 ## Residual risk: host services are reachable from jobs
 

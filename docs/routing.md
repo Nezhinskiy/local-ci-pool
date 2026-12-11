@@ -144,36 +144,8 @@ The `route` action does not care what serves the local label. For a runner that 
 route/heartbeat.sh --repo OWNER/NAME --machine MYMAC --slots 2 --arch arm64 --check 'docker info >/dev/null'
 ```
 
-It sets `SHUNTMAN_HB_<MACHINE>` to `"<unix epoch> <slots> 0 <arch>"`; run it every two minutes.
-`--arch` is required, `arm64` or `amd64`, so that a step with `arch` (and an explicit `local-label`,
-which is used as given) counts the machine only for its architecture. `<free>` is always 0: the
-script does not know what is in use, so it never holds a pool back in `machines`. If `--check`
-fails, nothing is written, so the routing falls back. Authenticate with a fine-grained personal
-access token limited to that one repository, with *Variables: read and write*, in `GH_TOKEN`, not
-with your ambient `gh` login. launchd starts a job with a minimal `PATH`, so the plist sets both. This
-is the example from the script's header, which also has the cron form:
-
-```xml
-<key>ProgramArguments</key>
-<array>
-  <string>/path/to/heartbeat.sh</string>
-  <string>--repo</string><string>OWNER/NAME</string>
-  <string>--machine</string><string>MYMAC</string>
-  <string>--slots</string><string>2</string>
-  <string>--arch</string><string>arm64</string>
-  <string>--check</string><string>docker info >/dev/null</string>
-</array>
-<key>EnvironmentVariables</key>
-<dict>
-  <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
-  <key>GH_TOKEN</key><string>github_pat_...</string>
-</dict>
-<key>StandardErrorPath</key><string>/Users/YOU/Library/Logs/heartbeat.err</string>
-<key>StartInterval</key><integer>120</integer>
-```
-
-Keep that plist private (`chmod 600`): the token is in it. `heartbeat.sh` refuses a public repository
-(exit 2), as the pool does, because a pull request from a fork would run on your machine. Unlike the
-pool, the script checks only the repository's visibility, not its owner, so it also publishes
-heartbeats for a private repository owned by an organization. The pool itself serves only your
-personal account's repositories.
+It sets `SHUNTMAN_HB_<MACHINE>` to `"<unix epoch> <slots> 0 <arch>"`; run it every two minutes, from
+launchd or cron. `--arch` is required, so that a step with `arch` (and an explicit `local-label`, which
+is used as given) counts the machine only for its architecture. If `--check` fails, nothing is
+written and the routing falls back. The script's header has the launchd and cron examples and the
+token it needs ([SECURITY.md](../SECURITY.md#the-routing-and-the-heartbeat-variables)).

@@ -27,7 +27,7 @@ body:
     attributes:
       label: Pool version
       description: '`"$HOME/Library/Application Support/shuntman/bin/shuntman" version`, or "not installed" when the installer failed'
-      placeholder: v0.9.0 9a7290a
+      placeholder: v1.0.0 7c4a8d0
     validations:
       required: true
   - type: input
