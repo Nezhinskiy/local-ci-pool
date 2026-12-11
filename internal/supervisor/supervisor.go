@@ -72,6 +72,11 @@ const (
 
 	restartMin = 5 * time.Second
 	restartMax = 5 * time.Minute
+	// requestBudget bounds one scale set request with its retries, and the
+	// Retry-After waits between them, which the client otherwise waits out
+	// in full: a throttled message poll fails, its listener restarts, and the
+	// project is unhealthy meanwhile, instead of silent and healthy.
+	requestBudget = 5 * time.Minute
 
 	watchdogEvery   = 30 * time.Second
 	maxPingFailures = 3
@@ -188,6 +193,9 @@ func NewClientFactory(baseURL string, opts ...scaleset.HTTPOption) ClientFactory
 		baseURL = "https://github.com"
 	}
 	baseURL = strings.TrimRight(baseURL, "/")
+	retry := scaleset.DefaultRetryConfig()
+	retry.MaxElapsed = requestBudget
+	opts = append([]scaleset.HTTPOption{scaleset.WithRetry(retry)}, opts...)
 	return func(repo, token string) (ScaleSets, error) {
 		c, err := scaleset.NewClientWithPersonalAccessToken(scaleset.NewClientWithPersonalAccessTokenConfig{
 			GitHubConfigURL:     baseURL + "/" + repo,

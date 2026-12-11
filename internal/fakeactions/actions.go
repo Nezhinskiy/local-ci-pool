@@ -53,6 +53,7 @@ type Actions struct {
 	conflicts    int // the next n session creates answer 409; < 0 always
 	sessionGate  chan struct{}
 	failGets     int
+	throttle     string      // while set, message requests answer 429 with this Retry-After
 	failAcquires int         // the next n acquirejobs requests answer 500
 	polls        map[int]int // scale set -> message requests answered
 	stillRunning int         // the next n scale set deletes answer JobStillRunning; < 0 always
@@ -200,6 +201,14 @@ func (a *Actions) StaleOnOpen() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.staleOnOpen = true
+}
+
+// ThrottlePolls makes every message request answer 429 Too Many Requests with
+// the Retry-After retryAfter, until it is called with "".
+func (a *Actions) ThrottlePolls(retryAfter string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.throttle = retryAfter
 }
 
 // FailNextGets makes the next n message requests answer 400.
@@ -675,6 +684,12 @@ func (a *Actions) getMessage(w http.ResponseWriter, r *http.Request, id int) {
 			a.failGets--
 			a.mu.Unlock()
 			writeJSON(w, http.StatusBadRequest, map[string]string{"message": "scripted failure"})
+			return
+		}
+		if ra := a.throttle; ra != "" {
+			a.mu.Unlock()
+			w.Header().Set("Retry-After", ra)
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{"message": "scripted throttle"})
 			return
 		}
 		if a.scaleSets[id] == nil {

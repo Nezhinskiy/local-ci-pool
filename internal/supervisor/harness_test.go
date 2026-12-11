@@ -915,11 +915,12 @@ func newHarness(t *testing.T, slots int, factor time.Duration, repos ...string) 
 		// Made before the Cleanup of stop, so it is removed after the pool
 		// stopped: cleanups run last first, and a base build that ends while
 		// the test does writes its key here.
-		stateDir:  t.TempDir(),
-		coreslot:  newFakeCoreslot(),
-		images:    map[string]string{},
-		checkErr:  map[string]error{},
-		runnerErr: map[string]error{},
+		stateDir:   t.TempDir(),
+		coreslot:   newFakeCoreslot(),
+		images:     map[string]string{},
+		checkErr:   map[string]error{},
+		runnerErr:  map[string]error{},
+		clientOpts: []scaleset.HTTPOption{scaleset.WithRetry(scaleset.RetryConfig{})},
 	}
 	for _, r := range repos {
 		h.gh.repos["example/"+r] = &fakeRepo{private: true, marker: marker()}
@@ -985,7 +986,7 @@ func (h *harness) deps() Deps {
 		Docker:  h.docker,
 		GitHub:  h.gh,
 		Token:   h.tok,
-		Clients: NewClientFactory(h.actions.URL, scaleset.WithRetry(scaleset.RetryConfig{})),
+		Clients: NewClientFactory(h.actions.URL, h.clientOpts...),
 		Clock:   h.clock,
 		Host:    h.host,
 		Log:     slog.New(slog.NewTextHandler(h.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
