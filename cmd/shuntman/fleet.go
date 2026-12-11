@@ -68,7 +68,6 @@ func fleetRows(repos []fleetRepo, now time.Time) []fleetRow {
 		slots, free int
 		arch        string
 	}
-	fresh := func(epoch int64) bool { return machine.Fresh(epoch, now.Unix()) }
 	inTime := func(v *value) bool { return now.Unix()-v.epoch >= -machine.MaxAhead }
 	seen := map[string][]*value{} // machine -> its value in each repository, by index
 	for i, r := range repos {
@@ -96,7 +95,7 @@ func fleetRows(repos []fleetRepo, now time.Time) []fleetRow {
 			}
 		}
 		row := fleetRow{Machine: name, Arch: best.arch, Epoch: best.epoch, Slots: best.slots, age: now.Unix() - best.epoch}
-		if row.Fresh = fresh(best.epoch); row.Fresh {
+		if row.Fresh = machine.Fresh(best.epoch, now.Unix()); row.Fresh {
 			row.Free = &best.free
 		}
 		for i, r := range repos {
@@ -104,7 +103,7 @@ func fleetRows(repos []fleetRepo, now time.Time) []fleetRow {
 				continue
 			}
 			row.Of++
-			if per[i] != nil && fresh(per[i].epoch) {
+			if per[i] != nil && machine.Fresh(per[i].epoch, now.Unix()) {
 				row.FreshIn++
 			}
 		}

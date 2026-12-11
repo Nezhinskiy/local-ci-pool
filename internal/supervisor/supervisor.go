@@ -512,21 +512,8 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	case err != nil:
 		return fmt.Errorf("reading the GitHub token: %w", err)
 	}
-	m, arch, err := s.deps.Detect(ctx)
-	if errors.Is(err, machine.ErrHostName) {
-		return terminal("%v: %s", err, machine.HostNameFix(s.deps.Host))
-	}
+	m, arch, labelArch, err := s.CheckStart(ctx)
 	if err != nil {
-		return fmt.Errorf("detecting the machine: %w", err)
-	}
-	labelArch, err := machine.LabelArch(arch)
-	if err != nil {
-		return terminal("%v", err)
-	}
-	if m.Slots < 1 {
-		return terminal("%s", machine.TooSmall(s.deps.Host, m.FP))
-	}
-	if err := s.checkLimits(ctx); err != nil {
 		return err
 	}
 	if s.cfg.Probe && s.cfg.OnlyRepo == "" {
@@ -1187,6 +1174,38 @@ func (s *Supervisor) checkLimits(ctx context.Context) error {
 		return terminal("Docker cannot apply the job limits: the memory, pids or CPU quota cgroup controller is missing (%s); see the runbook", strings.Join(missing, ", "))
 	}
 	return nil
+}
+
+// CheckStart is the pool's start-up check: it derives the machine, its runner
+// architecture and that architecture's label token, and refuses a host name
+// without letters or digits, an architecture without runners, Docker with no
+// slot and Docker that cannot apply the job limits. A refusal matches
+// ErrTerminal; any other error, such as Docker not answering, is one a
+// restart may fix. Run calls it, and so does print-defaults.
+func (s *Supervisor) CheckStart(ctx context.Context) (m machine.Machine, arch, labelArch string, err error) {
+	m, arch, err = s.deps.Detect(ctx)
+	if errors.Is(err, machine.ErrHostName) {
+		fix := "set a host name with letters or digits (hostnamectl set-hostname, or [network] hostname in /etc/wsl.conf)"
+		if s.deps.Host == machine.Darwin {
+			fix = "set a LocalHostName with letters or digits"
+		}
+		return m, "", "", terminal("%v: %s", err, fix)
+	}
+	if err != nil {
+		return m, "", "", fmt.Errorf("detecting the machine: %w", err)
+	}
+	if labelArch, err = machine.LabelArch(arch); err != nil {
+		return m, "", "", terminal("%v", err)
+	}
+	if m.Slots < 1 {
+		need := "one slot needs 6 GB of memory and 2 CPUs"
+		if s.deps.Host == machine.Linux {
+			need = "on Linux one slot needs 12 GB of memory and 2 CPUs, since 8 GB stays with the host"
+		}
+		return m, "", "", terminal("Docker gives the pool %.1f GB of memory and %d CPUs, too little for one runner slot: %s",
+			float64(m.FP.Mem)/(1<<30), m.FP.CPUs, need)
+	}
+	return m, arch, labelArch, s.checkLimits(ctx)
 }
 
 // detect is the default Deps.Detect.

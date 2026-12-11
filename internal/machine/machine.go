@@ -127,29 +127,10 @@ func Slots(host Host, memBytes int64, cpus int) int {
 	return int(max(min((rounded-reserve)/4, int64(cpus/2), maxSlots), 0))
 }
 
-// TooSmall is how the pool refuses Docker's fp on host when it carries no
-// slot.
-func TooSmall(host Host, fp Fingerprint) string {
-	need := "one slot needs 6 GB of memory and 2 CPUs"
-	if host == Linux {
-		need = "on Linux one slot needs 12 GB of memory and 2 CPUs, since 8 GB stays with the host"
-	}
-	return fmt.Sprintf("Docker gives the pool %.1f GB of memory and %d CPUs, too little for one runner slot: %s",
-		float64(fp.Mem)/(1<<30), fp.CPUs, need)
-}
-
-// HostNameFix is what to do on host about a host name that gives no machine
-// name (ErrHostName).
-func HostNameFix(host Host) string {
-	if host == Darwin {
-		return "set a LocalHostName with letters or digits"
-	}
-	return "set a host name with letters or digits (hostnamectl set-hostname, or [network] hostname in /etc/wsl.conf)"
-}
-
-// ScaleSetName is "<identity>-<machine>". A name longer than limit, at least
-// 8, is cut and gets "-" plus the first 6 hex of sha256 of the full name, so
-// two long names with a common prefix stay distinct and the result is stable.
+// ScaleSetName is "<identity>-<machine>". A name longer than limit is cut and
+// gets "-" plus the first 6 hex of sha256 of the full name, so two long names
+// with a common prefix stay distinct and the result is stable. limit must be
+// at least 8, room for a character, the dash and the hash; the pool's is 64.
 func ScaleSetName(identity, machine string, limit int) string {
 	full := identity + "-" + machine
 	if len(full) <= limit {
