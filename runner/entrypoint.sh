@@ -34,19 +34,14 @@ if [ "${SHUNTMAN_TEST_HOOKS:-}" = 1 ]; then
 	proc_status=${SHUNTMAN_PROC_STATUS:-$proc_status}
 fi
 
-mode=job
-case "${1:-}" in
-'') ;;
---preflight) mode=preflight ;;
+case "$#:${1:-}" in
+0:) mode=job ;;
+1:--preflight) mode=preflight ;;
 *)
 	echo "shuntman: usage: entrypoint.sh [--preflight]" >&2
 	exit 2
 	;;
 esac
-if [ "$#" -gt 1 ]; then
-	echo "shuntman: usage: entrypoint.sh [--preflight]" >&2
-	exit 2
-fi
 
 # 1. The JIT configuration, from stdin, before anything else, then the park
 # line. The hook is the read-only mount's park.sh, never the writable copy.
@@ -87,9 +82,9 @@ has_icu() {
 	done
 	return 1
 }
-icu=0
-if has_icu; then
-	icu=1
+invariant=
+if ! has_icu; then
+	invariant=DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
 fi
 
 if [ "$mode" = preflight ]; then
@@ -127,10 +122,7 @@ if [ "$mode" = preflight ]; then
 		echo "shuntman: image has no CA bundle" >&2
 		exit 3
 	fi
-	if [ "$icu" = 1 ]; then
-		exec "$root_dir/bin/Runner.Listener" --version
-	fi
-	exec env DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 "$root_dir/bin/Runner.Listener" --version
+	exec env ${invariant:+"$invariant"} "$root_dir/bin/Runner.Listener" --version
 fi
 
 # 4. The runner runs as a child, so TERM can be forwarded and the exit status
@@ -154,11 +146,7 @@ child=
 set -m
 trap 'if [ -n "$child" ]; then kill -s TERM "$child" 2>/dev/null || true; fi' TERM INT
 
-if [ "$icu" = 1 ]; then
-	env RUNNER_MANUALLY_TRAP_SIG=1 ${hook:+"$hook"} "$root_dir/run.sh" --jitconfig "$shuntman_jit" </dev/null &
-else
-	env RUNNER_MANUALLY_TRAP_SIG=1 ${hook:+"$hook"} DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 "$root_dir/run.sh" --jitconfig "$shuntman_jit" </dev/null &
-fi
+env RUNNER_MANUALLY_TRAP_SIG=1 ${hook:+"$hook"} ${invariant:+"$invariant"} "$root_dir/run.sh" --jitconfig "$shuntman_jit" </dev/null &
 child=$!
 
 # A trapped signal makes wait return early with a status above 128. Wait again
