@@ -10,6 +10,13 @@ updates:
     groups:
       go-dependencies:
         patterns: ["*"]
+        exclude-patterns: ["github.com/actions/scaleset"]
+    # scaleset is pinned to one version that the README and third_party/NOTICE
+    # name, so a bump needs a docs change and gets its own PR; minor and major
+    # versions are taken by hand.
+    ignore:
+      - dependency-name: github.com/actions/scaleset
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
