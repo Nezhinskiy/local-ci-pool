@@ -281,12 +281,12 @@ func TestVarNameValidatesLikeRouting(t *testing.T) {
 		{"example mac", "", false},
 		{"mac\n", "", false},
 	} {
-		got, err := VarName(tc.machine)
+		got, err := machine.VarName(tc.machine)
 		if (err == nil) != tc.ok || got != tc.want {
-			t.Errorf("VarName(%q) = %q, %v; want %q ok=%v", tc.machine, got, err, tc.want, tc.ok)
+			t.Errorf("machine.VarName(%q) = %q, %v; want %q ok=%v", tc.machine, got, err, tc.want, tc.ok)
 		}
 		if err == nil && !routeKey.MatchString(got) {
-			t.Errorf("VarName(%q) = %q, which routing rejects", tc.machine, got)
+			t.Errorf("machine.VarName(%q) = %q, which routing rejects", tc.machine, got)
 		}
 	}
 }

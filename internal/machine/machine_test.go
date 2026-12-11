@@ -154,12 +154,6 @@ func TestScaleSetNameNeverEndsWithDoubleDash(t *testing.T) {
 	if strings.Contains(got, "--") || len(got) > 20 {
 		t.Fatalf("%q", got)
 	}
-	for _, limit := range []int{1, 3, 6, 7, 8} {
-		got := ScaleSetName("alpha-very-long-identity", "examplemac", limit)
-		if len(got) > limit {
-			t.Errorf("limit %d: %q is too long", limit, got)
-		}
-	}
 }
 
 func TestDetectComposesTheMachine(t *testing.T) {

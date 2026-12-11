@@ -9,7 +9,6 @@ import (
 // holdLine is the line hold prints once coreslot runs it.
 type holdLine struct {
 	Hold       string `json:"hold"`
-	DockerHost string `json:"docker_host"`
 	Unbudgeted string `json:"unbudgeted"`
 }
 
@@ -20,7 +19,6 @@ type holdLine struct {
 func hold(env func(string) string, stdin io.Reader, stdout io.Writer) int {
 	b, err := json.Marshal(holdLine{
 		Hold:       env("CORESLOT_HOLD"),
-		DockerHost: env("DOCKER_HOST"),
 		Unbudgeted: env("CORESLOT_UNBUDGETED"),
 	})
 	if err != nil {

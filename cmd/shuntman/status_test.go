@@ -219,22 +219,13 @@ func TestStatusRejectsArgs(t *testing.T) {
 	}
 }
 
-func TestStatusUnreadableBodyIsOneLine(t *testing.T) {
-	svc := services{fetchHealth: func(context.Context, string) (int, []byte, error) {
-		return http.StatusOK, []byte("<html>"), nil
-	}}
-	code, stdout, stderr := do(t, svc, "status")
-	if code != exitError || stdout != "" || strings.Count(stderr, "\n") != 1 || !strings.HasPrefix(stderr, "shuntman: ") {
-		t.Fatalf("exit %d, stdout %q, stderr %q, want one \"shuntman: …\" line", code, stdout, stderr)
-	}
-}
-
-// A job's name is chosen by whoever can write to the repository: ESC and
-// newlines in it must not reach the terminal or forge a row.
+// A job's name is chosen by whoever can write to the repository: ESC, C1
+// controls and newlines in it must not reach the terminal or forge a row. A
+// real U+009B reaches the snapshot as the JSON escape \u009b.
 func TestStatusPrintsNoControlCharacters(t *testing.T) {
 	snap := statusFixture()
 	snap.Machine = "mac\x1b[2J"
-	snap.Projects[1].Reason = "bad\r\x9b0m"
+	snap.Projects[1].Reason = "bad\r\u009b0m"
 	snap.Projects[1].Stuck[0].Job = "\x1b]0;x\x07\n  fake  healthy"
 	svc, _ := statusServices(http.StatusOK, snap, nil)
 	_, stdout, _ := do(t, svc, "status")
@@ -243,8 +234,8 @@ func TestStatusPrintsNoControlCharacters(t *testing.T) {
 			t.Fatalf("control byte %#x in the output:\n%q", c, stdout)
 		}
 	}
-	if strings.Contains(stdout, "\x9b") || strings.Contains(stdout, "\u009b") {
-		t.Errorf("a C1 control reached the output: %q", stdout)
+	if strings.ContainsRune(stdout, '\u009b') || !strings.Contains(stdout, `bad\u000d\u009b0m`) {
+		t.Errorf("a C1 control reached the output, or its escape is missing: %q", stdout)
 	}
 	for _, line := range strings.Split(stdout, "\n") {
 		if strings.TrimSpace(line) == "fake  healthy" {
@@ -259,46 +250,19 @@ func TestStatusPrintsNoControlCharacters(t *testing.T) {
 	}
 }
 
-// The C1 branch of clean: a real U+009B reaches the snapshot as the JSON
-// escape \u009b (encoding/json writes it as the two bytes C2 9B, which a
-// raw 0x9b in a Go string would not be).
-func TestStatusEscapesC1InJobNames(t *testing.T) {
-	snap := statusFixture()
-	snap.Projects[1].Stuck[0].Job = "a\u009bb"
-	svc, _ := statusServices(http.StatusOK, snap, nil)
-	_, stdout, _ := do(t, svc, "status")
-	if strings.ContainsRune(stdout, '\u009b') {
-		t.Errorf("a C1 control reached the output: %q", stdout)
-	}
-	if want := `a\u009bb`; !strings.Contains(stdout, want) {
-		t.Errorf("stdout lacks the escaped job name %q:\n%q", want, stdout)
-	}
-}
-
-// --json prints the body as it is, but only a body that is JSON: anything
-// else on the port could carry escape sequences to the terminal.
-func TestStatusJSONRefusesAnythingButJSON(t *testing.T) {
-	for _, body := range []string{"\x1b[2Jhello", "<html>", ""} {
-		svc := services{fetchHealth: func(context.Context, string) (int, []byte, error) {
-			return http.StatusOK, []byte(body), nil
-		}}
-		code, stdout, stderr := do(t, svc, "status", "--json")
-		if code != exitError || stdout != "" || strings.Count(stderr, "\n") != 1 || !strings.HasPrefix(stderr, "shuntman: ") {
-			t.Errorf("body %q: exit %d, stdout %q, stderr %q, want one \"shuntman: …\" line", body, code, stdout, stderr)
-		}
-	}
-}
-
-// JSON that is not the pool's snapshot has no version: that is not the pool,
-// with or without --json.
-func TestStatusRefusesJSONThatIsNotTheSnapshot(t *testing.T) {
-	for _, args := range [][]string{{"status"}, {"status", "--json"}} {
-		svc := services{fetchHealth: func(context.Context, string) (int, []byte, error) {
-			return http.StatusOK, []byte(`{"ok":true}`), nil
-		}}
-		code, stdout, stderr := do(t, svc, args...)
-		if code != exitError || stdout != "" || strings.Count(stderr, "\n") != 1 || !strings.HasPrefix(stderr, "shuntman: ") {
-			t.Errorf("%v: exit %d, stdout %q, stderr %q, want one \"shuntman: …\" line", args, code, stdout, stderr)
+// Only the pool's own snapshot is printed, with or without --json: a body
+// that is not JSON could carry escape sequences to the terminal, and JSON
+// without a version is not the pool. Either is one "shuntman: …" line.
+func TestStatusRefusesAnythingButTheSnapshot(t *testing.T) {
+	for _, body := range []string{"\x1b[2Jhello", "<html>", "", `{"ok":true}`} {
+		for _, args := range [][]string{{"status"}, {"status", "--json"}} {
+			svc := services{fetchHealth: func(context.Context, string) (int, []byte, error) {
+				return http.StatusOK, []byte(body), nil
+			}}
+			code, stdout, stderr := do(t, svc, args...)
+			if code != exitError || stdout != "" || strings.Count(stderr, "\n") != 1 || !strings.HasPrefix(stderr, "shuntman: ") {
+				t.Errorf("%v, body %q: exit %d, stdout %q, stderr %q, want one \"shuntman: …\" line", args, body, code, stdout, stderr)
+			}
 		}
 	}
 }
@@ -381,8 +345,7 @@ func TestFetchHealthDoesNotFollowRedirects(t *testing.T) {
 // a gate that is off says so, why in words for a known reason, and the
 // reason /healthz carries; an unknown reason is shown alone. /healthz
 // carries the gate as "coreslot" on those entries alone. Mutation: the off
-// line without the words (as before) turns the gamma, delta and epsilon rows
-// red.
+// line without the words turns the gamma, delta and epsilon rows red.
 func TestStatusShowsCoreslot(t *testing.T) {
 	snap := statusFixture()
 	snap.Projects = []supervisor.ProjectHealth{

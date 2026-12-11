@@ -75,10 +75,7 @@ type rawDockerVM struct {
 	Inputs    *[]string `json:"inputs"`
 }
 
-var (
-	imageRE   = regexp.MustCompile(`^[^\s@]+@sha256:[0-9a-f]{64}$`)
-	machineRE = regexp.MustCompile(`^[A-Z0-9]{1,12}$`)
-)
+var imageRE = regexp.MustCompile(`^[^\s@]+@sha256:[0-9a-f]{64}$`)
 
 // parseMachines validates the optional machine order: at least one name, each
 // a heartbeat machine name, none twice.
@@ -90,7 +87,7 @@ func parseMachines(raw *[]string) ([]string, error) {
 		return nil, errors.New("marker machines must name at least one machine")
 	}
 	for i, m := range *raw {
-		if !machineRE.MatchString(m) {
+		if !machine.ValidVarMachine(m) {
 			return nil, fmt.Errorf("marker machine %q must be 1 to 12 of A-Z and 0-9", m)
 		}
 		if slices.Contains((*raw)[:i], m) {

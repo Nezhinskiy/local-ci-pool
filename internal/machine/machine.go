@@ -119,33 +119,18 @@ const (
 // Desktop's VM reports MemTotal slightly below its slider (7.75 GiB at an
 // 8 GB slider), and flooring would take a slot away for no reason.
 func Slots(host Host, memBytes int64, cpus int) int {
-	if memBytes <= 0 || cpus <= 0 {
-		return 0
-	}
 	reserve := int64(VMReserveGiB)
 	if host == Linux {
 		reserve = HostReserveGiB
 	}
 	rounded := (memBytes + gib/2) / gib
-	n := (rounded - reserve) / 4
-	if rounded < reserve {
-		n = 0
-	}
-	if c := int64(cpus / 2); c < n {
-		n = c
-	}
-	if n > maxSlots {
-		n = maxSlots
-	}
-	if n < 0 {
-		n = 0
-	}
-	return int(n)
+	return int(max(min((rounded-reserve)/4, int64(cpus/2), maxSlots), 0))
 }
 
 // ScaleSetName is "<identity>-<machine>". A name longer than limit is cut and
 // gets "-" plus the first 6 hex of sha256 of the full name, so two long names
-// with a common prefix stay distinct and the result is stable.
+// with a common prefix stay distinct and the result is stable. limit must be
+// at least 8, room for a character, the dash and the hash; the pool's is 64.
 func ScaleSetName(identity, machine string, limit int) string {
 	full := identity + "-" + machine
 	if len(full) <= limit {
@@ -153,17 +138,7 @@ func ScaleSetName(identity, machine string, limit int) string {
 	}
 	sum := sha256.Sum256([]byte(full))
 	hash := hex.EncodeToString(sum[:])[:6]
-	keep := limit - len(hash) - 1
-	if keep < 1 {
-		if limit < len(hash) {
-			if limit < 0 {
-				limit = 0
-			}
-			return hash[:limit]
-		}
-		return hash
-	}
-	prefix := strings.TrimRight(full[:keep], "-")
+	prefix := strings.TrimRight(full[:limit-len(hash)-1], "-")
 	if prefix == "" {
 		return hash
 	}

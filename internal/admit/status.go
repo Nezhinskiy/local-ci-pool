@@ -17,14 +17,14 @@ var statusTimeout = 5 * time.Second
 // than the pool needs. It latches every gate.
 var ErrTooOld = errors.New("coreslot is too old: its status has no mem.admits_mib")
 
-// Ticket is one entry of coreslot's queue: State is waiting, stalled or dead.
-type Ticket struct{ ID, Label, State string }
+// ticket is one entry of coreslot's queue: State is waiting, stalled or dead.
+type ticket struct{ ID, Label, State string }
 
 type status struct {
 	Mem *struct {
 		AdmitsMiB *int64 `json:"admits_mib"`
 	} `json:"mem"`
-	Tickets []Ticket `json:"tickets"`
+	Tickets []ticket `json:"tickets"`
 }
 
 // readStatus runs `coreslot status --json` in the pool's environment, within
@@ -56,21 +56,15 @@ func AdmitsMiB(ctx context.Context, coreslot string) (int64, error) {
 	return *st.Mem.AdmitsMiB, nil
 }
 
-// Tickets is coreslot's queue.
-func Tickets(ctx context.Context, coreslot string) ([]Ticket, error) {
-	st, err := readStatus(ctx, coreslot)
-	return st.Tickets, err
-}
-
 // sweep cancels, once each, the waiting tickets of the gate's label. Each
 // cancelled request of a previous pool ends 75, which wakes nothing here.
 func (g *Gate) sweep(ctx context.Context) {
-	tickets, err := Tickets(ctx, g.cfg.Coreslot)
+	st, err := readStatus(ctx, g.cfg.Coreslot)
 	if err != nil {
 		g.log.Warn("reading coreslot's queue for a previous pool's requests", slog.String("error", err.Error()))
 		return
 	}
-	for _, t := range tickets {
+	for _, t := range st.Tickets {
 		if t.Label != g.cfg.Label || t.State != "waiting" {
 			continue
 		}

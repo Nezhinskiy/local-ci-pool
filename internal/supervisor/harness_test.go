@@ -24,6 +24,7 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/shuntman/shuntman/internal/admit"
+	"github.com/shuntman/shuntman/internal/config"
 	"github.com/shuntman/shuntman/internal/discovery"
 	"github.com/shuntman/shuntman/internal/fakeactions"
 	"github.com/shuntman/shuntman/internal/github"
@@ -703,10 +704,10 @@ type fakeSettings struct {
 	invalid bool
 }
 
-func (f *fakeSettings) read() (Settings, bool) {
+func (f *fakeSettings) read() (config.Settings, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return Settings{JobsMax: f.max, DockerVMs: f.vms}, f.invalid
+	return config.Settings{JobsMax: f.max, DockerVMs: f.vms}, f.invalid
 }
 
 func (f *fakeSettings) setVMs(n int) {
@@ -786,7 +787,7 @@ func newFakeCoreslot() *fakeCoreslot {
 	return &fakeCoreslot{AutoAdmit: true, started: make(chan *fakeRequest, 16)}
 }
 
-func (f *fakeCoreslot) start(_ context.Context, _ string, args, _ []string) (admit.Proc, error) {
+func (f *fakeCoreslot) start(_ string, args []string) (admit.Proc, error) {
 	r := &fakeRequest{args: args, admitted: make(chan admit.Grant, 1), done: make(chan int, 1)}
 	f.mu.Lock()
 	f.reqs = append(f.reqs, r)
@@ -1067,7 +1068,7 @@ func (h *harness) hostMemDep() func() (int64, error) {
 }
 
 // settingsDep is Deps.Settings: the fake settings' read, or nil without them.
-func (h *harness) settingsDep() func() (Settings, bool) {
+func (h *harness) settingsDep() func() (config.Settings, bool) {
 	if h.settings == nil {
 		return nil
 	}

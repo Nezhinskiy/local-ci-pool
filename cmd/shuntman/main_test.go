@@ -12,7 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/moby/moby/api/types/system"
+	"github.com/moby/moby/client"
+
 	"github.com/shuntman/shuntman/internal/github"
+	"github.com/shuntman/shuntman/internal/machine"
 	"github.com/shuntman/shuntman/internal/supervisor"
 )
 
@@ -96,25 +100,15 @@ func do(t *testing.T, s services, args ...string) (code int, stdout, stderr stri
 	return code, out.String(), errb.String()
 }
 
+// A terminal cause exits 0, so that the service manager does not restart
+// into the same failure, and its message is logged.
 func TestTerminalExitsZero(t *testing.T) {
-	p := newFakePool()
-	p.runErr = fmt.Errorf("%w", supervisor.ErrTerminal) // what supervisor.terminal(...) matches
-	code, _, stderr := do(t, poolServices(p, &recVars{}), "run")
-	if code != 0 {
-		t.Fatalf("exit = %d, want 0 so that launchd does not restart into the same failure", code)
-	}
-	if !strings.Contains(stderr, "terminal: ") {
-		t.Fatalf("stderr = %q, want a terminal: line", stderr)
-	}
-}
-
-func TestTerminalMessageIsLogged(t *testing.T) {
 	p := newFakePool()
 	// The real terminal error carries its message alone and matches the sentinel.
 	p.runErr = terminalErr("gh logged out: x; run gh auth login")
-	_, _, stderr := do(t, poolServices(p, &recVars{}), "run")
-	if !strings.Contains(stderr, "terminal: gh logged out: x; run gh auth login") {
-		t.Fatalf("stderr = %q, want the reason after terminal:", stderr)
+	code, _, stderr := do(t, poolServices(p, &recVars{}), "run")
+	if code != 0 || !strings.Contains(stderr, "terminal: gh logged out: x; run gh auth login") {
+		t.Fatalf("exit = %d, stderr = %q; want 0 and the reason after terminal:", code, stderr)
 	}
 }
 
@@ -194,11 +188,53 @@ func TestVersionAndCommitFlowIntoTheConfig(t *testing.T) {
 	}
 }
 
+// infoDocker answers Info alone: with info, or with err as a Docker that does
+// not answer.
+type infoDocker struct {
+	supervisor.Docker
+	info system.Info
+	err  error
+}
+
+func (d infoDocker) Info(context.Context, client.InfoOptions) (client.SystemInfoResult, error) {
+	return client.SystemInfoResult{Info: d.info}, d.err
+}
+
+// print-defaults runs the pool's own start-up check: a refusal is the reason
+// and exits 0, a Docker that does not answer exits 1 with nothing on stdout.
+// Rootless Docker on cgroup v2 without the cpu controller has slots but no CPU
+// quota, which the pool refuses.
 func TestPrintDefaults(t *testing.T) {
-	code, stdout, _ := do(t, services{}, "print-defaults")
-	want := `{"drain_seconds":2400,"stop_seconds":2580,"health_addr":"127.0.0.1:8737"}` + "\n"
-	if code != 0 || stdout != want {
-		t.Fatalf("exit %d, stdout %q, want %q", code, stdout, want)
+	limits := system.Info{MemTotal: 18 << 30, NCPU: 8, MemoryLimit: true, PidsLimit: true, CPUCfsQuota: true}
+	noCPU := limits
+	noCPU.CPUCfsQuota = false
+	const head = `{"stop_seconds":2580,"health_addr":"127.0.0.1:8737",`
+	for name, tc := range map[string]struct {
+		docker         infoDocker
+		code           int
+		stdout, stderr string
+	}{
+		"served": {infoDocker{info: limits}, 0, head + `"slots":4,"machine":"examplemac"}` + "\n", ""},
+		"no cpu controller": {infoDocker{info: noCPU}, 0, head + `"slots":4,"machine":"examplemac",` +
+			`"reason":"Docker cannot apply the job limits: the memory, pids or CPU quota cgroup controller is missing (CPU quota); see the runbook"}` + "\n", ""},
+		"docker not answering": {infoDocker{err: errors.New("connection refused")}, 1, "", "reading Docker: connection refused"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			detect := func(ctx context.Context) (machine.Machine, string, error) {
+				res, err := tc.docker.Info(ctx, client.InfoOptions{})
+				if err != nil {
+					return machine.Machine{}, "", fmt.Errorf("reading Docker: %w", err)
+				}
+				return machine.Machine{Name: "examplemac", Slots: machine.Slots(machine.Darwin, res.Info.MemTotal, res.Info.NCPU)}, "arm64", nil
+			}
+			svc := services{startDeps: func() (supervisor.Deps, error) {
+				return supervisor.Deps{Docker: tc.docker, Detect: detect}, nil
+			}}
+			code, stdout, stderr := do(t, svc, "print-defaults")
+			if code != tc.code || stdout != tc.stdout || !strings.Contains(stderr, tc.stderr) {
+				t.Errorf("exit %d, stdout %q, stderr %q; want %d, %q, %q", code, stdout, stderr, tc.code, tc.stdout, tc.stderr)
+			}
+		})
 	}
 }
 

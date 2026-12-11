@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -17,13 +16,13 @@ var fleetNow = time.Unix(1_800_000_000, 0)
 // hb is a heartbeat value written age seconds before fleetNow.
 func hb(age int64, rest string) string { return fmt.Sprintf("%d %s", fleetNow.Unix()-age, rest) }
 
-// fleetExample is spec §6's example: six served repositories, the last two
+// fleetExample is the documented example: six served repositories, the last two
 // of them arm64 only; a Mac fresh in all six, a PC fresh in the four that
 // admit amd64, and a Mac last seen two days ago.
 func fleetExample() []fleetRepo {
 	var repos []fleetRepo
 	for i := range 6 {
-		r := fleetRepo{Repo: fmt.Sprintf("alice/r%d", i), Vars: map[string]string{
+		r := fleetRepo{Vars: map[string]string{
 			"SHUNTMAN_HB_EXAMPLEMACBO": hb(120, "3 1 arm64"),
 		}}
 		if i == 5 {
@@ -50,7 +49,7 @@ OLDMAC        arm64  stale, 2d 3h ago  2      -     0 of 6
 
 // EXAMPLEPC counts four repositories: two markers list arm64 only. OLDMAC is
 // stale, so its free slots are not shown.
-func TestFleetRendersTheSpecExample(t *testing.T) {
+func TestFleetRendersTheExample(t *testing.T) {
 	if got := formatFleet(fleetRows(fleetExample(), fleetNow)); got != fleetExampleTable {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, fleetExampleTable)
 	}
@@ -67,10 +66,10 @@ func TestFmtAge(t *testing.T) {
 }
 
 // A repository writer chooses the variables' names and values. Only a key of
-// route's pattern names a machine and only a value of §3's shape is read, so
+// route's pattern names a machine and only a value of the heartbeat's shape is read, so
 // nothing they write reaches the terminal.
 func TestFleetIgnoresHostileVariables(t *testing.T) {
-	repos := []fleetRepo{{Repo: "alice/alpha", Vars: map[string]string{
+	repos := []fleetRepo{{Vars: map[string]string{
 		"SHUNTMAN_HB_lower":          hb(10, "3 1 arm64"),
 		"SHUNTMAN_HB_\x1b[2J":        hb(10, "3 1 arm64"),
 		"SHUNTMAN_HB_TOOLONGNAME123": hb(10, "3 1 arm64"),
@@ -88,16 +87,16 @@ func TestFleetIgnoresHostileVariables(t *testing.T) {
 	}
 }
 
-// Review focus 5: a value further than 30 s ahead never becomes the row, so a
+// A value further than 30 s ahead never becomes the row, so a
 // forged future value cannot hide a machine's real one.
 func TestFleetFutureValues(t *testing.T) {
 	repos := []fleetRepo{
-		{Repo: "alice/alpha", Vars: map[string]string{
+		{Vars: map[string]string{
 			"SHUNTMAN_HB_ALPHA": hb(-3600, "8 8 amd64"),
 			"SHUNTMAN_HB_BETA":  hb(-3600, "3 3 arm64"),
 			"SHUNTMAN_HB_GAMMA": hb(-30, "3 3 arm64"),
 		}},
-		{Repo: "alice/beta", Vars: map[string]string{
+		{Vars: map[string]string{
 			"SHUNTMAN_HB_ALPHA": hb(60, "3 1 arm64"),
 		}},
 	}
@@ -136,7 +135,7 @@ func fleetServices(t *testing.T, src *fakeSource, vars *fakeVars) services {
 	return services{
 		goos: "darwin",
 		now:  func() time.Time { return fleetNow },
-		newForgetter: func(*slog.Logger) (forgetter, error) {
+		newForgetter: func() (forgetter, error) {
 			return forgetter{source: src, vars: vars}, nil
 		},
 		fetchHealth: func(context.Context, string) (int, []byte, error) {
@@ -154,7 +153,7 @@ func fresh(names ...string) map[string]string {
 	return m
 }
 
-// Review focus 5: the second of three reads fails. The other two
+// The second of three reads fails. The other two
 // repositories' data is shown, the failed one is named, and the exit is 1.
 func TestFleetReadFailingInTheMiddle(t *testing.T) {
 	src := &fakeSource{repos: map[string]fakeRepo{
@@ -212,7 +211,7 @@ func TestFleetErroredRepository(t *testing.T) {
 	}
 }
 
-// --json is spec §6's shape, field for field; free is null when stale.
+// --json is the documented shape, field for field; free is null when stale.
 func TestFleetJSON(t *testing.T) {
 	src := &fakeSource{repos: map[string]fakeRepo{
 		"example/alpha": {private: true, marker: goodMarker},
