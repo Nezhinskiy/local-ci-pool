@@ -58,8 +58,10 @@ The pool finds Docker through `DOCKER_HOST`, else at the first of the known sock
 `/var/run/docker.sock`, then Docker Desktop's, OrbStack's and Colima's under your home
 (`~/.docker/run`, `~/.orbstack/run`, `~/.colima/default`). It chooses once, when it starts, and it
 does not read docker contexts. The launchd job never sees a `DOCKER_HOST` exported in your shell, so
-an engine reachable only that way, or only through a docker context, is one the installer checks and
-the pool cannot find (`docker down` in `shuntman status`): make one of those socket paths lead to it.
+the pool cannot find an engine reachable only that way, through a docker context or at another
+socket, and the installer, which checks with the new pool as launchd will run it, stops there with
+`the new pool cannot check this machine`, before it replaces anything. Make one of those socket
+paths lead to it.
 
 After you switch Docker runtimes while the old one keeps running, make
 the pool choose again:

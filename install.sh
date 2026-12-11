@@ -518,10 +518,12 @@ bootstrap_agent() {
 # and sets HEALTH_ADDR, the address it serves /healthz on, and the machine's
 # name and slots as the pool finds them. A check that cannot run (Docker not
 # answering, say) and a refusal both stop the installer here, before the
-# running pool is touched.
+# running pool is touched. The service never sees a DOCKER_HOST exported in
+# this shell, so neither does the check.
 read_defaults() {
   local out err reason slots machine
-  if ! out="$("$1" print-defaults 2> "$TMP/defaults.err")"; then
+  say "checking this machine with the new pool"
+  if ! out="$(env -u DOCKER_HOST "$1" print-defaults 2> "$TMP/defaults.err")"; then
     err="$(cat "$TMP/defaults.err")"
     die "the new pool cannot check this machine: ${err#shuntman: }"
   fi

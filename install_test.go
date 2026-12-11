@@ -265,6 +265,7 @@ echo "shuntman $*" >> "$STUB_LOG"
 case "$1" in
 version) echo "${STUB_POOL_VERSION:-v0.1.0 abc1234}" ;;
 print-defaults)
+	[ -z "${DOCKER_HOST:-}" ] || echo "print-defaults DOCKER_HOST=$DOCKER_HOST" >> "$STUB_LOG"
 	if [ -n "${STUB_DEFAULTS_ERR:-}" ]; then
 		echo "shuntman: $STUB_DEFAULTS_ERR" >&2
 		exit 1
@@ -645,6 +646,29 @@ func TestInstallStopsOnTheNewPoolsCheck(t *testing.T) {
 				t.Error("a binary was installed")
 			}
 		})
+	}
+}
+
+// The start-up check sees Docker as the service will: without a DOCKER_HOST
+// exported in the installer's shell, which neither launchd nor systemd
+// passes. The installer says what it waits for while the check runs.
+func TestInstallChecksWithoutTheShellsDockerHost(t *testing.T) {
+	e := newEnv(t)
+	e.vars["DOCKER_HOST"] = "tcp://127.0.0.1:2375"
+	out, err := e.install("--dry-run")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !strings.Contains(out, "checking this machine with the new pool\n") {
+		t.Errorf("no line before the check:\n%s", out)
+	}
+	for _, c := range e.calls() {
+		if strings.HasPrefix(c, "print-defaults DOCKER_HOST=") {
+			t.Errorf("the check saw the shell's DOCKER_HOST: %q", c)
+		}
+	}
+	if index(e.calls(), "shuntman print-defaults") < 0 {
+		t.Errorf("the check did not run; calls %v", e.calls())
 	}
 }
 
