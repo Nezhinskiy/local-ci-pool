@@ -1,8 +1,9 @@
 # Routing
 
 The reference for the `route` action: the sharded workflow, every input and output, the heartbeat,
-and how to route to a runner that is not this pool. The [README](../README.md#routing) has the minimal
-workflow and what a run says when it [falls back](../README.md#when-it-falls-back).
+and how to route to a runner that is not this pool. The
+[README](../README.md#routing-and-fallback-to-github-hosted-runners) has the minimal workflow and
+what a run says when it [falls back](../README.md#what-happens-when-no-machine-is-awake).
 
 Every machine that serves a repository in the container class registers a scale set with three
 labels: the set's name, `<identity>`; `<identity>-local`, shared by all of those machines; and

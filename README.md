@@ -24,10 +24,10 @@
   <a href="SECURITY.md">Security</a>
 </p>
 
-A pool of ephemeral GitHub Actions runners on the Macs you already own, and on Linux machines and
-Windows PCs (through WSL2), for private repositories on a personal account. A machine runs each job
-in a throwaway Docker container while it is awake; when none is, GitHub-hosted runners take the
-job, with no token stored in the repository.
+shuntman turns the Macs and Linux machines you already own into self-hosted GitHub Actions runners
+for your private repositories, and sends jobs to GitHub-hosted runners when none of them is awake.
+Windows PCs join through WSL2. The repositories are on a personal account; each job runs in a
+throwaway Docker container, and no token is stored in the repository.
 
 ![A push fans out 13 jobs across the slots of a Mac, a Linux PC and a Windows PC through WSL2; at night the fallback setting sends jobs to GitHub-hosted runners, makes them wait, or skips them](docs/img/demo.gif)
 
@@ -35,7 +35,7 @@ Status: 1.x, one maintainer. Jobs have run on Apple silicon with Docker Desktop 
 
 ![Each Mac writes a heartbeat into a repository variable; a hosted route job reads it and sends the jobs to the Mac's label, or to a hosted label when no heartbeat is fresh](docs/img/routing.svg)
 
-## Why
+## Why run GitHub Actions on your own machines
 
 - **Past the plan's included usage, hosted minutes cost money; a Mac you already own does not.**
   A private repository's jobs draw on the account's included Actions usage and are then billed by
@@ -44,9 +44,9 @@ Status: 1.x, one maintainer. Jobs have run on Apple silicon with Docker Desktop 
 - **CI still runs when the Macs sleep, with no secret.** Each Mac writes a heartbeat into a
   repository variable, and a `route` job reads it to choose the Mac's label or a hosted one. The
   usual selector, runner-fallback-action, chooses from the runners the REST API lists, with a token
-  that can read the repository's runners ([Compared with](#compared-with)). For a scale-set pool
-  like this one, that API lists no runner while the pool is idle, and a runner with no labels while
-  one is up.
+  that can read the repository's runners
+  ([Compared with](#compared-with-other-self-hosted-runner-tools)). For a scale-set pool like this
+  one, that API lists no runner while the pool is idle, and a runner with no labels while one is up.
 - **A job gets a throwaway container, not your Mac.** A plain self-hosted runner runs jobs as your
   user, with your files and your Docker. Here each job runs in a fresh container that is removed
   when it ends, as a non-root user, with no Docker socket and no host folders.
@@ -231,7 +231,7 @@ cheapest label that runs it: $0.002 a minute for a private repository, as of Dec
 Where your account has no arm runners, or the pool runs on an Intel Mac or an amd64 Linux or WSL2
 machine, use `hosted-label: ubuntu-24.04` instead (the Linux installer prints the label that
 matches); with a label no runner serves, the `test` job waits in the queue without an error (see
-[Routing](#routing)).
+[Routing](#routing-and-fallback-to-github-hosted-runners)).
 
 You should see, after a push, a green run whose `route` job ends with the notice
 `no heartbeat found; running on ubuntu-24.04-arm` and whose `test` job ran on a GitHub-hosted
@@ -314,19 +314,19 @@ If it fails:
 
 - `shuntman: not running (nothing answers …)`, exit 3: the agent is not loaded. Run
   `launchctl print gui/$(id -u)/io.github.shuntman` and read `shuntman.log`; see
-  [Health and logs](docs/runbook.md#health-and-logs).
+  [Health and logs](docs/runbook.md#health-and-logs-1).
 - Your repository is missing from the list: [A repository is not served](docs/runbook.md#a-repository-is-not-served).
 - The project stays `unhealthy`: the reason after the colon names the failure (an image that did
   not pull or build, a failed preflight, …); see [Opting a project in or out](docs/runbook.md#opting-a-project-in-or-out).
 - The `test` job ran on the hosted label: the `route` job's annotation says why, and
-  [When it falls back](#when-it-falls-back) and [CI went hosted](docs/runbook.md#ci-went-hosted)
-  walk through it.
+  [What happens when no machine is awake](#what-happens-when-no-machine-is-awake) and
+  [CI went hosted](docs/runbook.md#ci-went-hosted) walk through it.
 - The job sits queued: [A job stays queued on a free pool](docs/runbook.md#a-job-stays-queued-on-a-free-pool).
 
 To remove everything the installer placed, run `./install.sh --uninstall` (see
 [Uninstall](docs/runbook.md#uninstall)).
 
-## How it works
+## How it works: slots, heartbeats and labels
 
 1. A repository opts in by committing a marker, `.github/shuntman.json`, on its default branch.
 2. A `shuntman` program on each machine registers one scale set per served repository and starts one
@@ -381,7 +381,7 @@ slots = min(floor((round(MemTotal / 2^30) - 8) / 4), floor(NCPU / 2), 8)
 The pool refuses to start when `slots` is below 1. A [cap on jobs](#configuration-optional) can lower it.
 
 
-## Routing
+## Routing and fallback to GitHub-hosted runners
 
 Every machine of a repository carries two labels: `<identity>-local`, shared by all of them (for
 the identity `alpha`: `alpha-local`), and the label of its architecture, `<identity>-local-<arch>`
@@ -404,7 +404,7 @@ fresh heartbeat for up to 5 minutes, so the machines after it may wait about 6 m
 its jobs. Without `machines` every fresh machine takes jobs as it can, and the docker class is never held
 back.
 
-### When it falls back
+### What happens when no machine is awake
 
 When `route` falls back in `auto` mode, it says so in the run, as an annotation on the `route` job.
 The jobs still run, on the hosted label. With the workflow of step 3, the three cases read:
@@ -464,7 +464,7 @@ code: everything a job runs is code from those repositories. In short:
 [SECURITY.md](SECURITY.md) has the threat model, each residual risk and how to report a
 vulnerability.
 
-## Compared with
+## Compared with other self-hosted runner tools
 
 What the neighbouring projects document, read on 2026-10-28 (ARC and RunsOn on 2026-11-02).
 `unverified` means the project's documentation did not settle it; `none documented` means the
@@ -533,6 +533,92 @@ on macOS 27, on `linux_amd64` and `linux_arm64` on bare Ubuntu 24.04 with Docker
 
 Supported upstream: `actions/scaleset v0.5.0`, pinned exactly.
 
+## FAQ
+
+### How do I run GitHub Actions on my own Mac?
+
+Install shuntman on a Mac with Apple silicon and Docker Desktop, add a marker file and a `route`
+job to your private repository, and the Mac takes the repository's jobs as a self-hosted runner.
+Each job runs in a fresh container that is removed when it ends. The [Quick Start](#quick-start)
+has the five steps.
+
+### Can I use a Linux PC or a Windows PC as a GitHub Actions runner?
+
+Yes. Ubuntu 24.04 with systemd is supported on x86_64 and arm64, with rootful Docker Engine.
+A Windows PC on x86_64 works through WSL2: Ubuntu 24.04 with systemd, and either Docker Engine in
+the distro or Docker Desktop's WSL integration. The jobs themselves are Linux jobs, in the
+machine's architecture.
+
+### Are self-hosted runners safe for private repositories?
+
+shuntman serves only private repositories of your personal account and refuses public ones. Each
+job runs in a throwaway container, as a non-root user, with no Docker socket and no host folders,
+and the pool never passes your `gh` token to a job. It is not a sandbox for untrusted code: a job
+can still reach your LAN and some host services. [SECURITY.md](SECURITY.md) lists exactly what.
+
+### What happens when my machine is asleep or offline?
+
+Every machine writes a heartbeat into a repository variable. A heartbeat older than five minutes
+counts as stale. When no machine for the job has a fresh one, the `route` job applies your
+`fallback` setting:
+- `hosted` (the default): the jobs go to GitHub-hosted runners, and the run says why;
+- `wait`: the jobs keep your machines' label and start when one wakes up;
+- `skip`: `route` sets its `skip` output to `true`, and the jobs skip when the workflow gates
+  them on it with `if:` ([docs/routing.md](docs/routing.md)).
+
+### Does it need a token or secret in my repository?
+
+No. The pool uses the `gh` login on your machine, and the `route` job reads the heartbeats from
+repository variables, so the fallback needs no secret. A token is needed only to feed a heartbeat
+from another runner ([docs/routing.md](docs/routing.md)).
+
+### Can jobs run in parallel across several machines?
+
+Yes. Each machine runs as many jobs at once as it has slots, sized from its memory and CPUs, and
+every machine of a repository carries the same `<identity>-local` label, so the jobs of a run can
+start on several machines at once. Jobs that find no free slot queue; while a machine is awake they
+are not sent to GitHub-hosted runners. A job accepted by one machine waits there for its slot
+rather than moving to another, which matters once several repositories share the machines
+([runbook](docs/runbook.md#adding-a-machine)).
+
+### Can I pin a job to arm64 or amd64?
+
+Yes. Take the job's label from a `route` step with `arch: arm64` or `arch: amd64`. It emits
+`<identity>-local-arm64` or `<identity>-local-amd64` while a machine of that architecture is
+fresh, and that step's own `hosted-label` when none is
+([docs/routing.md](docs/routing.md#tie-a-job-to-one-architecture)). The marker's `arch` list is
+different: it keeps the whole repository off machines of the other architecture.
+
+### Can my jobs use Docker (services, container jobs, docker build)?
+
+Not inside a regular job: a job container gets no Docker socket, so `services:`, a job
+`container:`, Docker container actions and `docker build` do not work. On macOS, a repository can
+opt such jobs into the docker class, one throwaway VM per job
+([docs/docker-class.md](docs/docker-class.md)).
+
+### Does it work with organization repositories?
+
+No. It serves private repositories owned by a personal account.
+
+### Will it save GitHub Actions minutes?
+
+Jobs that run on your machines use none of the hosted minutes. Every run still has one short
+`route` job on a GitHub-hosted runner, and jobs go to hosted runners when no machine is awake and
+the fallback is `hosted`. If GitHub blocks the account's hosted jobs, `route` cannot start, so
+nothing is routed. Whether self-hosted jobs run during such a block has not been tested.
+
+### Can a coding agent set it up for me?
+
+Yes. [skills/shuntman/SKILL.md](skills/shuntman/SKILL.md) is an Agent Skill that walks an agent
+through the Quick Start: it checks that the repository and the machine fit, writes the marker and
+the `route` job, and asks before it commits, pushes or runs the installer. On Linux and WSL2 you
+run the installer yourself, since it needs `sudo`.
+
+### Is it faster than GitHub-hosted runners?
+
+That is not a claim this project makes. [bench/](bench/README.md) is a harness to time your own
+jobs on both.
+
 ## Documentation
 
 - [docs/runbook.md](docs/runbook.md): install, upgrade, uninstall, health and logs, and what to do
@@ -540,6 +626,8 @@ Supported upstream: `actions/scaleset v0.5.0`, pinned exactly.
 - [docs/routing.md](docs/routing.md): the `route` action's inputs and outputs, the sharded form, the
   heartbeat format, and the routing with another runner.
 - [docs/docker-class.md](docs/docker-class.md): jobs that need Docker, one throwaway VM per job.
+- [skills/shuntman/SKILL.md](skills/shuntman/SKILL.md): the Quick Start as an Agent Skill, for a
+  coding agent that sets the pool up with you.
 - [SECURITY.md](SECURITY.md): the threat model, what a job can still reach, and how to report a
   vulnerability.
 - [bench/README.md](bench/README.md): a harness to time your own jobs on a Mac and on hosted runners.
