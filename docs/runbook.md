@@ -632,13 +632,13 @@ could not read is named on stderr, the rest is shown, and the exit status is 1. 
 
 ## CI went hosted
 
-A run used a hosted runner when you expected a Mac. The routing falls back whenever no Mac has a
-fresh heartbeat, so the question is why this one did not.
+A run used a hosted runner when you expected one of your machines. The routing falls back whenever
+no machine has a fresh heartbeat, so the question is why this one did not.
 
 1. **Ask the pool.** The installed binary is not on your `PATH`:
 
    ```sh
-   "$HOME/Library/Application Support/shuntman/bin/shuntman" status
+   "$HOME/Library/Application Support/shuntman/bin/shuntman" status   # Linux and WSL2: ~/.local/share/shuntman/bin/shuntman status
    ```
 
    ```
@@ -652,10 +652,11 @@ fresh heartbeat, so the question is why this one did not.
    answers; `--json` prints the body as it is. Read the first line, then the projects:
 
    - `shuntman: not running`: nothing answers on the health address. Look at
-     `launchctl print gui/$(id -u)/io.github.shuntman` and the end of `shuntman.log`; a line starting
-     `terminal:` names a cause the pool will not retry (see [Install](#install)).
+     `launchctl print gui/$(id -u)/io.github.shuntman` and the end of `shuntman.log` (Linux and WSL2:
+     `systemctl status shuntman` and `journalctl -u shuntman`, see [Health and logs](#health-and-logs));
+     a line starting `terminal:` names a cause the pool will not retry (see [Install](#install)).
    - `docker down`: Docker does not answer. No heartbeat is written until it does.
-   - Healthy, but `shuntman.log` has `heartbeat write failed` with `Client.Timeout exceeded` or
+   - Healthy, but the log has `heartbeat write failed` with `Client.Timeout exceeded` or
      `i/o timeout`: the pool could not reach GitHub within 30 seconds.
    - `login lost`: `gh` cannot give the pool a token. The pool keeps retrying and writes no
      heartbeat meanwhile. Run `gh auth status`; if `gh` is logged out, run `gh auth login`.

@@ -101,7 +101,7 @@ git checkout "$(gh release view --json tagName --jq .tagName)" && ./install.sh
   are not there unless your image has them.
 - A job runs as a non-root user outside group root (the image's own non-root `USER`, otherwise
   `1001:1001`) under a memory limit and a CPU cap at its share of the Docker VM (at least 4 GiB, and
-  never more than the Mac holds beside macOS) and a 4096-process limit. Install what the job needs in
+  never more than the machine holds beside its own system) and a 4096-process limit. Install what the job needs in
   the image, not with `sudo apt-get` in a step.
 - Jobs cannot reach each other's ports: every job container of the pool joins one bridge network
   with traffic between containers turned off.
@@ -365,7 +365,7 @@ becomes `my-repo-js`. Pass it to `route` as `identity`.
 
 ### Slots
 
-A Mac runs at most `slots` jobs at once:
+A machine runs at most `slots` jobs at once:
 
 ```
 slots = min(floor((round(MemTotal / 2^30) - 2) / 4), floor(NCPU / 2), 8)
