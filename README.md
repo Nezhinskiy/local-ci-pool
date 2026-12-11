@@ -54,9 +54,9 @@ Status: 1.x, one maintainer. Jobs have run on Apple silicon with Docker Desktop 
   [SECURITY.md](SECURITY.md) lists what a job can still reach.
 
 It is for a developer with private repositories on a personal account and a machine or two that are
-on most of the day: a Mac, a Linux box or a Windows PC through WSL2. It is not built to be faster
-than GitHub's runners, and nothing here claims it is; [bench/](bench/README.md) is a harness to
-measure your own jobs. Check
+on most of the day: a Mac, a Linux box or a Windows PC through WSL2. Whether it is faster depends
+on your machine and your jobs ([FAQ](#is-it-faster-than-github-hosted-runners));
+[bench/](bench/README.md) is a harness to measure your own jobs. Check
 [What does not work](#what-does-not-work) before you install.
 
 ## Quick start at a glance
@@ -77,9 +77,9 @@ git checkout "$(gh release view --json tagName --jq .tagName)" && ./install.sh
 | What | Needs | Check |
 |---|---|---|
 | Mac | macOS, awake and logged in (the pool is a per-user launchd agent). Tested on macOS 27 only (the runbook measured 27.0.1); no older release has been tried. Apple silicon is verified; an Intel build (`darwin_amd64`) is released but untested | `sw_vers -productVersion` |
-| Linux | 64-bit, systemd as PID 1, and `sudo` for the installer (the pool runs as a systemd system unit with `User=` set to you). Verified on Ubuntu 24.04 (kernel 7.0, cgroup v2) on both x86_64 and arm64 with Docker Engine 29.10.2: the installer set up the service, which published its heartbeat and ran a real job in each architecture, in a container with the slot's memory, pids and CPU limits, and the uninstaller removed it. CI also runs the installer and the service's lifecycle on GitHub's `ubuntu-24.04` image with Docker Engine - Community 28.0.4. Other distributions are untested; SELinux-enforcing ones may need [a label on the binary](docs/runbook.md#linux-and-wsl2) | `systemctl --version` |
+| Linux | 64-bit, systemd as PID 1, and `sudo` for the installer (the pool runs as a systemd system unit with `User=` set to you). Verified on Ubuntu 24.04 (kernel 7.0, cgroup v2) on both x86_64 and arm64 with Docker Engine 29.10.2: the installer set up the service, which published its heartbeat and ran a real job in each architecture, in a container with the slot's memory, pids and CPU limits, and the uninstaller removed it. CI also runs the installer and the service's lifecycle on GitHub's `ubuntu-24.04` image with Docker Engine - Community 28.0.4. Other distributions are untested but not refused: the installer checks systemd, the CPU architecture and Docker, not the distribution. SELinux-enforcing ones may need [a label on the binary](docs/runbook.md#linux-and-wsl2) | `systemctl --version` |
 | Windows | WSL2, an Ubuntu distro with `systemd=true` and either Docker Engine installed in it or Docker Desktop's WSL integration turned on for it. A real job ran on Ubuntu 24.04 under WSL2 (the PC's `wsl --version`: 3.0.5) with Docker Engine 29.10.1, and with Docker Desktop 4.102.0 (Engine 29.10.1, WSL2 kernel 6.18.58.1) and no Docker Engine in the distro | `wsl --version` |
-| Docker | Engine 28 or newer, which is Engine API 1.48 (the runner is mounted as an image). On a Mac, Docker Desktop is the verified one; OrbStack and Colima are untested. On Linux and WSL2, rootful Docker Engine with the memory, pids and CPU-quota cgroup controllers, or on WSL2 Docker Desktop's WSL integration in its place; rootless Docker is not supported. One [slot](#slots) needs 6 GB of memory and 2 CPUs in Docker's VM (WSL2: in the WSL VM), or 12 GB and 2 CPUs on a bare Linux host | `docker version --format '{{.Server.Version}} (API {{.Server.APIVersion}})'` |
+| Docker | Engine 28 or newer, which is Engine API 1.48 (the runner is mounted as an image). On a Mac, Docker Desktop is the verified one; the pool finds OrbStack's and Colima's sockets, but no job has run on either. On Linux and WSL2, rootful Docker Engine with the memory, pids and CPU-quota cgroup controllers, or on WSL2 Docker Desktop's WSL integration in its place; rootless Docker is not supported. One [slot](#slots) needs 6 GB of memory and 2 CPUs in Docker's VM (WSL2: in the WSL VM), or 12 GB and 2 CPUs on a bare Linux host | `docker version --format '{{.Server.Version}} (API {{.Server.APIVersion}})'` |
 | Docker class (optional) | macOS with [Lima](https://lima-vm.io), or Linux and WSL2 with `/dev/kvm`, Lima and QEMU. The class runs one throwaway VM per job ([docs/docker-class.md](docs/docker-class.md)); without these it is reported as not served here and the pool still runs its container jobs | `test -w /dev/kvm && command -v limactl && (command -v qemu-system-x86_64 || command -v qemu-system-aarch64)` |
 | `gh` | 2.68 or newer (the installer verifies the release with `gh attestation verify --source-ref`, which 2.68 introduced), logged in as the account that owns the repositories. The pool's own calls need the `repo` scope; `workflow` lets the same login push the workflow of the Quick Start over HTTPS; `read:org` is part of every `gh` login | `gh auth status` |
 | Repository | private, owned by your personal account, with a [marker](#the-marker) on its default branch. Public and organization-owned repositories are not served | `gh repo view OWNER/NAME --json visibility,owner` |
@@ -585,22 +585,38 @@ No. It serves private repositories owned by a personal account.
 
 ### Will it save GitHub Actions minutes?
 
-Jobs that run on your machines use none of the hosted minutes. Every run still has one short
-`route` job on a GitHub-hosted runner, and jobs go to hosted runners when no machine is awake and
-the fallback is `hosted`. If GitHub blocks the account's hosted jobs, `route` cannot start, so
-nothing is routed. Whether self-hosted jobs run during such a block has not been tested.
+Jobs that run on your machines use none of the hosted minutes. While a machine is awake, the hosted
+cost of a run is fixed: the only hosted job among those you moved is `route`, one short job on
+`ubuntu-slim` in the Quick Start, however many jobs the run has and however long they take. Jobs go
+to hosted runners when no machine is awake and the fallback is `hosted`. If GitHub blocks the
+account's hosted jobs, `route` cannot start, so nothing is routed. Whether self-hosted jobs run
+during such a block has not been tested.
 
 ### Can a coding agent set it up for me?
 
-Yes. [skills/shuntman/SKILL.md](skills/shuntman/SKILL.md) is an Agent Skill that walks an agent
+Yes, any coding agent that loads the Agent Skills format.
+[skills/shuntman/SKILL.md](skills/shuntman/SKILL.md) is one Markdown file that walks an agent
 through the Quick Start: it checks that the repository and the machine fit, writes the marker and
 the `route` job, and asks before it commits, pushes or runs the installer. On Linux and WSL2 you
 run the installer yourself, since it needs `sudo`.
 
 ### Is it faster than GitHub-hosted runners?
 
-That is not a claim this project makes. [bench/](bench/README.md) is a harness to time your own
-jobs on both.
+It can be, depending on your machine and your jobs.
+
+- A job's CPU cap is its share of Docker's CPUs, and never fewer than 2, since a machine has at most
+  one slot per 2 CPUs. Fewer slots, or a lower `[jobs] max`, give each job more, up to 1 CPU per
+  2 GiB of its memory. GitHub's standard Linux runner for a private repository has 2 CPUs and 8 GB
+  (as of December 2026). On a 16 GiB Mac whose Docker VM has 12 GiB and 4 CPUs, 2 slots give each
+  job 2 CPUs and 4 GiB; `max = 1` gives one job 4 CPUs and 8 GiB.
+- The cap is a limit, not a reservation: your own work on the machine shares those cores.
+- Every run starts with the `route` job on a hosted runner, and the other jobs wait for it.
+- Jobs that find no free slot queue. They do not move to hosted runners while a machine is awake.
+- The tools in your image are there when the job starts, with nothing to install per run.
+- A job on your machine uses no Actions minutes, so a suite can be split into more parallel jobs;
+  the `shards` output gives up to 4.
+
+[bench/](bench/README.md) is a harness to time your own jobs on both.
 
 ## Documentation
 
