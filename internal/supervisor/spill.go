@@ -2,7 +2,6 @@ package supervisor
 
 import (
 	"context"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -20,13 +19,9 @@ import (
 // read that fails holds nothing back.
 const spillEvery = 30 * time.Second
 
-// spillKey is the heartbeat key as route/route.sh filters it; the value is
-// machine.ParseValue's.
-var spillKey = regexp.MustCompile(`^SHUNTMAN_HB_([A-Z0-9]{1,12})$`)
-
 // held reports whether a machine of architecture selfArch earlier than self in
-// order has a fresh heartbeat with free > 0 at now. Fresh is as route.sh has
-// it: at most 300 s old and 30 s ahead. Machines the order does not list come
+// order has a fresh heartbeat (machine.Fresh) with free > 0 at now. Machines
+// the order does not list come
 // after the listed ones, by name. A nil order holds nothing back.
 func held(order []string, self, selfArch string, vars map[string]string, now time.Time) bool {
 	if order == nil {
@@ -39,15 +34,12 @@ func held(order []string, self, selfArch string, vars map[string]string, now tim
 		return len(order)
 	}
 	for k, v := range vars {
-		key := spillKey.FindStringSubmatch(k)
+		m, isKey := machine.VarMachine(k)
 		epoch, _, free, arch, ok := machine.ParseValue(v)
-		if key == nil || !ok || key[1] == self || free == 0 || arch != selfArch {
+		if !isKey || !ok || m == self || free == 0 || arch != selfArch || !machine.Fresh(epoch, now.Unix()) {
 			continue
 		}
-		if age := now.Unix() - epoch; age < -30 || age > 300 {
-			continue
-		}
-		m, r, s := key[1], rank(key[1]), rank(self)
+		r, s := rank(m), rank(self)
 		if r < s || (r == s && m < self) {
 			return true
 		}

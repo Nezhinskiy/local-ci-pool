@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,23 +23,12 @@ import (
 // Its input is chosen by anyone who can write to a served repository: the
 // variables' names and values, and what GitHub answers about the repository.
 // A repository writing a hostile variable must not drive the terminal or
-// forge a line. So a machine name comes only from a key matching fleetKey, a
-// value is used only when machine.ParseValue accepts it, and every other
-// string printed passes through clean.
-
-// fleetKey is a heartbeat variable's name as route/route.sh filters it.
-var fleetKey = regexp.MustCompile(`\ASHUNTMAN_HB_([A-Z0-9]{1,12})\z`)
-
-// A heartbeat is fresh at most maxAge old and at most maxAhead ahead, as
-// route.sh has it.
-const (
-	maxAge   = 300
-	maxAhead = 30
-)
+// forge a line. So a machine name comes only from a key machine.VarMachine
+// accepts, a value is used only when machine.ParseValue accepts it, and every
+// other string printed passes through clean.
 
 // fleetRepo is one served repository: its marker and its variables.
 type fleetRepo struct {
-	Repo   string
 	Marker discovery.Marker
 	Vars   map[string]string
 }
@@ -57,7 +45,7 @@ type fleetRow struct {
 	Free    *int   `json:"free"`
 	FreshIn int    `json:"fresh_in"`
 	Of      int    `json:"of"`
-	age     int64  // seconds since Epoch; below -maxAhead it is in the future
+	age     int64  // seconds since Epoch; below -machine.MaxAhead it is in the future
 }
 
 type fleetError struct {
@@ -71,7 +59,7 @@ type fleetJSON struct {
 }
 
 // fleetRows is one row per machine, sorted by name. A machine's row is its
-// newest value at most maxAhead ahead: a value further ahead, which only a
+// newest value at most machine.MaxAhead ahead: a value further ahead, which only a
 // forger writes, never hides the real one. A machine with no other value is
 // shown with its newest, in the future.
 func fleetRows(repos []fleetRepo, now time.Time) []fleetRow {
@@ -80,20 +68,20 @@ func fleetRows(repos []fleetRepo, now time.Time) []fleetRow {
 		slots, free int
 		arch        string
 	}
-	fresh := func(epoch int64) bool { age := now.Unix() - epoch; return age >= -maxAhead && age <= maxAge }
-	inTime := func(v *value) bool { return now.Unix()-v.epoch >= -maxAhead }
+	fresh := func(epoch int64) bool { return machine.Fresh(epoch, now.Unix()) }
+	inTime := func(v *value) bool { return now.Unix()-v.epoch >= -machine.MaxAhead }
 	seen := map[string][]*value{} // machine -> its value in each repository, by index
 	for i, r := range repos {
 		for k, v := range r.Vars {
-			key := fleetKey.FindStringSubmatch(k)
+			m, isKey := machine.VarMachine(k)
 			epoch, slots, free, arch, ok := machine.ParseValue(v)
-			if key == nil || !ok {
+			if !isKey || !ok {
 				continue
 			}
-			if seen[key[1]] == nil {
-				seen[key[1]] = make([]*value, len(repos))
+			if seen[m] == nil {
+				seen[m] = make([]*value, len(repos))
 			}
-			seen[key[1]][i] = &value{epoch, slots, free, arch}
+			seen[m][i] = &value{epoch, slots, free, arch}
 		}
 	}
 	var rows []fleetRow
@@ -133,7 +121,7 @@ func formatFleet(rows []fleetRow) string {
 	_, _ = fmt.Fprintln(w, "machine\tarch\theartbeat\tslots\tfree\trepositories")
 	for _, r := range rows {
 		beat := "in the future"
-		if r.age >= -maxAhead {
+		if r.age >= -machine.MaxAhead {
 			state := "stale"
 			if r.Fresh {
 				state = "fresh"
@@ -169,14 +157,8 @@ func cmdFleet(ctx context.Context, asJSON bool, stdout, stderr io.Writer, svc se
 	// Discovery's warnings carry a failed repository's reason; its skips of
 	// unserved repositories are not this command's business.
 	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	f, err := svc.newForgetter(log)
-	if err != nil {
-		log.Error("setting up", "error", err.Error())
-		return exitError
-	}
-	res, err := discovery.Discover(ctx, f.source, discovery.Options{}, log)
-	if err != nil {
-		log.Error("discovering the repositories", "error", err.Error())
+	f, res, ok := discover(ctx, svc, log)
+	if !ok {
 		return exitError
 	}
 	out := fleetJSON{Machines: []fleetRow{}, Errors: []fleetError{}}
@@ -196,7 +178,7 @@ func cmdFleet(ctx context.Context, asJSON bool, stdout, stderr io.Writer, svc se
 			fail(p.Repo, "reading the variables failed: "+err.Error())
 			continue
 		}
-		repos = append(repos, fleetRepo{Repo: p.Repo, Marker: p.Marker, Vars: vars})
+		repos = append(repos, fleetRepo{Marker: p.Marker, Vars: vars})
 	}
 	rows := fleetRows(repos, svc.now())
 	code := exitOK

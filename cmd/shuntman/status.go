@@ -32,9 +32,7 @@ func cmdStatus(ctx context.Context, args []string, stdout, stderr io.Writer, svc
 		return usageError(stderr, fmt.Sprintf("unexpected argument %q", fs.Arg(0)))
 	}
 	if *machines {
-		addrSet := false
-		fs.Visit(func(f *flag.Flag) { addrSet = addrSet || f.Name == "health-addr" })
-		if addrSet {
+		if flagSet(fs, "health-addr") {
 			return usageError(stderr, "--machines reads GitHub, not a health endpoint: drop --health-addr")
 		}
 		return cmdFleet(ctx, *asJSON, stdout, stderr, svc)

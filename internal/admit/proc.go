@@ -2,7 +2,6 @@ package admit
 
 import (
 	"bufio"
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -16,7 +15,6 @@ import (
 // line is the hold's protocol line.
 type line struct {
 	Hold       *string `json:"hold"`
-	DockerHost *string `json:"docker_host"`
 	Unbudgeted *string `json:"unbudgeted"`
 }
 
@@ -29,13 +27,11 @@ type proc struct {
 	closeOnce sync.Once
 }
 
-// StartProc starts `path args...` with env added to the pool's environment.
-// The first line on the child's stdout is the grant; the child's stderr goes
+// StartProc starts `path args...` in the pool's environment. The first line on the child's stdout is the grant; the child's stderr goes
 // to the default logger at debug. The request is not tied to ctx: it ends by
 // Withdraw or Close, so that coreslot can withdraw its ticket.
-func StartProc(_ context.Context, path string, args, env []string) (Proc, error) {
+func StartProc(path string, args []string) (Proc, error) {
 	cmd := exec.Command(path, args...)
-	cmd.Env = append(os.Environ(), env...)
 	cmd.Stderr = &debugWriter{log: slog.Default().With(slog.String("child", "coreslot"))}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -80,16 +76,16 @@ func (p *proc) run(stdout io.Reader) {
 	p.done <- status
 }
 
-// parseGrant reads the protocol line; all three fields must be present.
+// parseGrant reads the protocol line; both fields must be present.
 func parseGrant(text string) (Grant, bool) {
 	var l line
 	if err := json.Unmarshal([]byte(strings.TrimSpace(text)), &l); err != nil {
 		return Grant{}, false
 	}
-	if l.Hold == nil || l.DockerHost == nil || l.Unbudgeted == nil {
+	if l.Hold == nil || l.Unbudgeted == nil {
 		return Grant{}, false
 	}
-	return Grant{Hold: *l.Hold, DockerHost: *l.DockerHost, Unbudgeted: *l.Unbudgeted}, true
+	return Grant{Hold: *l.Hold, Unbudgeted: *l.Unbudgeted}, true
 }
 
 func (p *proc) Admitted() <-chan Grant { return p.admitted }

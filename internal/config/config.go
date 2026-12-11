@@ -23,12 +23,6 @@ import (
 // maxSize bounds the settings file: a larger one is invalid.
 const maxSize = 64 << 10
 
-// maxNesting bounds the dots, braces and brackets of the settings file outside its comments and
-// strings: a file with more is invalid. The TOML decoder's cost grows with the square of a key's or
-// a value's nesting depth (one dotted key filling 64 KiB takes it tens of seconds and gigabytes),
-// and the file is read on every Load. The settings need a handful.
-const maxNesting = 64
-
 // MaxDockerVMs bounds [docker] vms: each docker VM has its own CPUs, memory and disk.
 const MaxDockerVMs = 4
 
@@ -40,9 +34,6 @@ type Settings struct {
 	// DockerVMs is [docker] vms: the most docker-class VMs, base builds included, that run on the
 	// machine at once, from 1 to MaxDockerVMs. 0: not set, which is 1.
 	DockerVMs int
-	// Budget is set when the file still has a [budget] table, which nothing reads any more: the
-	// core budget was removed.
-	Budget bool
 }
 
 // File reads the settings file on every Load (no cache) and keeps the last valid settings.
@@ -54,7 +45,6 @@ type File struct {
 	last       Settings // the settings in force: the last valid read, the zero Settings when there is none
 	lastPath   string   // the path last logged, "" before the first
 	lastLogged string   // the error text last logged as invalid, "" when none
-	warned     bool     // the [budget] table was warned about
 }
 
 // NewFile returns a File at the path that path resolves on every Load; nil is DefaultPath.
@@ -66,8 +56,8 @@ func NewFile(path func() (string, error), log *slog.Logger) *File {
 }
 
 // Load returns the settings in force and whether the last read was invalid. An absent file is the
-// zero Settings and forgets the last valid ones; an invalid one keeps them. Each new path, each new
-// invalid text and the first [budget] table seen are logged once.
+// zero Settings and forgets the last valid ones; an invalid one keeps them. Each new path and each
+// new invalid text are logged once.
 func (f *File) Load() (s Settings, invalid bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -82,10 +72,6 @@ func (f *File) Load() (s Settings, invalid bool) {
 			f.lastLogged = ""
 			if !present {
 				s = Settings{}
-			}
-			if s.Budget && !f.warned {
-				f.warned = true
-				f.log.Warn("config: [budget] is no longer read; the core budget was removed, set [jobs] max instead")
 			}
 			f.last = s
 			return s, false
@@ -129,13 +115,9 @@ func read(p string) (s Settings, present bool, err error) {
 }
 
 // parse checks the [jobs] table, only the key max, a whole number of at least 1, and the [docker]
-// table, only the key vms, from 1 to MaxDockerVMs; names are case-sensitive. A [budget] table is
-// reported, never read. Other tables are ignored, a table named jobs or docker in another case is
-// refused, and so is a file nested more than maxNesting allows.
+// table, only the key vms, from 1 to MaxDockerVMs; names are case-sensitive. Other tables are
+// ignored, and a table named jobs or docker in another case is refused.
 func parse(data []byte) (Settings, error) {
-	if n := nesting(data); n > maxNesting {
-		return Settings{}, fmt.Errorf("%d dots, braces and brackets outside comments and strings: at most %d", n, maxNesting)
-	}
 	var doc struct {
 		Jobs *struct {
 			Max *int `toml:"max"`
@@ -156,9 +138,6 @@ func parse(data []byte) (Settings, error) {
 	for _, k := range md.Keys() {
 		if len(k) == 0 {
 			continue
-		}
-		if k[0] == "budget" {
-			s.Budget = true
 		}
 		for _, table := range []string{"jobs", "docker"} {
 			if k[0] != table && strings.EqualFold(k[0], table) {
@@ -186,54 +165,4 @@ func parse(data []byte) (Settings, error) {
 		s.DockerVMs = *doc.Docker.VMs
 	}
 	return s, nil
-}
-
-// nesting counts the '.', '{' and '[' of data outside its comments and strings, in one pass.
-func nesting(data []byte) int {
-	n := 0
-	for i := 0; i < len(data); i++ {
-		switch c := data[i]; c {
-		case '.', '{', '[':
-			n++
-		case '#':
-			for i < len(data) && data[i] != '\n' {
-				i++
-			}
-		case '"', '\'':
-			i = stringEnd(data, i)
-		}
-	}
-	return n
-}
-
-// stringEnd returns the index of the last quote of the string that opens at data[i]: a basic or a
-// literal string, on one line or on several. A single-line string left open ends at its newline,
-// a multi-line one at len(data); the decoder then refuses the file. A basic string's backslash
-// escapes the byte after it.
-func stringEnd(data []byte, i int) int {
-	q := data[i]
-	multi := i+2 < len(data) && data[i+1] == q && data[i+2] == q
-	if multi {
-		i += 3
-	} else {
-		i++
-	}
-	for ; i < len(data); i++ {
-		switch {
-		case q == '"' && data[i] == '\\':
-			i++
-		case data[i] == q && !multi:
-			return i
-		case data[i] == q && i+2 < len(data) && data[i+1] == q && data[i+2] == q:
-			// Up to two more quotes right before the closing three belong to the string.
-			i += 2
-			for k := 0; k < 2 && i+1 < len(data) && data[i+1] == q; k++ {
-				i++
-			}
-			return i
-		case data[i] == '\n' && !multi:
-			return i
-		}
-	}
-	return len(data)
 }

@@ -10,13 +10,14 @@ import (
 	"log/slog"
 	"net"
 	"os"
-	"sort"
+	"slices"
 	"strconv"
 	"time"
 
 	"github.com/shuntman/shuntman/internal/discovery"
 	"github.com/shuntman/shuntman/internal/health"
 	"github.com/shuntman/shuntman/internal/heartbeat"
+	"github.com/shuntman/shuntman/internal/machine"
 	"github.com/shuntman/shuntman/internal/supervisor"
 )
 
@@ -71,19 +72,22 @@ type varReader interface {
 }
 
 // forgetter is what forget and the fleet view consume: the repositories to
-// look at, the way to delete and to read variables, and this machine's name.
+// look at, and the way to delete and to read variables.
 type forgetter struct {
 	source  discovery.Source
 	deleter varDeleter
 	vars    varReader
-	machine func(ctx context.Context) (string, error)
 }
 
 // services are the seams between the command line and the outside world; main
 // passes the real ones and the tests pass fakes.
 type services struct {
 	newPool      func(cfg supervisor.Config, log *slog.Logger) (pool, varWriter, error)
-	newForgetter func(log *slog.Logger) (forgetter, error)
+	newForgetter func() (forgetter, error)
+	// localName is this machine's name (machine.LocalName).
+	localName func(ctx context.Context) (string, error)
+	// thisMachine is this machine as the pool would find it at start.
+	thisMachine func(ctx context.Context) machineDefaults
 	// fetchHealth asks the health endpoint at addr for the pool's state. It
 	// returns the status and the body for any answer, and an error only when
 	// nothing answers.
@@ -120,7 +124,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		if len(rest) != 0 {
 			return usageError(stderr, "print-defaults takes no arguments")
 		}
-		return cmdPrintDefaults(stdout, stderr)
+		return cmdPrintDefaults(ctx, stdout, stderr, svc)
 	case "hold":
 		if len(rest) != 0 {
 			return usageError(stderr, "hold takes no arguments")
@@ -138,20 +142,31 @@ func usageError(stderr io.Writer, msg string) int {
 	return exitUsage
 }
 
-// defaults are the built-in settings the installer depends on: its wait for a
-// stopping pool must exceed the longest stop (the drain plus the work after
-// it), and it probes the health address.
+// defaults are what the installer reads from the pool rather than keep a
+// copy of: its wait for a stopping pool must exceed the longest stop (the
+// drain plus the work after it), it probes the health address, and it names
+// this machine and its slots.
 type defaults struct {
-	DrainSeconds int    `json:"drain_seconds"`
-	StopSeconds  int    `json:"stop_seconds"`
-	HealthAddr   string `json:"health_addr"`
+	StopSeconds int    `json:"stop_seconds"`
+	HealthAddr  string `json:"health_addr"`
+	machineDefaults
 }
 
-func cmdPrintDefaults(stdout, stderr io.Writer) int {
+// machineDefaults is this machine as the pool would find it at start: its
+// slots, 0 when Docker carries none or cannot be read, and its name, "" when
+// the host name gives none. Reason says why the pool would refuse to start
+// here, "" when it would not.
+type machineDefaults struct {
+	Slots   int    `json:"slots"`
+	Machine string `json:"machine"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+func cmdPrintDefaults(ctx context.Context, stdout, stderr io.Writer, svc services) int {
 	b, err := json.Marshal(defaults{
-		DrainSeconds: int(supervisor.DefaultDrain.Seconds()),
-		StopSeconds:  int((supervisor.DefaultDrain + supervisor.DefaultAfterBound).Seconds()),
-		HealthAddr:   supervisor.DefaultHealthAddr,
+		StopSeconds:     int((supervisor.DefaultDrain + supervisor.DefaultAfterBound).Seconds()),
+		HealthAddr:      supervisor.DefaultHealthAddr,
+		machineDefaults: svc.thisMachine(ctx),
 	})
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "shuntman: %v\n", err)
@@ -262,48 +277,49 @@ func flagSet(fs *flag.FlagSet, name string) bool {
 	return set
 }
 
+// discover sets up the GitHub side and runs one-shot discovery; false once it
+// has logged why it could not.
+func discover(ctx context.Context, svc services, log *slog.Logger) (forgetter, discovery.Result, bool) {
+	f, err := svc.newForgetter()
+	if err != nil {
+		log.Error("setting up", "error", err.Error())
+		return forgetter{}, discovery.Result{}, false
+	}
+	res, err := discovery.Discover(ctx, f.source, discovery.Options{}, log)
+	if err != nil {
+		log.Error("discovering the repositories", "error", err.Error())
+		return forgetter{}, discovery.Result{}, false
+	}
+	return f, res, true
+}
+
 func cmdForget(ctx context.Context, args []string, stdout, stderr io.Writer, svc services) int {
 	if len(args) != 0 {
 		return usageError(stderr, "forget takes no arguments")
 	}
 	log := newLogger(stderr)
-	f, err := svc.newForgetter(log)
-	if err != nil {
-		log.Error("setting up", "error", err.Error())
-		return exitError
-	}
-	machine, err := f.machine(ctx)
+	self, err := svc.localName(ctx)
 	if err != nil {
 		log.Error("reading the machine name", "error", err.Error())
 		return exitError
 	}
-	name, err := heartbeat.VarName(machine)
+	name, err := machine.VarName(self)
 	if err != nil {
 		log.Error("no heartbeat variable for this machine", "error", err.Error())
 		return exitError
 	}
-	res, err := discovery.Discover(ctx, f.source, discovery.Options{}, log)
-	if err != nil {
-		log.Error("discovering the repositories", "error", err.Error())
+	f, res, ok := discover(ctx, svc, log)
+	if !ok {
 		return exitError
 	}
 	// A repository discovery could not judge just now may still hold the
 	// variable; deleting what is already gone is not an error.
-	seen := map[string]bool{}
-	var repos []string
+	repos := slices.Clone(res.Errored)
 	for _, p := range res.Projects {
-		if !seen[p.Repo] {
-			seen[p.Repo] = true
-			repos = append(repos, p.Repo)
-		}
+		repos = append(repos, p.Repo)
 	}
-	for _, r := range res.Errored {
-		if !seen[r] {
-			seen[r] = true
-			repos = append(repos, r)
-		}
-	}
-	sort.Strings(repos)
+	slices.Sort(repos)
+	repos = slices.Compact(repos)
 	failed := 0
 	for _, repo := range repos {
 		if err := f.deleter.DeleteVariable(ctx, repo, name); err != nil {

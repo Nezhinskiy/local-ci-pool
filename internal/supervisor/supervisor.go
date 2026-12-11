@@ -24,6 +24,7 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/shuntman/shuntman/internal/admit"
+	"github.com/shuntman/shuntman/internal/config"
 	"github.com/shuntman/shuntman/internal/discovery"
 	"github.com/shuntman/shuntman/internal/github"
 	"github.com/shuntman/shuntman/internal/image"
@@ -257,10 +258,10 @@ type Deps struct {
 	// ctx is cancelled.
 	Serve func(ctx context.Context, ln net.Listener)
 	// Settings reads the settings file at start and on every watchdog tick:
-	// the machine-wide cap on jobs and the docker VMs at once (Settings), and
-	// whether the file was one the pool could not use, whose last valid
-	// settings stay in force (config.File). Nil: no cap, one docker VM.
-	Settings func() (s Settings, invalid bool)
+	// the machine-wide cap on jobs and the docker VMs at once, and whether
+	// the file was one the pool could not use, whose last valid settings stay
+	// in force (config.File.Load). Nil: no cap, one docker VM.
+	Settings func() (s config.Settings, invalid bool)
 	// HostMem reads the host's physical memory in bytes
 	// (machine.HostMemory), once at start: a job's memory share never counts
 	// on more of it than there is (memoryPerJob). Nil or an error: the share
@@ -277,17 +278,7 @@ type Deps struct {
 	// (internal/admit); without coreslot it starts at once, as before.
 	Coreslot, Self string
 	// AdmitStart starts one coreslot request (admit.StartProc, the default).
-	AdmitStart func(ctx context.Context, path string, args, env []string) (admit.Proc, error)
-}
-
-// Settings is what the settings file says (config.Settings).
-type Settings struct {
-	// JobsMax is the cap on jobs, container jobs and docker VMs together; 0
-	// is no cap beyond the slots.
-	JobsMax int
-	// DockerVMs is how many docker VMs, base builds included, run at once on
-	// the machine; 0 is 1.
-	DockerVMs int
+	AdmitStart func(path string, args []string) (admit.Proc, error)
 }
 
 // Snapshot is the pool's state for the health endpoint and the heartbeat.
@@ -523,10 +514,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	}
 	m, arch, err := s.deps.Detect(ctx)
 	if errors.Is(err, machine.ErrHostName) {
-		if s.deps.Host == machine.Darwin {
-			return terminal("%v: set a LocalHostName with letters or digits", err)
-		}
-		return terminal("%v: set a host name with letters or digits (hostnamectl set-hostname, or [network] hostname in /etc/wsl.conf)", err)
+		return terminal("%v: %s", err, machine.HostNameFix(s.deps.Host))
 	}
 	if err != nil {
 		return fmt.Errorf("detecting the machine: %w", err)
@@ -536,12 +524,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		return terminal("%v", err)
 	}
 	if m.Slots < 1 {
-		need := "one slot needs 6 GB of memory and 2 CPUs"
-		if s.deps.Host == machine.Linux {
-			need = "on Linux one slot needs 12 GB of memory and 2 CPUs, since 8 GB stays with the host"
-		}
-		return terminal("Docker gives the pool %.1f GB of memory and %d CPUs, too little for one runner slot: %s",
-			float64(m.FP.Mem)/(1<<30), m.FP.CPUs, need)
+		return terminal("%s", machine.TooSmall(s.deps.Host, m.FP))
 	}
 	if err := s.checkLimits(ctx); err != nil {
 		return err

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -10,11 +11,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/moby/moby/client"
 
-	"github.com/shuntman/shuntman/internal/admit"
 	"github.com/shuntman/shuntman/internal/config"
 	"github.com/shuntman/shuntman/internal/ghauth"
 	"github.com/shuntman/shuntman/internal/github"
@@ -31,6 +32,8 @@ func realServices() services {
 	return services{
 		newPool:      newRealPool,
 		newForgetter: newRealForgetter,
+		localName:    machine.LocalName,
+		thisMachine:  thisMachine,
 		fetchHealth:  fetchHealth,
 		goos:         runtime.GOOS,
 		now:          time.Now,
@@ -58,7 +61,6 @@ func newRealPool(cfg supervisor.Config, log *slog.Logger) (pool, varWriter, erro
 	if err != nil {
 		return nil, nil, fmt.Errorf("finding the pool's executable: %w", err)
 	}
-	settings := config.NewFile(nil, log)
 	tok := ghauth.NewSource(nil)
 	gh := github.New(tok, "")
 	var sup *supervisor.Supervisor
@@ -77,19 +79,15 @@ func newRealPool(cfg supervisor.Config, log *slog.Logger) (pool, varWriter, erro
 		Serve:  health.Serve(func() supervisor.Snapshot { return sup.Snapshot() }, supportDir(), log),
 		// The settings file at its default path, read at start and on every
 		// watchdog tick.
-		Settings: func() (supervisor.Settings, bool) {
-			s, invalid := settings.Load()
-			return supervisor.Settings{JobsMax: s.JobsMax, DockerVMs: s.DockerVMs}, invalid
-		},
+		Settings: config.NewFile(nil, log).Load,
 		// The host's memory, which bounds a job's memory share; none on WSL.
 		HostMem:  machine.HostMemory(host),
 		VM:       vmBackend(host, home),
 		StateDir: supportDir(),
 		// A docker VM waits for the installed coreslot to admit its room,
 		// asked through `shuntman hold`; without coreslot it starts at once.
-		Coreslot:   findCoreslot(home),
-		Self:       self,
-		AdmitStart: admit.StartProc,
+		Coreslot: findCoreslot(home),
+		Self:     self,
 	})
 	return sup, gh, nil
 }
@@ -125,23 +123,64 @@ func findCoreslot(home string) string {
 	return path
 }
 
-func newRealForgetter(*slog.Logger) (forgetter, error) {
+func newRealForgetter() (forgetter, error) {
 	gh := github.New(ghauth.NewSource(nil), "")
-	return forgetter{source: gh, deleter: gh, vars: gh, machine: machine.LocalName}, nil
+	return forgetter{source: gh, deleter: gh, vars: gh}, nil
 }
 
-// newDockerClient connects the way the docker CLI does: under launchd
-// DOCKER_HOST is unset, and the socket of Docker Desktop, OrbStack or Colima
-// may be reachable only through the current docker context or a path under
+// newDockerClient connects to DOCKER_HOST, else to the first socket of
+// knownSockets that exists: under launchd DOCKER_HOST is unset, and the socket
+// of Docker Desktop, OrbStack or Colima may be reachable only at a path under
 // the home directory.
 func newDockerClient() (*client.Client, error) {
 	opts := []client.Opt{client.FromEnv}
 	if home, err := os.UserHomeDir(); err == nil {
-		if h := dockerHost(os.Getenv, home, knownSockets(home)); h != "" {
+		if h := dockerHost(os.Getenv, knownSockets(home)); h != "" {
 			opts = append(opts, client.WithHost(h))
 		}
 	}
 	return client.New(opts...)
+}
+
+// thisMachine derives this machine's name and slots as the pool does at
+// start, from the host name and Docker's memory and CPUs, with the reasons
+// the pool would refuse them.
+func thisMachine(ctx context.Context) machineDefaults {
+	var d machineDefaults
+	var why []string
+	host, err := machine.HostOf(runtime.GOOS)
+	if err != nil {
+		why = append(why, err.Error())
+	}
+	if d.Machine, err = machine.LocalName(ctx); err != nil {
+		if errors.Is(err, machine.ErrHostName) {
+			err = fmt.Errorf("%w: %s", err, machine.HostNameFix(host))
+		}
+		why = append(why, err.Error())
+	}
+	if fp, err := dockerFingerprint(ctx); err != nil {
+		why = append(why, "reading Docker: "+err.Error())
+	} else if d.Slots = machine.Slots(host, fp.Mem, fp.CPUs); d.Slots < 1 {
+		why = append(why, machine.TooSmall(host, fp))
+	}
+	d.Reason = strings.Join(why, "; ")
+	return d
+}
+
+// dockerFingerprint is Docker's memory and CPUs, asked within 10 seconds.
+func dockerFingerprint(ctx context.Context) (machine.Fingerprint, error) {
+	docker, err := newDockerClient()
+	if err != nil {
+		return machine.Fingerprint{}, err
+	}
+	defer func() { _ = docker.Close() }()
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	res, err := docker.Info(ctx, client.InfoOptions{})
+	if err != nil {
+		return machine.Fingerprint{}, err
+	}
+	return machine.Fingerprint{Mem: res.Info.MemTotal, CPUs: res.Info.NCPU}, nil
 }
 
 // supportDir is the pool's directory, where the installer puts the binary and

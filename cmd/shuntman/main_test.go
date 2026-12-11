@@ -96,25 +96,15 @@ func do(t *testing.T, s services, args ...string) (code int, stdout, stderr stri
 	return code, out.String(), errb.String()
 }
 
+// A terminal cause exits 0, so that the service manager does not restart
+// into the same failure, and its message is logged.
 func TestTerminalExitsZero(t *testing.T) {
-	p := newFakePool()
-	p.runErr = fmt.Errorf("%w", supervisor.ErrTerminal) // what supervisor.terminal(...) matches
-	code, _, stderr := do(t, poolServices(p, &recVars{}), "run")
-	if code != 0 {
-		t.Fatalf("exit = %d, want 0 so that launchd does not restart into the same failure", code)
-	}
-	if !strings.Contains(stderr, "terminal: ") {
-		t.Fatalf("stderr = %q, want a terminal: line", stderr)
-	}
-}
-
-func TestTerminalMessageIsLogged(t *testing.T) {
 	p := newFakePool()
 	// The real terminal error carries its message alone and matches the sentinel.
 	p.runErr = terminalErr("gh logged out: x; run gh auth login")
-	_, _, stderr := do(t, poolServices(p, &recVars{}), "run")
-	if !strings.Contains(stderr, "terminal: gh logged out: x; run gh auth login") {
-		t.Fatalf("stderr = %q, want the reason after terminal:", stderr)
+	code, _, stderr := do(t, poolServices(p, &recVars{}), "run")
+	if code != 0 || !strings.Contains(stderr, "terminal: gh logged out: x; run gh auth login") {
+		t.Fatalf("exit = %d, stderr = %q; want 0 and the reason after terminal:", code, stderr)
 	}
 }
 
@@ -195,10 +185,19 @@ func TestVersionAndCommitFlowIntoTheConfig(t *testing.T) {
 }
 
 func TestPrintDefaults(t *testing.T) {
-	code, stdout, _ := do(t, services{}, "print-defaults")
-	want := `{"drain_seconds":2400,"stop_seconds":2580,"health_addr":"127.0.0.1:8737"}` + "\n"
-	if code != 0 || stdout != want {
-		t.Fatalf("exit %d, stdout %q, want %q", code, stdout, want)
+	for _, tc := range []struct {
+		this machineDefaults
+		want string
+	}{
+		{machineDefaults{Slots: 2, Machine: "examplemac"}, `"slots":2,"machine":"examplemac"}`},
+		{machineDefaults{Reason: "too small"}, `"slots":0,"machine":"","reason":"too small"}`},
+	} {
+		svc := services{thisMachine: func(context.Context) machineDefaults { return tc.this }}
+		code, stdout, _ := do(t, svc, "print-defaults")
+		want := `{"stop_seconds":2580,"health_addr":"127.0.0.1:8737",` + tc.want + "\n"
+		if code != 0 || stdout != want {
+			t.Errorf("exit %d, stdout %q, want %q", code, stdout, want)
+		}
 	}
 }
 
