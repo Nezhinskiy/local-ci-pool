@@ -29,7 +29,7 @@ throwaway Docker container, and no token is stored in the repository.
 
 ![A push fans out 13 jobs across the slots of a Mac, a Linux PC and a Windows PC through WSL2; at night the fallback setting sends jobs to GitHub-hosted runners, makes them wait, or lets the workflow skip them](docs/img/demo.gif)
 
-Status: 1.x, one maintainer. Jobs have run on Apple silicon with Docker Desktop on macOS 27; on bare Ubuntu 24.04, x86_64 and arm64, with Docker Engine; and on Ubuntu 24.04 under WSL2 on an x86_64 Windows PC, with Docker Engine in the distro and with Docker Desktop's WSL backend. Other combinations are untested ([Requirements](#requirements)).
+Status: 1.x, one maintainer at present. Jobs have run on Apple silicon with Docker Desktop on macOS 27; on bare Ubuntu 24.04, x86_64 and arm64, with Docker Engine; and on Ubuntu 24.04 under WSL2 on an x86_64 Windows PC, with Docker Engine in the distro and with Docker Desktop's WSL backend. Other combinations are untested ([Requirements](#requirements)).
 
 ![Your machines (a Mac, a Linux PC, a Windows PC through WSL2) write heartbeats into repository variables; a GitHub-hosted route job reads them and sends the jobs to the machines' label, or applies the fallback (hosted by default, wait or skip) when no heartbeat is fresh](docs/img/routing-light.svg#gh-light-mode-only)
 ![Your machines (a Mac, a Linux PC, a Windows PC through WSL2) write heartbeats into repository variables; a GitHub-hosted route job reads them and sends the jobs to the machines' label, or applies the fallback (hosted by default, wait or skip) when no heartbeat is fresh](docs/img/routing-dark.svg#gh-dark-mode-only)
