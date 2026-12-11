@@ -291,14 +291,13 @@ func TestStopWakesParkedRunners(t *testing.T) {
 	}
 }
 
-// A latch while a runner is parked (coreslot found too old by its status)
-// withdraws its request and wakes it. Mutation: a latch that only flags the
+// A latch while a runner is parked withdraws its request and wakes it. Mutation: a latch that only flags the
 // gate leaves the Bind waiting.
 func TestLatchWakesParkedRunners(t *testing.T) {
 	r := newRig(t)
 	got := r.bind(context.Background(), "r1")
 	p := r.coreslot.next(t)
-	r.gate.TooOld(ErrTooOld)
+	r.gate.latch(ReasonTooOld, errors.New("coreslot is too old"))
 	if !answer(t, got) || r.gate.Budgeted() {
 		t.Fatal("a parked Bind not woken by the latch")
 	}
@@ -622,14 +621,14 @@ func fakeStatus(t *testing.T, body string) (path, cancelled string) {
 	return path, cancelled
 }
 
-// Only a parsed mem object without admits_mib is a coreslot too old; a read
-// that times out, a null mem or a bad document is an error of its own.
+// AdmitsMiB reads mem.admits_mib; a status without it, a read that times
+// out or a bad document is an error.
 func TestAdmitsMiB(t *testing.T) {
 	defer func(d time.Duration) { statusTimeout = d }(statusTimeout)
 	statusTimeout = time.Second
 	for body, want := range map[string]string{
 		`{"mem":{"admits_mib":5120}}`: "5120 <nil>",
-		`{"mem":{"room_mib":9000}}`:   "too old",
+		`{"mem":{"room_mib":9000}}`:   "error",
 		`{"mem":null}`:                "error",
 		`not json`:                    "error",
 		"sleep":                       "error",
@@ -637,10 +636,7 @@ func TestAdmitsMiB(t *testing.T) {
 		path, _ := fakeStatus(t, body)
 		mib, err := AdmitsMiB(context.Background(), path)
 		got := fmt.Sprint(mib, " ", err)
-		switch {
-		case errors.Is(err, ErrTooOld):
-			got = "too old"
-		case err != nil:
+		if err != nil {
 			got = "error"
 		}
 		if got != want {

@@ -892,11 +892,7 @@ func (pr *project) unregister(ctx context.Context, name string) error {
 	if c, _ := pr.currentClient(); c == nil {
 		return nil
 	}
-	ref, err := clientRef{pr}.GetRunnerByName(ctx, name)
-	if err != nil || ref == nil {
-		return err
-	}
-	return clientRef{pr}.RemoveRunner(ctx, int64(ref.ID))
+	return runner.Unregister(ctx, clientRef{pr}, name)
 }
 
 func (pr *project) deleteScaleSet(life, post context.Context, deadline time.Time) {

@@ -20,8 +20,8 @@ func (h *harness) logIndex(parts ...string) int {
 	return -1
 }
 
-// The pool acquires the job GitHub offers its scale set (under
-// actions/scaleset's Scaler the listener no longer does), and its log records
+// The pool acquires the job GitHub offers its scale set (actions/scaleset's
+// listener leaves that to its Scaler), and its log records
 // the hand-off before the runner starts: the only evidence of what GitHub
 // assigned when a job goes missing.
 func TestPoolLogsTheAcquisitionBeforeTheRunner(t *testing.T) {

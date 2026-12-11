@@ -212,15 +212,7 @@ func (c scaleSetClient) OpenSession(ctx context.Context, id int, owner string) (
 }
 
 // Clock is time as the supervisor sees it; tests run it faster.
-type Clock interface {
-	Now() time.Time
-	After(d time.Duration) <-chan time.Time
-}
-
-type realClock struct{}
-
-func (realClock) Now() time.Time                         { return time.Now() }
-func (realClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
+type Clock = runner.Clock
 
 // Image is a project's job image and the user its jobs run as.
 type Image struct{ Ref, User string }
@@ -275,7 +267,7 @@ type Deps struct {
 	// Coreslot is the installed coreslot's path, "" when none was found;
 	// Self is the pool's executable, which a request runs as `<Self> hold`.
 	// Each docker VM waits for coreslot to admit its room before it starts
-	// (internal/admit); without coreslot it starts at once, as before.
+	// (internal/admit); without coreslot it starts at once.
 	Coreslot, Self string
 	// AdmitStart starts one coreslot request (admit.StartProc, the default).
 	AdmitStart func(path string, args []string) (admit.Proc, error)
@@ -420,7 +412,7 @@ func New(cfg Config, deps Deps) *Supervisor {
 		cfg.Instance = defaultInstance
 	}
 	if deps.Clock == nil {
-		deps.Clock = realClock{}
+		deps.Clock = runner.WallClock{}
 	}
 	if deps.Log == nil {
 		deps.Log = slog.New(slog.DiscardHandler)
@@ -600,13 +592,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	s.life = life
 	s.mu.Unlock()
 	var bg sync.WaitGroup
-	start := func(f func()) {
-		bg.Add(1)
-		go func() {
-			defer bg.Done()
-			f()
-		}()
-	}
+	start := bg.Go
 	exits := subscribeHook{Docker: s.deps.Docker, onSubscribe: s.requestReconcile}
 	start(func() { runner.WatchExits(life, exits, instance, s.exited) })
 	start(func() { s.watchdog(life) })
@@ -776,7 +762,7 @@ func (s *Supervisor) memoryPerJob() int64 {
 
 // moreVMsGiBLocked is the Mac's memory that the docker VMs beyond the first
 // take, which no container job's share may count on ([docker] vms). The first
-// VM's is not counted, as before the VMs were configurable.
+// VM's is not counted.
 func (s *Supervisor) moreVMsGiBLocked() int64 {
 	if s.deps.VM == nil {
 		return 0
@@ -966,14 +952,9 @@ func (s *Supervisor) requestDrain(pr *project) {
 
 // goLocked runs f as a project goroutine if ok.
 func (s *Supervisor) goLocked(f func(), ok bool) {
-	if !ok {
-		return
+	if ok {
+		s.wg.Go(f)
 	}
-	s.wg.Add(1)
-	go func() {
-		defer s.wg.Done()
-		f()
-	}()
 }
 
 // closeSessions closes every session still open, after the projects stopped

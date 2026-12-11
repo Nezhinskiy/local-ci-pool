@@ -2,7 +2,6 @@ package supervisor
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/shuntman/shuntman/internal/admit"
@@ -35,28 +34,14 @@ func (s *Supervisor) requestCapacity() {
 const admitsEvery, admitsFresh = 15 * time.Second, 60 * time.Second
 
 // readAdmits reads coreslot's mem.admits_mib every admitsEvery until life
-// ends, and asks capacities to look again. A coreslot too old for it latches
-// every gate and drops the value; any other failed read keeps the last value,
+// ends, and asks capacities to look again. A failed read keeps the last value,
 // which counts until it is admitsFresh old.
 func (s *Supervisor) readAdmits(life context.Context) {
 	for {
-		mib, err := admit.AdmitsMiB(life, s.deps.Coreslot)
-		s.mu.Lock()
-		switch {
-		case err == nil:
+		if mib, err := admit.AdmitsMiB(life, s.deps.Coreslot); err == nil {
+			s.mu.Lock()
 			s.admitsMiB, s.admitsAt = mib, s.deps.Clock.Now()
-		case errors.Is(err, admit.ErrTooOld):
-			s.admitsAt = time.Time{}
-		}
-		prs := s.projectList()
-		s.mu.Unlock()
-		for _, pr := range prs {
-			pr.mu.Lock()
-			g := pr.gate
-			pr.mu.Unlock()
-			if g != nil && errors.Is(err, admit.ErrTooOld) {
-				g.TooOld(err)
-			}
+			s.mu.Unlock()
 		}
 		s.requestCapacity()
 		select {
