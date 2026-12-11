@@ -4,21 +4,25 @@ Status: wired. The marker's `docker` block is parsed and validated (`internal/di
 builds a base and runs a job in a clone of it (`internal/vm`), and the supervisor serves the class
 (`internal/supervisor/dockerclass.go`). What the owner sees and does: [the runbook](runbook.md#the-docker-class).
 
-The class runs on macOS only. A pool on Linux or WSL2 serves the repository's container jobs, registers no
+The class runs on macOS, and on Linux and WSL2 hosts with `/dev/kvm` (Lima runs the VM with
+QEMU/KVM there; a Mac uses `vz`). A pool that cannot run such a VM (a Mac without Lima, or a Linux
+or WSL2 host without `/dev/kvm`) serves the repository's container jobs, registers no
 `<identity>-docker` scale set and reports the class as not served here:
 
 ```
 pool v1.0.0 (7c4a8d0) on examplehost: docker ok, login ok, 6 slots, 0 in use
   alice/alpha           healthy
-  alice/alpha (docker)  not served here: the docker class runs on macOS only
+  alice/alpha (docker)  not served here: /dev/kvm is not available
 ```
 
-Its `<identity>-docker` jobs wait for a Mac that serves the class.
+With `/dev/kvm`, Lima and QEMU, a Linux or WSL2 host serves the class on Linux/WSL2, and its
+`<identity>-docker` jobs run there. Without a host that serves the class they wait; they never fall
+back to a hosted runner.
 
 A pool job runs in a container on Docker Desktop's VM, as a non-root user, with no Docker socket
 ([SECURITY.md](../SECURITY.md)). A job that needs a Docker daemon of its own, for example to build images or to
 run containers under gVisor, cannot run there. Mounting the socket would hand that job root over every other
-job and runner on the Mac. The docker class gives such a job a Linux VM of its own instead, so root inside it
+job and runner on the host. The docker class gives such a job a Linux VM of its own instead, so root inside it
 reaches nothing else.
 
 ## Opt-in
@@ -35,7 +39,7 @@ The marker gains an optional block next to either form:
 
 `provision` is a script inside `inputs`, and every path follows the same rules as the image inputs. A pool
 that predates the block refuses a marker carrying it (`DisallowUnknownFields`): for a repository it already
-serves, that drains the repository, its `<identity>-local` jobs included. **Upgrade the pool on every Mac
+serves, that drains the repository, its `<identity>-local` jobs included. **Upgrade the pool on every host
 before a repository commits the block.**
 
 ## How a job runs
@@ -44,10 +48,13 @@ before a repository commits the block.**
   `<identity>-docker`, outside probe mode only, and only for a marker read at the default branch. It
   is a project of its own in `/healthz` (`"docker_class": true`), with its own visibility checks and
   drain: it leaves no later than the repository's container class would. It writes no heartbeat: the routing action routes `<identity>-local` jobs alone, so
-  a workflow names `<identity>-docker` in `runs-on` directly, and such a job waits for the Mac; it never
-  falls back to a hosted runner. A Mac without Lima registers no such scale set and reports the class as not installed, which is no
-  fault (`"not_installed": true`, healthy).
-- The pool keeps one base VM per repository (Lima, `vz`). It builds the base **only from the default branch**:
+  a workflow names `<identity>-docker` in `runs-on` directly, and such a job waits for a host that
+  serves the class; it never falls back to a hosted runner. A host without Lima, and a Linux or WSL2 host without `/dev/kvm`,
+  registers no such scale set and reports the class as not installed, which is no fault
+  (`"not_installed": true`, healthy).
+- The pool keeps one base VM per repository (Lima; `vz` on macOS, QEMU with KVM on Linux and
+  WSL2). On Linux and WSL2 a host without `/dev/kvm` serves no docker jobs. It builds the base **only
+  from the default branch**:
   - Lima's `docker-rootful` template (Ubuntu, with Docker Engine from Docker's install script, so the Engine
     version is not pinned), and the verified actions/runner tarball;
   - then `provision` from the default branch's archive, run as root (for example: install gVisor, pull and
@@ -63,8 +70,8 @@ before a repository commits the block.**
   is no scheduled rebuild. Ubuntu is not upgraded that way: Lima's template pins a dated Ubuntu image, so
   the base's packages change only with the `limactl` version (in the key), and nothing runs an upgrade.
   A repository identity may have at most 24 characters, the room the VM names leave (Lima's socket paths
-  are limited); a longer one fails the base build with that reason. The key and the Engine version are stored in
-  `~/Library/Application Support/shuntman/docker-base-<identity>.key` once a build succeeds, and
+  are limited); a longer one fails the base build with that reason. On macOS the key and the Engine version
+  are stored in `~/Library/Application Support/shuntman/docker-base-<identity>.key` once a build succeeds, and
   checked at start and on every discovery pass; a key whose base is gone (deleted by hand, a wiped Lima home)
   is built again. A failed build keeps the old base and marks the class
   unhealthy (`docker base: …`), as a failed image build does, and is tried again on the next pass. Each
@@ -108,7 +115,7 @@ before a repository commits the block.**
 ## What a job can reach
 
 Root inside its own VM, and so the runner's own credentials, valid for that one runner and job; the
-internet and the LAN through the VM's NAT; and the Mac's loopback services, as from a container job.
+internet and the LAN through the VM's NAT; and the host's loopback services, as from a container job.
 [SECURITY.md](../SECURITY.md#residual-risk-host-services-are-reachable-from-jobs) has the measurements.
 
 ## Measured cost (Apple Silicon, 4 CPU / 6 GiB per VM)

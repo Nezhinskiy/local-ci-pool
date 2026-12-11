@@ -82,26 +82,31 @@ func TestStatusPrintsProjects(t *testing.T) {
 }
 
 func TestStatusNamesTheDockerClass(t *testing.T) {
-	snap := statusFixture()
-	snap.Projects = []supervisor.ProjectHealth{
-		{Repo: "example/DNA", Healthy: true},
-		{Repo: "example/DNA", DockerClass: true, Reason: "docker base: boom"},
-		{Repo: "example/RNA", Healthy: true},
-		{Repo: "example/RNA", DockerClass: true, Healthy: true, NotInstalled: true},
-	}
-	// Off macOS the docker class is not served at all. Mutation: the macOS
-	// text on every OS turns the Linux row red.
-	for goos, notInstalled := range map[string]string{
-		"darwin": "not installed (no limactl)",
-		"linux":  "not served here: the docker class runs on macOS only",
+	// A Mac without limactl, and a Linux or WSL2 host without /dev/kvm, are
+	// both no fault but say different things. Mutation: one text for both
+	// turns one row red.
+	for _, tc := range []struct {
+		goos      string
+		notServed bool
+		want      string
+	}{
+		{"darwin", false, "not installed (no limactl)"},
+		{"linux", true, "not served here: /dev/kvm is not available"},
 	} {
+		snap := statusFixture()
+		snap.Projects = []supervisor.ProjectHealth{
+			{Repo: "example/DNA", Healthy: true},
+			{Repo: "example/DNA", DockerClass: true, Reason: "docker base: boom"},
+			{Repo: "example/RNA", Healthy: true},
+			{Repo: "example/RNA", DockerClass: true, Healthy: true, NotInstalled: true, NotServed: tc.notServed},
+		}
 		svc, _ := statusServices(http.StatusOK, snap, nil)
-		svc.goos = goos
+		svc.goos = tc.goos
 		_, stdout, _ := do(t, svc, "status")
 		want := "  example/DNA           healthy\n  example/DNA (docker)  unhealthy: docker base: boom\n" +
-			"  example/RNA           healthy\n  example/RNA (docker)  " + notInstalled + "\n"
+			"  example/RNA           healthy\n  example/RNA (docker)  " + tc.want + "\n"
 		if !strings.Contains(stdout, want) {
-			t.Fatalf("%s: stdout lacks %q:\n%s", goos, want, stdout)
+			t.Fatalf("%s: stdout lacks %q:\n%s", tc.goos, want, stdout)
 		}
 	}
 }

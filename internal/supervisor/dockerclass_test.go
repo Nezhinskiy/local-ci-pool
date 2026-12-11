@@ -710,13 +710,13 @@ func TestDockerClassWithoutLimactl(t *testing.T) {
 	}
 }
 
-// Off macOS a docker-marked repository is not served here, which is no fault:
-// healthy and not installed, no docker scale set, no Lima, and one Info line
-// however often discovery starts the project again. Deps.VM is nil, as
-// newRealPool leaves it off macOS. Mutation: deciding after the nil-VM check
+// A Linux or WSL2 host without /dev/kvm is not served here, which is no
+// fault: healthy and not installed, no docker scale set, no Lima, and one Info
+// line however often discovery starts the project again. Deps.VM is nil, as
+// newRealPool leaves it without KVM. Mutation: deciding after the nil-VM check
 // fails the project ("no VM backend"); logging at every start logs the line
 // on every pass.
-func TestDockerClassOffMacOS(t *testing.T) {
+func TestDockerClassWithoutKVM(t *testing.T) {
 	h := newHarness(t, 2, 1000, "alpha")
 	h.host = machine.Linux
 	h.withDocker("alpha")
@@ -724,7 +724,7 @@ func TestDockerClassOffMacOS(t *testing.T) {
 	h.start()
 	h.eventually("alpha healthy, its docker class not served here", func() bool {
 		p, ok := h.dockerHealth(alphaRepo)
-		return h.healthy(alphaRepo) && ok && p.NotInstalled && p.Healthy && p.Reason == "" && p.Class == ""
+		return h.healthy(alphaRepo) && ok && p.NotInstalled && p.NotServed && p.Healthy && p.Reason == "" && p.Class == ""
 	})
 	h.eventually("four more discovery passes", func() bool {
 		h.gh.mu.Lock()
@@ -734,16 +734,32 @@ func TestDockerClassOffMacOS(t *testing.T) {
 	logs := h.logs.String()
 	var lines []string
 	for line := range strings.Lines(logs) {
-		if strings.Contains(line, "the docker class runs on macOS only") {
+		if strings.Contains(line, "not served here: /dev/kvm is not available") {
 			lines = append(lines, line)
 		}
 	}
 	if len(lines) != 1 || !strings.Contains(lines[0], "level=INFO") || strings.Contains(logs, "cannot be served") {
-		t.Fatalf("want one Info line naming macOS only and no failure, got %q", lines)
+		t.Fatalf("want one Info line naming /dev/kvm and no failure, got %q", lines)
 	}
 	if h.actions.ScaleSet(alphaDockerSet) != nil {
-		t.Fatal("a docker scale set off macOS")
+		t.Fatal("a docker scale set without KVM")
 	}
+}
+
+// With /dev/kvm, a Linux host serves the docker class exactly as a Mac does:
+// it builds the base and runs the job in a clone of it. The harness's VM
+// backend stands in for a host whose KVM check passed.
+func TestDockerClassOnLinuxWithKVM(t *testing.T) {
+	h := newHarness(t, 2, 1000, "alpha")
+	h.host = machine.Linux
+	h.withDocker("alpha")
+	h.start()
+	h.eventually("alpha's docker class healthy", func() bool { return h.dockerHealthy(alphaRepo) })
+	if got := h.lima.count("create --tty=false --plain --name=shuntman-docker-new-main-alpha"); got != 1 {
+		t.Fatalf("%d base builds, want 1", got)
+	}
+	h.actions.Assign(alphaDockerSet, 1)
+	h.eventually("a docker VM runs", func() bool { return len(h.lima.running()) == 1 })
 }
 
 // Below the free-disk threshold no runner is registered at all: the vet

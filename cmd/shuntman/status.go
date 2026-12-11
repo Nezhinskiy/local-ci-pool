@@ -104,7 +104,8 @@ func clean(s string) string {
 // with the repository column padded to the longest, a line under a docker
 // project for its coreslot gate, and a line under a project for each job that
 // waits too long for a runner. Every string from the
-// snapshot goes through clean. goos is the client's OS, the pool's own.
+// snapshot goes through clean. goos is the client's OS, kept for callers that
+// name it; the docker-class entry now carries its own not-served reason.
 func formatStatus(s supervisor.Snapshot, goos string) string {
 	var b strings.Builder
 	docker, login := "ok", "ok"
@@ -138,8 +139,8 @@ func formatStatus(s supervisor.Snapshot, goos string) string {
 		state := "healthy"
 		if p.NotInstalled {
 			state = "not installed (no limactl)"
-			if goos != "darwin" {
-				state = "not served here: the docker class runs on macOS only"
+			if p.NotServed {
+				state = "not served here: /dev/kvm is not available"
 			}
 		}
 		if !p.Healthy {

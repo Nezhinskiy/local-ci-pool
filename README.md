@@ -80,6 +80,7 @@ git checkout "$(gh release view --json tagName --jq .tagName)" && ./install.sh
 | Linux | 64-bit, systemd as PID 1, and `sudo` for the installer (the pool runs as a systemd system unit with `User=` set to you). Verified on Ubuntu 24.04 (kernel 7.0, cgroup v2) on both x86_64 and arm64 with Docker Engine 29.10.2: the installer set up the service, which published its heartbeat and ran a real job in each architecture, in a container with the slot's memory, pids and CPU limits, and the uninstaller removed it. CI also runs the installer and the service's lifecycle on GitHub's `ubuntu-24.04` image with Docker Engine - Community 28.0.4. Other distributions are untested but not refused: the installer checks systemd, the CPU architecture and Docker, not the distribution. SELinux-enforcing ones may need [a label on the binary](docs/runbook.md#linux-and-wsl2) | `systemctl --version` |
 | Windows | WSL2, an Ubuntu distro with `systemd=true` and either Docker Engine installed in it or Docker Desktop's WSL integration turned on for it. A real job ran on Ubuntu 24.04 under WSL2 (the PC's `wsl --version`: 3.0.5) with Docker Engine 29.10.1, and with Docker Desktop 4.102.0 (Engine 29.10.1, WSL2 kernel 6.18.58.1) and no Docker Engine in the distro | `wsl --version` |
 | Docker | Engine 28 or newer, which is Engine API 1.48 (the runner is mounted as an image). On a Mac, Docker Desktop is the verified one; the pool finds OrbStack's and Colima's sockets, but no job has run on either. On Linux and WSL2, rootful Docker Engine with the memory, pids and CPU-quota cgroup controllers, or on WSL2 Docker Desktop's WSL integration in its place; rootless Docker is not supported. One [slot](#slots) needs 6 GB of memory and 2 CPUs in Docker's VM (WSL2: in the WSL VM), or 12 GB and 2 CPUs on a bare Linux host | `docker version --format '{{.Server.Version}} (API {{.Server.APIVersion}})'` |
+| Docker class (optional) | macOS with [Lima](https://lima-vm.io), or Linux and WSL2 with `/dev/kvm`, Lima and QEMU. The class runs one throwaway VM per job ([docs/docker-class.md](docs/docker-class.md)); without these it is reported as not served here and the pool still runs its container jobs | `test -w /dev/kvm && command -v limactl && (command -v qemu-system-x86_64 || command -v qemu-system-aarch64)` |
 | `gh` | 2.68 or newer (the installer verifies the release with `gh attestation verify --source-ref`, which 2.68 introduced), logged in as the account that owns the repositories. The pool's own calls need the `repo` scope; `workflow` lets the same login push the workflow of the Quick Start over HTTPS; `read:org` is part of every `gh` login | `gh auth status` |
 | Repository | private, owned by your personal account, with a [marker](#the-marker) on its default branch. Public and organization-owned repositories are not served | `gh repo view OWNER/NAME --json visibility,owner` |
 | Job image | `bash`, glibc, a CA bundle, and a user that is not root (see [the image](#2-mark-a-repository)). A bare `ubuntu:24.04` has no CA bundle | the pool's preflight |
@@ -95,7 +96,9 @@ git checkout "$(gh release view --json tagName --jq .tagName)" && ./install.sh
 - Linux jobs only, in each machine's architecture (arm64 on Apple silicon, usually amd64 on Linux
   and WSL2). In a repository served by both, a job runs on either, unless the marker lists one `arch`
   or the job's `route` step names one.
-- The docker class runs on macOS only; on Linux it is reported as not served here.
+- The docker class runs on macOS, and on Linux and WSL2 hosts with `/dev/kvm` (plus Lima and
+  QEMU; macOS uses Lima's `vz`). A Linux or WSL2 host without `/dev/kvm` reports the class as not
+  served here.
 - Private repositories of a personal account only. A public repository is refused.
 - The job runs in your marker image, not in GitHub's runner image, so the tools GitHub preinstalls
   are not there unless your image has them.
@@ -572,8 +575,8 @@ different: it keeps the whole repository off machines of the other architecture.
 ### Can my jobs use Docker (services, container jobs, docker build)?
 
 Not inside a regular job: a job container gets no Docker socket, so `services:`, a job
-`container:`, Docker container actions and `docker build` do not work. On macOS, a repository can
-opt such jobs into the docker class, one throwaway VM per job
+`container:`, Docker container actions and `docker build` do not work. On macOS, or on Linux and WSL2
+with `/dev/kvm`, a repository can opt such jobs into the docker class, one throwaway VM per job
 ([docs/docker-class.md](docs/docker-class.md)).
 
 ### Does it work with organization repositories?

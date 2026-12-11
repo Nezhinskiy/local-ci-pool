@@ -326,9 +326,13 @@ type ProjectHealth struct {
 	// DockerClass marks the repository's docker-class project
 	// (docs/docker-class.md), which no heartbeat advertises.
 	DockerClass bool `json:"docker_class,omitempty"`
-	// NotInstalled marks a docker-class entry on a Mac without limactl: it
-	// serves no docker jobs, and that is no fault (Healthy stays true).
+	// NotInstalled marks a docker-class entry without limactl (or, on Linux
+	// and WSL2, without /dev/kvm): it serves no docker jobs, and that is no
+	// fault (Healthy stays true).
 	NotInstalled bool `json:"not_installed,omitempty"`
+	// NotServed marks the /dev/kvm case in NotInstalled: Linux and WSL2
+	// serve the docker class only with KVM.
+	NotServed bool `json:"not_served,omitempty"`
 	// Stuck is the jobs the queued-job watch reports (queued.go); absent
 	// when there are none.
 	Stuck []StuckJob `json:"stuck,omitempty"`

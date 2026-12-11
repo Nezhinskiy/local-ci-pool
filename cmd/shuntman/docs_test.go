@@ -14,7 +14,7 @@ import (
 // so each must be what formatStatus prints for the state it describes,
 // character for character. The quickstart's pool runs without a cap on jobs,
 // which is what a plain ./install.sh gives. docker-class.md quotes a Linux
-// pool, where the docker class is not served.
+// pool without /dev/kvm, where the docker class is not served.
 func TestDocsQuoteStatusOutput(t *testing.T) {
 	base := func() supervisor.Snapshot {
 		return supervisor.Snapshot{
@@ -52,7 +52,7 @@ func TestDocsQuoteStatusOutput(t *testing.T) {
 	linux.Machine, linux.Slots = "examplehost", 6
 	linux.Projects = []supervisor.ProjectHealth{
 		{Repo: "alice/alpha", Healthy: true},
-		{Repo: "alice/alpha", DockerClass: true, NotInstalled: true, Healthy: true},
+		{Repo: "alice/alpha", DockerClass: true, NotInstalled: true, NotServed: true, Healthy: true},
 	}
 
 	for _, c := range []struct {
