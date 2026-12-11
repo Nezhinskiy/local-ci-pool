@@ -379,8 +379,11 @@ type Supervisor struct {
 	admitsAt  time.Time
 	// vmLeak is set when a docker VM may still run (a delete, or the start-up
 	// sweep, failed): no docker VM starts until a restart.
-	vmLeak   string
-	mount    runnermount.Mount
+	vmLeak string
+	mount  runnermount.Mount
+	// mounting is held by each Deps.Mount after the start, so at most one
+	// runs at a time (releases, remount).
+	mounting sync.Mutex
 	dockerOK bool
 	projects map[string]*project // by project key: owner/name, plus dockerKey for the docker class
 	// public lists, by project key, the projects drained because their

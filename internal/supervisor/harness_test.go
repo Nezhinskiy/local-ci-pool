@@ -885,6 +885,11 @@ type harness struct {
 	runnerV   []string // the runner versions Mount returns, in turn
 	mounts    int
 	mountErr  error
+	// clientOpts are the scale set clients' options: no retries, unless a
+	// test clears them for the pool's own.
+	clientOpts []scaleset.HTTPOption
+	// onMount, when set, runs at the start of each Mount, outside h.mu.
+	onMount   func()
 	detectErr error
 
 	sup    *Supervisor
@@ -1001,6 +1006,12 @@ func (h *harness) deps() Deps {
 			return machine.Machine{Name: "examplemac", Owner: owner, Slots: h.slots, FP: fp}, arch, nil
 		},
 		Mount: func(context.Context, string) (runnermount.Mount, error) {
+			h.mu.Lock()
+			hook := h.onMount
+			h.mu.Unlock()
+			if hook != nil {
+				hook()
+			}
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			if h.mountErr != nil {
