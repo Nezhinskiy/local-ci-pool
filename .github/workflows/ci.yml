@@ -157,17 +157,22 @@ jobs:
             echo "::error::/dev/kvm is missing; this runner cannot host a docker-class VM"
             exit 1
           fi
+          if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
+            echo "::error::/dev/kvm exists but is not readable/writable; QEMU will fail to open it"
+            exit 1
+          fi
           ls -l /dev/kvm
       - name: Lima and QEMU
         run: |
           sudo apt-get update
           sudo apt-get install -y qemu-system-x86 qemu-utils
           curl -fsSL https://github.com/lima-vm/lima/releases/download/v2.3.1/lima-2.3.1-Linux-x86_64.tar.gz -o "$RUNNER_TEMP/lima.tar.gz"
+          echo "7689effbf7725295236084c620d8f6c53e3a5a8d262f14c92fd2e19459e51f13  $RUNNER_TEMP/lima.tar.gz" | sha256sum -c -
           sudo tar -C /usr/local -xzf "$RUNNER_TEMP/lima.tar.gz" --strip-components=1
           limactl --version
           qemu-system-x86_64 --version | head -n 1
       - name: A docker-class job
-        run: go test -tags lima -count=1 -v ./internal/vm/
+        run: go test -tags lima -count=1 -timeout 20m -v ./internal/vm/
 
   deny-list:
     # Secrets are not exposed to fork pull requests, so a fork PR skips this

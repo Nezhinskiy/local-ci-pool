@@ -15,7 +15,7 @@ pool v1.0.0 (7c4a8d0) on examplehost: docker ok, login ok, 6 slots, 0 in use
   alice/alpha (docker)  not served here: /dev/kvm is not available
 ```
 
-With `/dev/kvm`, Lima and QEMU, a Linux or WSL2 host serves the class as a Mac does, and its
+With `/dev/kvm`, Lima and QEMU, a Linux or WSL2 host serves the class on Linux/WSL2, and its
 `<identity>-docker` jobs run there. Without a host that serves the class they wait; they never fall
 back to a hosted runner.
 
@@ -70,8 +70,8 @@ before a repository commits the block.**
   is no scheduled rebuild. Ubuntu is not upgraded that way: Lima's template pins a dated Ubuntu image, so
   the base's packages change only with the `limactl` version (in the key), and nothing runs an upgrade.
   A repository identity may have at most 24 characters, the room the VM names leave (Lima's socket paths
-  are limited); a longer one fails the base build with that reason. The key and the Engine version are stored in
-  `~/Library/Application Support/shuntman/docker-base-<identity>.key` once a build succeeds, and
+  are limited); a longer one fails the base build with that reason. On macOS the key and the Engine version
+  are stored in `~/Library/Application Support/shuntman/docker-base-<identity>.key` once a build succeeds, and
   checked at start and on every discovery pass; a key whose base is gone (deleted by hand, a wiped Lima home)
   is built again. A failed build keeps the old base and marks the class
   unhealthy (`docker base: …`), as a failed image build does, and is tried again on the next pass. Each
