@@ -36,11 +36,17 @@ func runsOnViolations(name, content string) []string {
 	return out
 }
 
+// GitHub runs both .yml and .yaml files under .github/workflows.
 func TestWorkflowsUseHostedRunnersOnly(t *testing.T) {
 	files, err := filepath.Glob(".github/workflows/*.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
+	yaml, err := filepath.Glob(".github/workflows/*.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files = append(files, yaml...)
 	if len(files) == 0 {
 		t.Fatal("no workflow files found: the guard would pass vacuously")
 	}
