@@ -14,7 +14,7 @@ import (
 // three cases the README describes and looks for each annotation there,
 // character for character. The hosted label is the one the README's own
 // example passes, so a changed example forces the quoted lines to change too.
-func TestReadmeQuotesRouteMessages(t *testing.T) {
+func TestDocsReadmeQuotesRouteMessages(t *testing.T) {
 	readme, err := os.ReadFile("README.md")
 	if err != nil {
 		t.Fatal(err)
