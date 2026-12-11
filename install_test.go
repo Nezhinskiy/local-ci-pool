@@ -2351,3 +2351,61 @@ func TestLinuxUnitCannotBeSwappedDuringTheDrain(t *testing.T) {
 		t.Errorf("installed unit:\n%s", got)
 	}
 }
+
+// The README's Quick Start quotes the installer's output. Each quoted line
+// appears in a run with the README's machine, slots and release, in order and
+// character for character; a line ending in "…" is compared up to it, and a
+// line that is only "…" is skipped. The release and commit are the ones
+// cmd/shuntman/docs_test.go quotes for the status output, so one version bump
+// moves both tests and the README.
+func TestReadmeQuotesTheInstallerOutput(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join("cmd", "shuntman", "docs_test.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := regexp.MustCompile(`Version: +"(v[0-9.]+)"`).FindSubmatch(src)
+	c := regexp.MustCompile(`Commit: +"([0-9a-f]+)"`).FindSubmatch(src)
+	if v == nil || c == nil {
+		t.Fatal("cmd/shuntman/docs_test.go names no Version and Commit")
+	}
+	version, commit := string(v[1]), string(c[1])
+
+	readme, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, ok := strings.Cut(string(readme), "You should see, among its lines")
+	if ok {
+		_, rest, ok = strings.Cut(rest, "\n```\n")
+	}
+	block, _, closed := strings.Cut(rest, "\n```\n")
+	if !ok || !closed {
+		t.Fatal("README.md has no quoted installer output after \"You should see, among its lines\"")
+	}
+
+	e := newEnv(t)
+	e.vars["STUB_LATEST"] = version
+	e.vars["STUB_POOL_VERSION"] = version + " " + commit
+	e.vars["STUB_NEW_VERSION"] = version
+	e.vars["STUB_MACHINE"] = "examplemacbo"
+	e.vars["STUB_SLOTS"] = "3"
+	out, err := e.install()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	lines := strings.Split(out, "\n")
+	at := 0
+	for _, want := range strings.Split(block, "\n") {
+		if want == "…" {
+			continue
+		}
+		prefix, cut := strings.CutSuffix(want, "…")
+		found := false
+		for ; at < len(lines) && !found; at++ {
+			found = lines[at] == want || cut && strings.HasPrefix(lines[at], prefix)
+		}
+		if !found {
+			t.Fatalf("README.md quotes %q, which the installer does not print in that order:\n%s", want, out)
+		}
+	}
+}
