@@ -22,6 +22,7 @@ package vm
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -73,17 +74,13 @@ type Lima interface {
 	Run(ctx context.Context, stdin io.Reader, args ...string) ([]byte, error)
 }
 
-// Exec is the real Lima: the limactl binary on PATH, or at Path. limactl shell-quotes each argument it passes
-// to the guest, so an argument reaches the guest as one word.
-type Exec struct{ Path string }
+// Exec is the real Lima: the limactl binary on PATH. limactl shell-quotes each argument it passes to the
+// guest, so an argument reaches the guest as one word.
+type Exec struct{}
 
 // Run implements Lima.
 func (e Exec) Run(ctx context.Context, stdin io.Reader, args ...string) ([]byte, error) {
-	bin := e.Path
-	if bin == "" {
-		bin = "limactl"
-	}
-	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd := exec.CommandContext(ctx, "limactl", args...)
 	cmd.Stdin = stdin
 	// limactl shell's ssh child can hold the output pipes after limactl itself is killed.
 	cmd.WaitDelay = 10 * time.Second
@@ -202,7 +199,7 @@ func (b *Backend) BuildBase(ctx context.Context, identity string, runnerTree, so
 		return "", err
 	}
 	_ = b.remove(ctx, building) // a build a killed pool left behind, before the disk is judged
-	if err := b.diskOK(); err != nil {
+	if err := b.DiskOK(); err != nil {
 		return "", err
 	}
 	steps := []struct {
@@ -302,9 +299,7 @@ func (b *Backend) HasBase(ctx context.Context, identity string) (bool, error) {
 }
 
 // DiskOK reports ErrDiskShort, with the numbers, below MinFreeGiB of free disk.
-func (b *Backend) DiskOK() error { return b.diskOK() }
-
-func (b *Backend) diskOK() error {
+func (b *Backend) DiskOK() error {
 	free, err := b.FreeGiB()
 	if err != nil {
 		return fmt.Errorf("reading free disk: %w", err)
@@ -331,7 +326,7 @@ func (b *Backend) Launch(ctx context.Context, identity, runner, jit string, park
 	if err != nil {
 		return err
 	}
-	if err := b.diskOK(); err != nil {
+	if err := b.DiskOK(); err != nil {
 		return err
 	}
 	for _, args := range [][]string{{"clone", "--tty=false", base, job}, {"start", "--tty=false", job}} {
@@ -347,7 +342,7 @@ func (b *Backend) Launch(ctx context.Context, identity, runner, jit string, park
 		stdin += "park\n"
 	}
 	// The job outlives the launch's context, but not its own deadline.
-	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), or(b.JobTimeout, DefaultJobTimeout))
+	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cmp.Or(b.JobTimeout, DefaultJobTimeout))
 	go func() {
 		defer cancel()
 		_, err := b.Lima.Run(runCtx, strings.NewReader(stdin),
@@ -391,7 +386,7 @@ func (b *Backend) Remove(ctx context.Context, runner string) error {
 }
 
 func (b *Backend) remove(ctx context.Context, name string) error {
-	ctx, cancel := context.WithTimeout(ctx, or(b.DeleteTimeout, DefaultDeleteTimeout))
+	ctx, cancel := context.WithTimeout(ctx, cmp.Or(b.DeleteTimeout, DefaultDeleteTimeout))
 	defer cancel()
 	if _, err := b.Lima.Run(ctx, nil, "delete", "--force", name); err != nil {
 		b.logf("deleting a docker VM failed", "vm", name, "error", err.Error())
@@ -463,13 +458,6 @@ func (b *Backend) logf(msg string, args ...any) {
 	if b.Log != nil {
 		b.Log.Warn(msg, args...)
 	}
-}
-
-func or(d, def time.Duration) time.Duration {
-	if d > 0 {
-		return d
-	}
-	return def
 }
 
 // FreeGiBAt reports the free disk of the file system holding dir, for Backend.FreeGiB. A dir that does

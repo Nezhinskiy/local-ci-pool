@@ -1,0 +1,130 @@
+# A real job through the pool, built from the commit under test, on hosted
+# Ubuntu 24.04 in both architectures. The probe environment's token reaches one
+# private repository; the pool serves it under this run's own machine name, a
+# job is dispatched to that machine's label alone, and the drain removes the
+# runner, the scale set and the heartbeat.
+#
+# The adversary is a fork's pull request: it gets no environment secret, and this file has no pull_request trigger.
+name: e2e
+
+on:
+  push:
+    branches: [main, 'e2e/*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # hygiene_test.go wants a literal runs-on, so the two arches are two jobs
+  # that share their steps.
+  amd64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: probe
+    # One run per arch at a time: the drain of one is never cut by the next.
+    concurrency: e2e-amd64
+    steps: &leg
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: stable
+      - name: Build
+        run: |
+          go build -o "$RUNNER_TEMP/shuntman" ./cmd/shuntman
+          read -r ver rev < <("$RUNNER_TEMP/shuntman" version)
+          echo "built $ver $rev on $(uname -m), $(docker version --format 'Docker {{.Server.Version}}')" | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ $GITHUB_SHA == "$rev"* ]] || { echo "::error::built $rev, not $GITHUB_SHA"; exit 1; }
+      - name: Log gh in with the probe token
+        env:
+          PROBE_TOKEN: ${{ secrets.PROBE_TOKEN }}
+        run: |
+          printf '%s' "$PROBE_TOKEN" | gh auth login --with-token --insecure-storage
+          # The pool serves what discovery lists: that must be one repository.
+          repos="$(gh api '/user/repos?visibility=private&affiliation=owner' --jq '.[].full_name')"
+          # The log is public and the repository is private: mask its name,
+          # and the pool's identity for it, before anything prints them.
+          while read -r r; do
+            id="$(tr '[:upper:]' '[:lower:]' <<< "${r#*/}" | sed -E 's/[^a-z0-9-]+/-/g; s/-+/-/g; s/^-//; s/-$//')"
+            echo "::add-mask::$r"; echo "::add-mask::${r#*/}"; echo "::add-mask::$id"
+          done <<< "$repos"
+          if [ -z "$repos" ] || [ "$(wc -l <<< "$repos")" -ne 1 ]; then echo "::error::the token must reach exactly one repository"; exit 1; fi
+          echo "REPO=$repos" >> "$GITHUB_ENV"
+      - name: Start the pool
+        run: |
+          case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; *) exit 1 ;; esac
+          # The machine name is the label: unique per run, attempt and arch.
+          machine="e2e${arch:1:1}${GITHUB_RUN_ID: -7}${GITHUB_RUN_ATTEMPT: -1}"
+          sudo hostname "$machine"
+          nohup "$RUNNER_TEMP/shuntman" run > "$RUNNER_TEMP/pool.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/pool.pid"
+          deadline=$((SECONDS + 300))
+          until grep -q 'msg=listening' "$RUNNER_TEMP/pool.log"; do
+            if ! kill -0 "$(< "$RUNNER_TEMP/pool.pid")" || [ "$SECONDS" -ge "$deadline" ]; then echo "::error::the pool is not listening"; exit 1; fi
+            sleep 2
+          done
+          label="$(grep -o 'msg=listening .*' "$RUNNER_TEMP/pool.log" | grep -o 'scaleSet=[^ ]*' | cut -d= -f2)"
+          [[ $label == *-"$machine" ]] || { echo "::error::scale set $label is not this machine's"; exit 1; }
+          printf '%s\n' "ARCH=$arch" "MACHINE=$machine" "LABEL=$label" >> "$GITHUB_ENV"
+      - name: A job runs in the pool's container
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          run="$(gh api -X POST "repos/$REPO/actions/workflows/probe.yml/dispatches" -f ref=main \
+            -f "inputs[label]=$LABEL" -f 'inputs[sleep]=60' -F return_run_details=true --jq .workflow_run_id)"
+          echo "$run" > "$RUNNER_TEMP/run.id"
+          job() { gh api "repos/$REPO/actions/runs/$run/jobs" --jq ".jobs[0] | $1"; }
+          deadline=$((SECONDS + 300))
+          until [ "$(job .status)" = in_progress ]; do
+            [ "$SECONDS" -lt "$deadline" ] || fail "the job did not start"
+            sleep 3
+          done
+          runner="$(job .runner_name)"
+          cid="$(docker ps -q --filter "label=io.github.shuntman.runner=$runner")"
+          [ -n "$cid" ] || fail "runner $runner has no container here"
+          read -r uid mem pids < <(docker exec "$cid" sh -c 'echo $(id -u) $(cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/pids.max)')
+          read -r hmem priv < <(docker inspect -f '{{.HostConfig.Memory}} {{.HostConfig.Privileged}}' "$cid")
+          echo "runner $runner: uid $uid, memory.max $mem, pids.max $pids, privileged $priv" | tee -a "$GITHUB_STEP_SUMMARY"
+          if ! { [[ $runner == shuntman-* ]] && [ "$uid" = 1001 ] && [ "$mem" = "$hmem" ] && [ "$hmem" -gt 0 ] &&
+            [ "$pids" = 4096 ] && [ "$priv" = false ] && docker exec "$cid" test -f /.dockerenv; }; then fail "not the pool's container"; fi
+          timeout 600 gh run watch "$run" -R "$REPO" --exit-status --interval 10 > /dev/null || fail "the job did not succeed"
+          [ "$(job '[.conclusion, .runner_name, (.labels | join(","))] | join(" ")')" = "success $runner $LABEL" ] || fail "the job's record differs"
+          # The first heartbeat can come up to two minutes after the start.
+          deadline=$((SECONDS + 150))
+          until hb="$(gh api "repos/$REPO/actions/variables/SHUNTMAN_HB_${MACHINE^^}" --jq .value 2> /dev/null)"; do
+            [ "$SECONDS" -lt "$deadline" ] || fail "no heartbeat"
+            sleep 5
+          done
+          echo "heartbeat: $hb" | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ $hb == *" $ARCH" ]] || fail "the heartbeat is not this machine's"
+      - name: Drain
+        if: always()
+        run: |
+          rc=0
+          if [ -s "$RUNNER_TEMP/run.id" ]; then gh run cancel "$(< "$RUNNER_TEMP/run.id")" -R "$REPO" > /dev/null 2>&1 || true; fi
+          if [ -s "$RUNNER_TEMP/pool.pid" ]; then
+            pid="$(< "$RUNNER_TEMP/pool.pid")"
+            kill -TERM "$pid" || true
+            for _ in $(seq 180); do kill -0 "$pid" 2> /dev/null || break; sleep 1; done
+            if kill -0 "$pid" 2> /dev/null; then echo "::error::the pool did not stop in 180 s"; kill -KILL "$pid" || true; rc=1; fi
+            # The pool deletes its scale set on a clean stop; any other way out
+            # may leave it in the probe repository, so this run must say so.
+            if grep -q 'leaving the scale set' "$RUNNER_TEMP/pool.log"; then echo "::error::the pool left its scale set"; rc=1; fi
+            "$RUNNER_TEMP/shuntman" forget || rc=1
+            if gh api "repos/$REPO/actions/variables/SHUNTMAN_HB_${MACHINE^^}" > /dev/null 2>&1; then echo "::error::the heartbeat is left"; rc=1; fi
+            echo "::group::the pool's log"; cat "$RUNNER_TEMP/pool.log"; echo "::endgroup::"
+          fi
+          gh auth logout > /dev/null 2>&1 || true
+          exit "$rc"
+
+  arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    environment: probe
+    concurrency: e2e-arm64
+    steps: *leg

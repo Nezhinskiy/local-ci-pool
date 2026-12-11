@@ -35,27 +35,22 @@ type Marker struct {
 	// daemon. Nil when the marker has no "docker" block.
 	Docker *DockerVM
 	// Machines is the "machines" list: heartbeat machine names in the order
-	// the repository prefers them. Nil when the marker has none.
+	// the repository prefers them; machines it does not list come after the
+	// listed ones, by name. Nil when the marker has none.
 	Machines []string
 	// Arch is the "arch" list: the architectures (arm64, amd64) whose
 	// machines serve the repository. Nil when the marker has none: every one.
 	Arch []string
 }
 
-// Order is the repository's machine order, nil when the marker sets none.
-// Machines it does not list come after the listed ones, by name.
-func (m Marker) Order() []string { return m.Machines }
-
 // Admits reports whether a machine of architecture arch serves the
 // repository.
 func (m Marker) Admits(arch string) bool { return m.Arch == nil || slices.Contains(m.Arch, arch) }
 
-// DockerVM is the marker's "docker" block. Planned, nothing acts on it yet:
-// the pool builds the class's base VM from the default branch only, running
-// Provision (a script inside Inputs) as root in it, and rebuilds the base when
-// its key changes: the Inputs digest on the default branch, the limactl
-// version, the actions/runner release and the Docker Engine version recorded
-// from the built base.
+// DockerVM is the marker's "docker" block. The pool builds the docker class's
+// base VM from the default branch only, running Provision (a script inside
+// Inputs) as root in it, and builds it again when Inputs or Provision change
+// there.
 type DockerVM struct {
 	Provision string
 	Inputs    []string
@@ -77,43 +72,21 @@ type rawDockerVM struct {
 
 var imageRE = regexp.MustCompile(`^[^\s@]+@sha256:[0-9a-f]{64}$`)
 
-// parseMachines validates the optional machine order: at least one name, each
-// a heartbeat machine name, none twice.
-func parseMachines(raw *[]string) ([]string, error) {
+// parseList validates the optional list under the marker's key: at least one
+// value, each one valid accepts (want says which), none twice.
+func parseList(key string, raw *[]string, valid func(string) bool, want string) ([]string, error) {
 	if raw == nil {
 		return nil, nil
 	}
 	if len(*raw) == 0 {
-		return nil, errors.New("marker machines must name at least one machine")
+		return nil, fmt.Errorf("marker %s must name at least one", key)
 	}
-	for i, m := range *raw {
-		if !machine.ValidVarMachine(m) {
-			return nil, fmt.Errorf("marker machine %q must be 1 to 12 of A-Z and 0-9", m)
+	for i, v := range *raw {
+		if !valid(v) {
+			return nil, fmt.Errorf("marker %s: %q must be %s", key, v, want)
 		}
-		if slices.Contains((*raw)[:i], m) {
-			return nil, fmt.Errorf("marker machine %q is listed twice", m)
-		}
-	}
-	return *raw, nil
-}
-
-// parseArch validates the optional architecture list: at least one, each
-// arm64 or amd64, none twice. GitHub's ARM64 and X64 are refused like any
-// other token. A repository writer sets it, and it only narrows which
-// machines serve the repository.
-func parseArch(raw *[]string) ([]string, error) {
-	if raw == nil {
-		return nil, nil
-	}
-	if len(*raw) == 0 {
-		return nil, errors.New("marker arch must name at least one architecture")
-	}
-	for i, a := range *raw {
-		if !machine.ValidArch(a) {
-			return nil, fmt.Errorf("marker arch %q must be arm64 or amd64", a)
-		}
-		if slices.Contains((*raw)[:i], a) {
-			return nil, fmt.Errorf("marker arch %q is listed twice", a)
+		if slices.Contains((*raw)[:i], v) {
+			return nil, fmt.Errorf("marker %s: %q is listed twice", key, v)
 		}
 	}
 	return *raw, nil
@@ -138,11 +111,11 @@ func ParseMarker(b []byte) (Marker, error) {
 	if err != nil {
 		return Marker{}, err
 	}
-	machines, err := parseMachines(raw.Machines)
+	machines, err := parseList("machines", raw.Machines, machine.ValidVarMachine, "1 to 12 of A-Z and 0-9")
 	if err != nil {
 		return Marker{}, err
 	}
-	arch, err := parseArch(raw.Arch)
+	arch, err := parseList("arch", raw.Arch, machine.ValidArch, "arm64 or amd64")
 	if err != nil {
 		return Marker{}, err
 	}
@@ -307,8 +280,7 @@ const cacheMaxAge = time.Hour
 // because reading every private repository's marker each pass spends the
 // account's shared REST budget. A failed read is never kept. The visibility
 // re-check is not cached: it runs every pass for every repository with a
-// marker (adversary: a served repository turned public; anchor: GitHub's Repo
-// answer).
+// marker, so a served repository turned public is caught by the next pass.
 type Cache struct {
 	now     func() time.Time
 	entries map[cacheKey]cacheEntry

@@ -247,7 +247,7 @@ func (c *Client) ListPrivateOwnedRepos(ctx context.Context) ([]Repo, error) {
 
 // Variables reads a repository's Actions variables, by name, every page.
 func (c *Client) Variables(ctx context.Context, full string) (map[string]string, error) {
-	if err := checkFull(full); err != nil {
+	if err := CheckFullName(full); err != nil {
 		return nil, err
 	}
 	out := map[string]string{}
@@ -303,7 +303,9 @@ func (c *Client) pages(ctx context.Context, first, what string, each func(body [
 
 var fullNameRE = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
 
-func checkFull(full string) error {
+// CheckFullName refuses a repository name that is not owner/repo: each part
+// made of letters, digits, '.', '_' and '-', and neither "." nor "..".
+func CheckFullName(full string) error {
 	if !fullNameRE.MatchString(full) {
 		return fmt.Errorf("github: %q is not an owner/repo name", full)
 	}
@@ -317,7 +319,7 @@ func checkFull(full string) error {
 
 // Repo fetches one repository.
 func (c *Client) Repo(ctx context.Context, full string) (Repo, error) {
-	if err := checkFull(full); err != nil {
+	if err := CheckFullName(full); err != nil {
 		return Repo{}, err
 	}
 	res, err := c.get(ctx, c.base+"/repos/"+full, "")
@@ -345,7 +347,7 @@ func (c *Client) Repo(ctx context.Context, full string) (Repo, error) {
 // (refs/heads/<ref>): a bare name would let a tag of the same name decide
 // what is read.
 func (c *Client) ReadFile(ctx context.Context, full, ref, path string) ([]byte, error) {
-	if err := checkFull(full); err != nil {
+	if err := CheckFullName(full); err != nil {
 		return nil, err
 	}
 	segs := strings.Split(path, "/")
@@ -383,14 +385,15 @@ func (c *Client) LatestRunnerRelease(ctx context.Context, arch string) (RunnerRe
 	if err != nil {
 		return RunnerRelease{}, err
 	}
+	type assetJSON struct {
+		Name   string `json:"name"`
+		URL    string `json:"browser_download_url"`
+		Digest string `json:"digest"`
+	}
 	var rel struct {
-		Tag    string `json:"tag_name"`
-		Body   string `json:"body"`
-		Assets []struct {
-			Name   string `json:"name"`
-			URL    string `json:"browser_download_url"`
-			Digest string `json:"digest"`
-		} `json:"assets"`
+		Tag    string      `json:"tag_name"`
+		Body   string      `json:"body"`
+		Assets []assetJSON `json:"assets"`
 	}
 	if err := json.Unmarshal(res.body, &rel); err != nil {
 		return RunnerRelease{}, fmt.Errorf("github: decoding the runner release: %w", err)
@@ -400,11 +403,7 @@ func (c *Client) LatestRunnerRelease(ctx context.Context, arch string) (RunnerRe
 		return RunnerRelease{}, fmt.Errorf("github: runner release tag %q is not a version", rel.Tag)
 	}
 	name := "actions-runner-linux-" + arch + "-" + version + ".tar.gz"
-	var asset *struct {
-		Name   string `json:"name"`
-		URL    string `json:"browser_download_url"`
-		Digest string `json:"digest"`
-	}
+	var asset *assetJSON
 	for i := range rel.Assets {
 		if rel.Assets[i].Name == name {
 			asset = &rel.Assets[i]
@@ -489,17 +488,27 @@ func (r *idleReader) Close() error {
 
 var varNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
+// variablesURL checks the repository and the variable name, and returns the
+// URL of the repository's Actions variables.
+func (c *Client) variablesURL(full, name string) (string, error) {
+	if err := CheckFullName(full); err != nil {
+		return "", err
+	}
+	if !varNameRE.MatchString(name) {
+		return "", fmt.Errorf("github: %q is not a variable name", name)
+	}
+	return c.base + "/repos/" + full + "/actions/variables", nil
+}
+
 // SetVariable creates or updates an Actions variable: PATCH first, and POST
 // when the variable does not exist yet.
 func (c *Client) SetVariable(ctx context.Context, full, name, value string) error {
-	if err := checkFull(full); err != nil {
+	postURL, err := c.variablesURL(full, name)
+	if err != nil {
 		return err
 	}
-	if !varNameRE.MatchString(name) {
-		return fmt.Errorf("github: %q is not a variable name", name)
-	}
 	payload := map[string]string{"name": name, "value": value}
-	patchURL := c.base + "/repos/" + full + "/actions/variables/" + name
+	patchURL := postURL + "/" + name
 	res, err := c.do(ctx, http.MethodPatch, patchURL, "", payload)
 	if err != nil {
 		return err
@@ -510,7 +519,6 @@ func (c *Client) SetVariable(ctx context.Context, full, name, value string) erro
 	case res.status != http.StatusNotFound:
 		return c.statusErr(http.MethodPatch, patchURL, res)
 	}
-	postURL := c.base + "/repos/" + full + "/actions/variables"
 	res, err = c.do(ctx, http.MethodPost, postURL, "", payload)
 	if err != nil {
 		return err
@@ -524,13 +532,11 @@ func (c *Client) SetVariable(ctx context.Context, full, name, value string) erro
 // DeleteVariable removes an Actions variable. A variable that is already gone
 // counts as success.
 func (c *Client) DeleteVariable(ctx context.Context, full, name string) error {
-	if err := checkFull(full); err != nil {
+	u, err := c.variablesURL(full, name)
+	if err != nil {
 		return err
 	}
-	if !varNameRE.MatchString(name) {
-		return fmt.Errorf("github: %q is not a variable name", name)
-	}
-	u := c.base + "/repos/" + full + "/actions/variables/" + name
+	u += "/" + name
 	res, err := c.do(ctx, http.MethodDelete, u, "", nil)
 	if err != nil {
 		return err
@@ -574,7 +580,7 @@ type jobsJSON struct {
 // QueuedJobs lists the queued jobs of the repository's newest queued and in-progress workflow
 // runs, at most maxQueuedRuns of them: a run in progress can hold a job that is still queued.
 func (c *Client) QueuedJobs(ctx context.Context, full string) ([]QueuedJob, error) {
-	if err := checkFull(full); err != nil {
+	if err := CheckFullName(full); err != nil {
 		return nil, err
 	}
 	type run struct {

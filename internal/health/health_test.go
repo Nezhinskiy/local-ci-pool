@@ -54,8 +54,7 @@ func getWith(t *testing.T, h http.Handler, method, path, auth string) *httptest.
 // Without the token, or with another, the body keeps the pool's state and
 // each project's health but cuts every reason to its class and leaves out the
 // image and the stuck jobs: a job reaches the endpoint through the host
-// gateway, and must not read another project's build output (L3 of the
-// security review).
+// gateway, and must not read another project's build output.
 func TestHealthzWithoutTheTokenIsRedacted(t *testing.T) {
 	snap := sample()
 	h := handler(func() supervisor.Snapshot { return snap })

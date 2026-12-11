@@ -104,9 +104,9 @@ func keepsRunning(t *testing.T, r *run) {
 	}
 }
 
-// An upstream contract test (V5 listener.go acks after Scale returns): no
-// line of the Adapter turns it red unless the Adapter went asynchronous, but
-// it fails on a bump that acks first again, as v0.4.0 did.
+// A contract test of the upstream listener, which acks a message only after
+// Scale returns: no line of the Adapter turns it red unless the Adapter went
+// asynchronous, but it fails on an upstream version that acks first.
 func TestListenerAcksOnlyAfterScale(t *testing.T) {
 	h := newHarness(NewSlots(4))
 	events := &eventLog{}

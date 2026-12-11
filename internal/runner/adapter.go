@@ -28,8 +28,6 @@ type Adapter struct {
 	// converges on it.
 	count int
 	seen  bool
-	// desired is s.Desired.
-	desired func(ctx context.Context, count int, queued ...time.Time) (int, error)
 }
 
 // JobAcquirer acquires the job requests GitHub offers the scale set. The
@@ -42,7 +40,7 @@ type JobAcquirer interface {
 // offered through jobs. The supervisor builds one per listener run
 // (project.serveOnce).
 func NewAdapter(s *Scaler, jobs JobAcquirer) *Adapter {
-	return &Adapter{s: s, jobs: jobs, desired: s.Desired}
+	return &Adapter{s: s, jobs: jobs}
 }
 
 // Scale handles one poll: a nil msg is an idle poll. It acquires every job
@@ -65,7 +63,7 @@ func NewAdapter(s *Scaler, jobs JobAcquirer) *Adapter {
 func (a *Adapter) Scale(ctx context.Context, msg *scaleset.RunnerScaleSetMessage) error {
 	if msg == nil {
 		if a.seen {
-			_, _ = a.desired(ctx, a.count)
+			a.s.Desired(ctx, a.count)
 		}
 		return nil
 	}
@@ -93,7 +91,7 @@ func (a *Adapter) Scale(ctx context.Context, msg *scaleset.RunnerScaleSetMessage
 			}
 		}
 		slices.SortFunc(queued, time.Time.Compare)
-		_, _ = a.desired(handle, a.count, queued...)
+		a.s.Desired(handle, a.count, queued...)
 	}
 	return nil
 }

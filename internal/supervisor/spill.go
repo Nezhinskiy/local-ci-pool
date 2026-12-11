@@ -59,7 +59,7 @@ func (pr *project) spill() {
 	failing := false
 	for {
 		pr.mu.Lock()
-		order := pr.p.Marker.Order()
+		order := pr.p.Marker.Machines
 		pr.mu.Unlock()
 		hold := false
 		if order != nil {

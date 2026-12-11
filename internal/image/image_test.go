@@ -397,11 +397,11 @@ func TestPreflightRunsTheEntrypointInThePreflightMode(t *testing.T) {
 		images: map[string]dockerimage.InspectResponse{"img": withUser("")},
 		logs:   frames(t, "shuntman: uid 1001 gid 1001 groups 1001\n2.338.0\n", ""),
 	}
-	user, version, err := PreflightVersion(context.Background(), d, "img", runnerMount)
+	user, version, err := Preflight(context.Background(), d, "img", runnerMount)
 	if err != nil || version != "2.338.0" || user != "1001:1001" {
 		t.Fatalf("user %q, version %q, %v", user, version, err)
 	}
-	if _, err := Preflight(context.Background(), d, "img", runnerMount); err != nil {
+	if _, _, err := Preflight(context.Background(), d, "img", runnerMount); err != nil {
 		t.Fatal(err)
 	}
 
@@ -429,7 +429,7 @@ func TestPreflightRunsTheEntrypointInThePreflightMode(t *testing.T) {
 
 func TestPreflightKeepsAnImageUser(t *testing.T) {
 	d := &fakeDocker{images: map[string]dockerimage.InspectResponse{"img": withUser("pwuser")}, logs: frames(t, "shuntman: uid 1001 gid 1001 groups 1001\n2.338.0\n", "")}
-	user, err := Preflight(context.Background(), d, "img", runnerMount)
+	user, _, err := Preflight(context.Background(), d, "img", runnerMount)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -448,7 +448,7 @@ func TestPreflightReportsFailureTail(t *testing.T) {
 		exit:   134,
 		logs:   frames(t, out.String(), "shuntman: image has no CA bundle\n"),
 	}
-	_, err := Preflight(context.Background(), d, "img", runnerMount)
+	_, _, err := Preflight(context.Background(), d, "img", runnerMount)
 	if err == nil {
 		t.Fatal("a non-zero exit must be an error")
 	}
@@ -477,7 +477,7 @@ func TestPreflightTimesOut(t *testing.T) {
 		logs:       frames(t, "still starting\n", ""),
 	}
 	start := time.Now()
-	_, err := Preflight(context.Background(), d, "img", runnerMount)
+	_, _, err := Preflight(context.Background(), d, "img", runnerMount)
 	if err == nil || !strings.Contains(err.Error(), "timed out") || !strings.Contains(err.Error(), "still starting") {
 		t.Fatalf("want a timeout with the output, got %v", err)
 	}
@@ -495,7 +495,7 @@ func TestPreflightRequiresAVersion(t *testing.T) {
 		"not a version": frames(t, "hello\n", ""),
 	} {
 		d := &fakeDocker{images: map[string]dockerimage.InspectResponse{"img": withUser("")}, logs: logs}
-		if _, err := Preflight(context.Background(), d, "img", runnerMount); err == nil || !strings.Contains(err.Error(), "no runner version") {
+		if _, _, err := Preflight(context.Background(), d, "img", runnerMount); err == nil || !strings.Contains(err.Error(), "no runner version") {
 			t.Errorf("%s: want a no-version error, got %v", name, err)
 		}
 	}
@@ -503,7 +503,7 @@ func TestPreflightRequiresAVersion(t *testing.T) {
 
 func TestPreflightReadsTheVersionFromEitherStream(t *testing.T) {
 	d := &fakeDocker{images: map[string]dockerimage.InspectResponse{"img": withUser("")}, logs: frames(t, "shuntman: uid 1001 gid 1001 groups 1001\n", "2.338.0\n")}
-	if _, v, err := PreflightVersion(context.Background(), d, "img", runnerMount); err != nil || v != "2.338.0" {
+	if _, v, err := Preflight(context.Background(), d, "img", runnerMount); err != nil || v != "2.338.0" {
 		t.Fatalf("version = %q, %v", v, err)
 	}
 }
@@ -519,7 +519,7 @@ func TestPreflightRunsAsDefaultUserWhenTheImageUserIsRoot(t *testing.T) {
 			"1001:1001": frames(t, "shuntman: uid 1001 gid 1001 groups 1001\n2.338.0\n", ""),
 		},
 	}
-	user, version, err := PreflightVersion(context.Background(), d, "img", runnerMount)
+	user, version, err := Preflight(context.Background(), d, "img", runnerMount)
 	if err != nil || user != "1001:1001" || version != "2.338.0" {
 		t.Fatalf("user %q, version %q, %v; want 1001:1001 after a root run", user, version, err)
 	}
@@ -541,7 +541,7 @@ func TestPreflightRunsWithDefaultGroupWhenTheGroupIsRoot(t *testing.T) {
 			"runner:1001": frames(t, "shuntman: uid 1500 gid 1001 groups 1001\n2.338.0\n", ""),
 		},
 	}
-	user, _, err := PreflightVersion(context.Background(), d, "img", runnerMount)
+	user, _, err := Preflight(context.Background(), d, "img", runnerMount)
 	if err != nil || user != "runner:1001" {
 		t.Fatalf("user %q, %v; want runner:1001", user, err)
 	}
@@ -561,7 +561,7 @@ func TestPreflightRunsWithDefaultGroupWhenASupplementaryGroupIsRoot(t *testing.T
 			"runner:1001": frames(t, "shuntman: uid 1500 gid 1001 groups 1001\n2.338.0\n", ""),
 		},
 	}
-	user, _, err := PreflightVersion(context.Background(), d, "img", runnerMount)
+	user, _, err := Preflight(context.Background(), d, "img", runnerMount)
 	if err != nil || user != "runner:1001" {
 		t.Fatalf("user %q, %v; want runner:1001", user, err)
 	}
@@ -591,7 +591,7 @@ func TestPreflightRefusesRootOrNoUid(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := &fakeDocker{images: map[string]dockerimage.InspectResponse{"img": withUser(c.user)}, logs: c.logs}
-			user, err := Preflight(context.Background(), d, "img", runnerMount)
+			user, _, err := Preflight(context.Background(), d, "img", runnerMount)
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("user %q, error %v; want %q", user, err, c.want)
 			}
@@ -601,7 +601,7 @@ func TestPreflightRefusesRootOrNoUid(t *testing.T) {
 
 func TestPreflightStartFailure(t *testing.T) {
 	d := &fakeDocker{images: map[string]dockerimage.InspectResponse{"img": withUser("")}, startErr: errors.New("exec format error")}
-	if _, err := Preflight(context.Background(), d, "img", runnerMount); err == nil || !strings.Contains(err.Error(), "exec format error") {
+	if _, _, err := Preflight(context.Background(), d, "img", runnerMount); err == nil || !strings.Contains(err.Error(), "exec format error") {
 		t.Fatalf("got %v", err)
 	}
 	if len(d.removed) != 1 {

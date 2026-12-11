@@ -13,10 +13,6 @@ import (
 // variable so tests can shorten it.
 var statusTimeout = 5 * time.Second
 
-// ErrTooOld is a status whose mem object has no admits_mib: a coreslot older
-// than the pool needs. It latches every gate.
-var ErrTooOld = errors.New("coreslot is too old: its status has no mem.admits_mib")
-
 // ticket is one entry of coreslot's queue: State is waiting, stalled or dead.
 type ticket struct{ ID, Label, State string }
 
@@ -41,17 +37,14 @@ func readStatus(ctx context.Context, coreslot string) (status, error) {
 }
 
 // AdmitsMiB is the need a new request would be admitted with now:
-// mem.admits_mib. A mem object without it is ErrTooOld; a null mem, like a
-// failed read, is any other error.
+// mem.admits_mib.
 func AdmitsMiB(ctx context.Context, coreslot string) (int64, error) {
 	st, err := readStatus(ctx, coreslot)
 	switch {
 	case err != nil:
 		return 0, err
-	case st.Mem == nil:
-		return 0, errors.New("coreslot's status has no mem")
-	case st.Mem.AdmitsMiB == nil:
-		return 0, ErrTooOld
+	case st.Mem == nil || st.Mem.AdmitsMiB == nil:
+		return 0, errors.New("coreslot's status has no mem.admits_mib")
 	}
 	return *st.Mem.AdmitsMiB, nil
 }

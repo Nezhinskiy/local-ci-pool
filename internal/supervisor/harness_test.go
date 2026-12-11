@@ -885,6 +885,11 @@ type harness struct {
 	runnerV   []string // the runner versions Mount returns, in turn
 	mounts    int
 	mountErr  error
+	// clientOpts are the scale set clients' options: no retries, unless a
+	// test clears them for the pool's own.
+	clientOpts []scaleset.HTTPOption
+	// onMount, when set, runs at the start of each Mount, outside h.mu.
+	onMount   func()
 	detectErr error
 
 	sup    *Supervisor
@@ -910,11 +915,12 @@ func newHarness(t *testing.T, slots int, factor time.Duration, repos ...string) 
 		// Made before the Cleanup of stop, so it is removed after the pool
 		// stopped: cleanups run last first, and a base build that ends while
 		// the test does writes its key here.
-		stateDir:  t.TempDir(),
-		coreslot:  newFakeCoreslot(),
-		images:    map[string]string{},
-		checkErr:  map[string]error{},
-		runnerErr: map[string]error{},
+		stateDir:   t.TempDir(),
+		coreslot:   newFakeCoreslot(),
+		images:     map[string]string{},
+		checkErr:   map[string]error{},
+		runnerErr:  map[string]error{},
+		clientOpts: []scaleset.HTTPOption{scaleset.WithRetry(scaleset.RetryConfig{})},
 	}
 	for _, r := range repos {
 		h.gh.repos["example/"+r] = &fakeRepo{private: true, marker: marker()}
@@ -980,7 +986,7 @@ func (h *harness) deps() Deps {
 		Docker:  h.docker,
 		GitHub:  h.gh,
 		Token:   h.tok,
-		Clients: NewClientFactory(h.actions.URL, scaleset.WithRetry(scaleset.RetryConfig{})),
+		Clients: NewClientFactory(h.actions.URL, h.clientOpts...),
 		Clock:   h.clock,
 		Host:    h.host,
 		Log:     slog.New(slog.NewTextHandler(h.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
@@ -1001,6 +1007,12 @@ func (h *harness) deps() Deps {
 			return machine.Machine{Name: "examplemac", Owner: owner, Slots: h.slots, FP: fp}, arch, nil
 		},
 		Mount: func(context.Context, string) (runnermount.Mount, error) {
+			h.mu.Lock()
+			hook := h.onMount
+			h.mu.Unlock()
+			if hook != nil {
+				hook()
+			}
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			if h.mountErr != nil {

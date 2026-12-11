@@ -159,7 +159,7 @@ func TestRealMount(t *testing.T) {
 
 	// 4. Preflight: the bare Ubuntu has no CA bundle and must fail for that
 	// reason; the Playwright image must report the runner version.
-	_, err = image.Preflight(ctx, cli, bareUbuntu, m)
+	_, _, err = image.Preflight(ctx, cli, bareUbuntu, m)
 	t.Logf("bare Ubuntu preflight: %v", err)
 	if err == nil || !strings.Contains(err.Error(), "image has no CA bundle") {
 		t.Errorf("preflight of an image without a CA bundle: %v", err)
@@ -170,7 +170,7 @@ func TestRealMount(t *testing.T) {
 		if !haveImage(ctx, cli, playwright) {
 			t.Skipf("%s is not available locally", playwright)
 		}
-		user, version, err := image.PreflightVersion(ctx, cli, playwright, m)
+		user, version, err := image.Preflight(ctx, cli, playwright, m)
 		t.Logf("Playwright preflight: user %q, version %q, %v", user, version, err)
 		if err != nil || version != m.Version {
 			t.Errorf("preflight of the Playwright image = %q, %v; want %s", version, err, m.Version)

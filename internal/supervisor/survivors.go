@@ -23,8 +23,8 @@ import (
 // A survivor's job still counts in its scale set's assigned jobs, so the
 // listener's desired count includes it. Each project's scaler counts that
 // project's survivors against the count (survivorsOf), so it starts no idle
-// runner beside one. A survivor of an older pool names no project and counts
-// for none: its project's scaler may start one idle runner for its job, within
+// runner beside one. A survivor whose labels name no project counts for
+// none: its project's scaler may start one idle runner for its job, within
 // the slots left, which takes no job and is reaped when the count drops.
 
 // survivor is one runner of a previous run kept at start.
@@ -36,8 +36,7 @@ type survivor struct {
 // sweep removes the containers a previous run of this instance left that are
 // not running (created, exited or dead), and only those. A running one is kept
 // as a survivor, with the project its labels name. A running container
-// without a runner name is not one this pool started, and is removed as
-// before.
+// without a runner name is not one this pool started, and is removed.
 func (s *Supervisor) sweep(ctx context.Context) error {
 	list, err := s.listContainers(ctx)
 	if err != nil {
@@ -151,8 +150,7 @@ func (s *Supervisor) removeSurvivors(ctx context.Context, project string) {
 	}
 }
 
-// survivorsOf counts the survivors whose labels name project. A survivor of
-// an older pool names none, so it counts for no project.
+// survivorsOf counts the survivors whose labels name project.
 func (s *Supervisor) survivorsOf(project string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()

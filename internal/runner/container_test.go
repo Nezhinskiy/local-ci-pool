@@ -92,7 +92,7 @@ func TestStartRunnerContract(t *testing.T) {
 		t.Fatalf("the container is not confined: %+v", hc)
 	}
 	// Every runner of the instance joins its own bridge, where containers
-	// cannot reach each other (L1 of the security review).
+	// cannot reach each other.
 	if hc.NetworkMode != "shuntman-main" {
 		t.Fatalf("NetworkMode %q, want the instance's network", hc.NetworkMode)
 	}

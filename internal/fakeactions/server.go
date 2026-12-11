@@ -3,148 +3,48 @@
 //
 // This file is copied from github.com/actions/scaleset v0.5.0,
 // internal/testserver/server.go, Copyright GitHub, Inc., MIT License; see
-// third_party/NOTICE. Changes: the package name, this header, New renamed
-// newServer (New returns the scripted service of actions.go, which is the
-// pool's own), testify's assertions replaced by t.Fatal, and the lazy default
-// token guarded by a mutex, because the pool's clients register concurrently.
+// third_party/NOTICE. Changes: the package name, this header, the server
+// options, the GitHub App installation route and the default runner
+// registration token handler dropped, New and NewUnstarted replaced by
+// newServer, which takes the runner registration token handler and signs the
+// Actions token once, and testify's assertions replaced by t.Fatal.
 package fakeactions
 
 import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 )
 
-// newServer returns a new httptest.Server that handles the
-// authentication requests neeeded to create a new client. Any requests not
-// made to the /actions/runners/registration-token or
-// /actions/runner-registration endpoints will be handled by the provided
-// handler. The returned server is started and will be automatically closed
-// when the test ends.
-func newServer(t testing.TB, handler http.Handler, options ...actionsServerOption) *actionsServer {
-	s := NewUnstarted(t, handler, options...)
+// newServer returns a started httptest.Server, closed when the test ends, that
+// answers the requests a client makes to authenticate: registrationToken
+// answers /runners/registration-token, and /actions/runner-registration gets
+// the Actions service URL and a signed token. Every other request goes to
+// handler.
+func newServer(t testing.TB, handler http.Handler, registrationToken http.HandlerFunc) *httptest.Server {
+	token := actionsToken(t)
+	s := httptest.NewUnstartedServer(nil)
+	s.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/runners/registration-token"):
+			registrationToken(w, r)
+		case strings.HasSuffix(r.URL.Path, "/actions/runner-registration"):
+			w.WriteHeader(http.StatusCreated)
+			w.Write([]byte(`{"url":"` + s.URL + `/tenant/123/","token":"` + token + `"}`))
+		default:
+			handler.ServeHTTP(w, r)
+		}
+	})
 	s.Start()
+	t.Cleanup(s.Close)
 	return s
 }
 
-func NewUnstarted(t testing.TB, handler http.Handler, options ...actionsServerOption) *actionsServer {
-	s := httptest.NewUnstartedServer(handler)
-	server := &actionsServer{
-		Server: s,
-	}
-	t.Cleanup(func() {
-		server.Close()
-	})
-
-	server.setDefaults(t)
-
-	for _, option := range options {
-		option(server)
-	}
-
-	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// handle fetchAccessToken (GitHub App installation access token)
-		if strings.HasSuffix(r.URL.Path, "/access_tokens") && strings.Contains(r.URL.Path, "/app/installations/") {
-			server.installationAccessTokenHandler(w, r)
-			return
-		}
-
-		// handle getRunnerRegistrationToken
-		if strings.HasSuffix(r.URL.Path, "/runners/registration-token") {
-			server.runnerRegistrationTokenHandler(w, r)
-			return
-		}
-
-		// handle getActionsServiceAdminConnection
-		if strings.HasSuffix(r.URL.Path, "/actions/runner-registration") {
-			server.actionRegistrationTokenHandler(w, r)
-			return
-		}
-
-		handler.ServeHTTP(w, r)
-	})
-
-	server.Config.Handler = h
-
-	return server
-}
-
-type actionsServerOption func(*actionsServer)
-
-func WithActionsToken(token string) actionsServerOption {
-	return func(s *actionsServer) {
-		s.token = token
-	}
-}
-
-func WithRunnerRegistrationTokenHandler(h http.HandlerFunc) actionsServerOption {
-	return func(s *actionsServer) {
-		s.runnerRegistrationTokenHandler = h
-	}
-}
-
-func WithActionsRegistrationTokenHandler(h http.HandlerFunc) actionsServerOption {
-	return func(s *actionsServer) {
-		s.actionRegistrationTokenHandler = h
-	}
-}
-
-func WithInstallationAccessTokenHandler(h http.HandlerFunc) actionsServerOption {
-	return func(s *actionsServer) {
-		s.installationAccessTokenHandler = h
-	}
-}
-
-type actionsServer struct {
-	*httptest.Server
-
-	tokenMu                        sync.Mutex
-	token                          string
-	runnerRegistrationTokenHandler http.HandlerFunc
-	actionRegistrationTokenHandler http.HandlerFunc
-	installationAccessTokenHandler http.HandlerFunc
-}
-
-func (s *actionsServer) setDefaults(t testing.TB) {
-	if s.installationAccessTokenHandler == nil {
-		s.installationAccessTokenHandler = func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusCreated)
-			w.Write([]byte(`{"token":"ghs_installation_token","expires_at":"2099-01-01T00:00:00Z"}`))
-		}
-	}
-
-	if s.runnerRegistrationTokenHandler == nil {
-		s.runnerRegistrationTokenHandler = func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusCreated)
-			w.Write([]byte(`{"token":"token"}`))
-		}
-	}
-
-	if s.actionRegistrationTokenHandler == nil {
-		s.actionRegistrationTokenHandler = func(w http.ResponseWriter, r *http.Request) {
-			s.tokenMu.Lock()
-			if s.token == "" {
-				s.token = DefaultActionsToken(t)
-			}
-			token := s.token
-			s.tokenMu.Unlock()
-
-			w.WriteHeader(http.StatusCreated)
-			w.Write([]byte(`{"url":"` + s.URL + `/tenant/123/","token":"` + token + `"}`))
-		}
-	}
-}
-
-func (s *actionsServer) ConfigURLForOrg(org string) string {
-	return s.URL + "/" + org
-}
-
-func DefaultActionsToken(t testing.TB) string {
+func actionsToken(t testing.TB) string {
 	claims := &jwt.RegisteredClaims{
 		IssuedAt:  jwt.NewNumericDate(time.Now().Add(-10 * time.Minute)),
 		ExpiresAt: jwt.NewNumericDate(time.Now().Add(10 * time.Minute)),
