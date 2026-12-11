@@ -73,10 +73,12 @@ launchctl kickstart -k gui/$(id -u)/io.github.shuntman
 `SIGTERM` as shown there if a job is running.
 
 Run `./install.sh --dry-run` first to see what it would do. The installer refuses to run as root,
-checks `gh`, Docker and the slots, and picks the archive for this Mac (`arm64` on any Apple silicon
+checks `gh` and Docker, and picks the archive for this Mac (`arm64` on any Apple silicon
 Mac, even from a shell under Rosetta). It downloads the release and runs `gh attestation verify` on
 it, which requires that this repository's `release.yml` signed it for that very tag on a
-GitHub-hosted runner; if that fails, nothing is installed. It stages the new binary and the agent
+GitHub-hosted runner; if that fails, nothing is installed. The new binary's start-up check
+(`shuntman print-defaults`) names the machine and its slots, or stops the installer with its reason.
+It stages the new binary and the agent
 beside the old ones and checks the agent with `plutil -lint`, so everything that can fail does so
 while the running pool is untouched. It then stops a running pool itself, with `SIGTERM`, and waits
 until the process has exited: the pool finishes its running jobs first (up to 40 minutes, then at
@@ -209,7 +211,7 @@ without them), and your user in group `docker`, which is root on the host
 ([SECURITY.md](../SECURITY.md)). Rootless Docker is not supported.
 
 `./install.sh` runs as on a Mac, as your user, never as root. Before it downloads anything it checks
-systemd, `gh`, Docker and the slots. It prints the hosted label that matches the machine
+systemd, `gh` and Docker. It prints the hosted label that matches the machine
 (`ubuntu-24.04` on amd64, `ubuntu-24.04-arm` on arm64) and the commands it will run with `sudo`.
 It installs the `linux_<arch>` archive, verified as on a Mac, to
 `~/.local/share/shuntman/bin/shuntman`, writes `/etc/systemd/system/shuntman.service`

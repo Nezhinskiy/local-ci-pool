@@ -22,7 +22,7 @@ import (
 )
 
 // The installer is driven with stubs for every tool that would touch the real
-// machine: gh, docker, launchctl, curl, scutil and uname, and on Linux sudo,
+// machine: gh, docker, launchctl, curl and uname, and on Linux sudo,
 // systemctl and journalctl. HOME is a temporary directory, so nothing is
 // written under the real ~/Library, and no test reaches the real launchctl or
 // systemctl. On Linux the files the installer reads and writes outside HOME
@@ -77,7 +77,6 @@ echo "docker $*" >> "$STUB_LOG"
 [ "${STUB_DOCKER_EXIT:-0}" = 0 ] || exit "$STUB_DOCKER_EXIT"
 case "$1" in
 version) echo "${STUB_DOCKER_API:-1.51}" ;;
-*) echo "${STUB_DOCKER_INFO:-19327352832 10}" ;;
 esac
 `,
 	"launchctl": `#!/bin/sh
@@ -190,10 +189,6 @@ fi
 echo 0 > "$f"
 exit 7
 `,
-	"scutil": `#!/bin/sh
-echo "scutil $*" >> "$STUB_LOG"
-echo "${STUB_HOST:-Example-MacBook}"
-`,
 	"mv": `#!/bin/sh
 echo "mv $*" >> "$STUB_LOG"
 [ "${STUB_MV_FAIL:-0}" = 0 ] || exit 1
@@ -259,7 +254,6 @@ esac
 case "$1" in
 -s) echo "${STUB_OS:-Darwin}" ;;
 -m) echo "${STUB_ARCH:-arm64}" ;;
--n) echo "${STUB_NODENAME:-ci-box.lan}" ;;
 *) echo "${STUB_OS:-Darwin}" ;;
 esac
 `,
@@ -269,8 +263,15 @@ esac
 const stubPool = `#!/bin/sh
 echo "shuntman $*" >> "$STUB_LOG"
 case "$1" in
-version) echo "v0.1.0 abc1234" ;;
-print-defaults) echo "{\"stop_seconds\":2580,\"health_addr\":\"${STUB_HEALTH_ADDR:-127.0.0.1:8737}\"}" ;;
+version) echo "${STUB_POOL_VERSION:-v0.1.0 abc1234}" ;;
+print-defaults)
+	if [ -n "${STUB_DEFAULTS_ERR:-}" ]; then
+		echo "shuntman: $STUB_DEFAULTS_ERR" >&2
+		exit 1
+	fi
+	r=""
+	[ -z "${STUB_REASON:-}" ] || r=",\"reason\":\"$STUB_REASON\""
+	echo "{\"stop_seconds\":2580,\"health_addr\":\"${STUB_HEALTH_ADDR:-127.0.0.1:8737}\",\"slots\":${STUB_SLOTS:-4},\"machine\":\"${STUB_MACHINE:-examplemacbo}\"$r}" ;;
 forget)
 	p=gone
 	[ -e "$HOME/Library/LaunchAgents/` + label + `.plist" ] && p=present
@@ -588,13 +589,7 @@ func TestInstallRefusesBeforeDownloading(t *testing.T) {
 	}{
 		"gh logged out":      {map[string]string{"STUB_GH_AUTH_EXIT": "1"}, "gh auth login"},
 		"docker not running": {map[string]string{"STUB_DOCKER_EXIT": "1"}, "Docker is not answering"},
-		// 5 GiB: (5 - 2) / 4 = 0 slots.
-		"too little memory": {map[string]string{"STUB_DOCKER_INFO": "5368709120 10"}, "too little for one runner slot"},
-		// 18 GiB but 1 CPU: 0 slots.
-		"too few CPUs": {map[string]string{"STUB_DOCKER_INFO": "19327352832 1"}, "too little for one runner slot"},
-		"not macOS":    {map[string]string{"STUB_OS": "FreeBSD"}, "the pool runs on macOS and Linux"},
-		"bad host":     {map[string]string{"STUB_HOST": "---"}, "no letters or digits"},
-		"garbled info": {map[string]string{"STUB_DOCKER_INFO": "lots of memory"}, "unexpected output of docker info"},
+		"not macOS":          {map[string]string{"STUB_OS": "FreeBSD"}, "the pool runs on macOS and Linux"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)
@@ -607,6 +602,47 @@ func TestInstallRefusesBeforeDownloading(t *testing.T) {
 			}
 			if index(e.calls(), "gh release download ") >= 0 || exists(filepath.Join(e.home, "Library")) {
 				t.Errorf("the installer went on after refusing; calls %v", e.calls())
+			}
+		})
+	}
+}
+
+// The new pool's own start-up check sizes the machine: a refusal (its reason)
+// and a check that cannot run (exit 1, the cause on stderr) both stop the
+// installer with that message right after the check, before the running pool
+// is touched. Mutation: the check after stop_pool, or no reason check.
+func TestInstallStopsOnTheNewPoolsCheck(t *testing.T) {
+	for name, tc := range map[string]struct {
+		linux    bool
+		key, val string
+		want     string
+	}{
+		"refusal":        {false, "STUB_REASON", "Docker has 5 GiB of memory, which is too little for one runner slot", "Docker has 5 GiB of memory, which is too little for one runner slot"},
+		"failure":        {false, "STUB_DEFAULTS_ERR", "Docker is not answering", "the new pool cannot check this machine: Docker is not answering"},
+		"refusal, Linux": {true, "STUB_REASON", "Docker cannot apply the job limits", "Docker cannot apply the job limits"},
+		"failure, Linux": {true, "STUB_DEFAULTS_ERR", "Docker is not answering", "the new pool cannot check this machine: Docker is not answering"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			if tc.linux {
+				e = linuxEnv(t, false)
+			}
+			e.vars[tc.key] = tc.val
+			out, err := e.install()
+			if err == nil || !strings.Contains(out, tc.want) || strings.Contains(out, "slots; heartbeat variable") {
+				t.Fatalf("want a stop saying %q and no machine line, got %v\n%s", tc.want, err, out)
+			}
+			calls := e.calls()
+			if len(calls) == 0 || calls[len(calls)-1] != "shuntman print-defaults" {
+				t.Errorf("the installer went on after the check; calls %v", calls)
+			}
+			for _, c := range calls {
+				if strings.HasPrefix(c, "launchctl ") || strings.HasPrefix(c, "sudo ") {
+					t.Errorf("the running pool was touched: %q", c)
+				}
+			}
+			if exists(e.binPath()) {
+				t.Error("a binary was installed")
 			}
 		})
 	}
@@ -664,35 +700,6 @@ func TestInstallRefusesAnUnreadableEngineVersion(t *testing.T) {
 				t.Errorf("the installer went on after refusing; calls %v", e.calls())
 			}
 		})
-	}
-}
-
-// The installer prints the same slot count the pool computes (memory rounded
-// to the nearest GiB, then the CPU and the cap).
-func TestInstallSlotsMatchThePool(t *testing.T) {
-	const gib = 1 << 30
-	for _, tc := range []struct {
-		mem   int64
-		cpus  int
-		slots int
-	}{
-		{10 * gib, 10, 2},
-		{8319504384, 10, 1},  // 7.75 GiB reads as 8 GiB
-		{10413000000, 10, 2}, // a 10 GB slider reads 9.7 GiB: rounded to 10, not floored to 9
-		{18 * gib, 10, 4},
-		{18 * gib, 6, 3},
-		{100 * gib, 64, 8},
-		{6 * gib, 2, 1},
-	} {
-		e := newEnv(t)
-		e.vars["STUB_DOCKER_INFO"] = fmt.Sprintf("%d %d", tc.mem, tc.cpus)
-		out, err := e.install("--dry-run")
-		if err != nil {
-			t.Fatalf("%+v: %v\n%s", tc, err, out)
-		}
-		if want := fmt.Sprintf("(%d slots;", tc.slots); !strings.Contains(out, want) {
-			t.Errorf("mem %d, cpus %d: output lacks %q:\n%s", tc.mem, tc.cpus, want, out)
-		}
 	}
 }
 
@@ -1878,8 +1885,8 @@ func TestStopKeepsWaitingThroughAFailedPrint(t *testing.T) {
 	}
 }
 
-// linuxEnv is newEnv on a Linux host: uname says Linux and x86_64, Docker has
-// 31 GiB and 12 CPUs, and the test root holds the kernel release, systemd's
+// linuxEnv is newEnv on a Linux host: uname says Linux and x86_64, and the
+// test root holds the kernel release, systemd's
 // run directory and the unit directory. wsl picks the release WSL2 reports.
 func linuxEnv(t *testing.T, wsl bool) *env {
 	t.Helper()
@@ -1897,7 +1904,6 @@ func linuxEnv(t *testing.T, wsl bool) *env {
 	}
 	e.vars["STUB_OS"] = "Linux"
 	e.vars["STUB_ARCH"] = "x86_64"
-	e.vars["STUB_DOCKER_INFO"] = fmt.Sprintf("%d 12", int64(31)<<30)
 	e.vars["SHUNTMAN_INSTALL_ROOT"] = e.root
 	tmpl, err := os.ReadFile(filepath.Join("systemd", unitTemplate))
 	if err != nil {
@@ -1943,9 +1949,6 @@ func TestLinuxInstallRefusesBeforeDownloading(t *testing.T) {
 		"no systemd, WSL":      {true, noSystemd, "add [boot] systemd=true to /etc/wsl.conf, run wsl --shutdown in Windows"},
 		"token in a keyring":   {false, func(e *env) { write(t, filepath.Join(e.home, ".token-unreadable"), "", 0o644) }, "log in again with gh auth login --insecure-storage"},
 		"docker not answering": {false, func(e *env) { e.vars["STUB_DOCKER_EXIT"] = "1" }, "is your user in the docker group?"},
-		"11 GiB":               {false, func(e *env) { e.vars["STUB_DOCKER_INFO"] = fmt.Sprintf("%d 12", int64(11)<<30) }, "on Linux one slot needs 12 GB of memory and 2 CPUs, since 8 GB stays with the host"},
-		"5 GiB, WSL":           {true, func(e *env) { e.vars["STUB_DOCKER_INFO"] = fmt.Sprintf("%d 4", int64(5)<<30) }, "raise memory= and processors= in .wslconfig"},
-		"bad host name":        {false, func(e *env) { e.vars["STUB_NODENAME"] = "---" }, "hostnamectl set-hostname"},
 		"another user's pool": {false, func(e *env) { write(t, e.unitPath(), "[Service]\nUser=other\n", 0o644) },
 			"runs the pool as other: one pool runs per host"},
 	} {
@@ -1991,34 +1994,24 @@ func TestLinuxInstallNamesGhPackages(t *testing.T) {
 	}
 }
 
-// The Linux plan: the machine name from the host name's first label, the
-// slots by host (bare Linux keeps 8 GiB for the host, WSL2 2 GiB like a Mac's
-// VM), the archive and the hosted label by architecture, and gh's token read
-// as the service would read it. Mutation: give WSL the 8 GiB reserve and its
-// 31 GiB row reads 5 slots.
+// The Linux plan: the archive and the hosted label by architecture, and gh's
+// token read as the service would read it.
 func TestLinuxInstallPlan(t *testing.T) {
 	for _, tc := range []struct {
 		wsl                  bool
 		uname                string
-		gib, cpus, slots     int64
 		pattern, hostedLabel string
 	}{
-		{false, "x86_64", 31, 12, 5, "*linux_amd64*", "ubuntu-24.04"},
-		{false, "aarch64", 16, 8, 2, "*linux_arm64*", "ubuntu-24.04-arm"},
-		{false, "x86_64", 12, 8, 1, "*linux_amd64*", "ubuntu-24.04"},
-		{true, "x86_64", 31, 12, 6, "*linux_amd64*", "ubuntu-24.04"},
-		{true, "x86_64", 7, 4, 1, "*linux_amd64*", "ubuntu-24.04"},
+		{false, "x86_64", "*linux_amd64*", "ubuntu-24.04"},
+		{false, "aarch64", "*linux_arm64*", "ubuntu-24.04-arm"},
+		{true, "x86_64", "*linux_amd64*", "ubuntu-24.04"},
 	} {
-		t.Run(fmt.Sprintf("wsl=%v %s %dGiB", tc.wsl, tc.uname, tc.gib), func(t *testing.T) {
+		t.Run(fmt.Sprintf("wsl=%v %s", tc.wsl, tc.uname), func(t *testing.T) {
 			e := linuxEnv(t, tc.wsl)
 			e.vars["STUB_ARCH"] = tc.uname
-			e.vars["STUB_DOCKER_INFO"] = fmt.Sprintf("%d %d", tc.gib<<30, tc.cpus)
 			out, err := e.install("--dry-run")
 			if err != nil {
 				t.Fatalf("%v\n%s", err, out)
-			}
-			if want := fmt.Sprintf("machine: cibox (%d slots;", tc.slots); !strings.Contains(out, want) {
-				t.Errorf("output lacks %q:\n%s", want, out)
 			}
 			if want := "the hosted label that matches them is " + tc.hostedLabel + "\n"; !strings.Contains(out, want) {
 				t.Errorf("output lacks %q:\n%s", want, out)

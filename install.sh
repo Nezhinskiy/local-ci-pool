@@ -58,8 +58,6 @@ die() {
 
 # The OS's paths and words; the macOS values are the ones set above.
 WSL=0
-RESERVE_GIB=2
-SLOT_NEED="(6 GB and 2 CPUs); raise the Docker VM's memory limit"
 GH_INSTALL="run: brew install gh"
 DOCKER_DOWN="Docker is not answering; start Docker"
 ROOT_REFUSAL="do not run this as root: the pool is a per-user launchd agent (gui/<uid>) and uses your gh login"
@@ -72,8 +70,6 @@ case "$OS" in
     SERVICE="shuntman"
     UNIT="$ROOT/etc/systemd/system/$SERVICE.service"
     ME="$(id -un)"
-    RESERVE_GIB=8
-    SLOT_NEED="(on Linux one slot needs 12 GB of memory and 2 CPUs, since 8 GB stays with the host)"
     GH_INSTALL="install gh 2.68 or newer (cli.github.com/packages)"
     DOCKER_DOWN="Docker is not answering; start Docker; is your user in the docker group? (log out and in after usermod -aG docker)"
     ROOT_REFUSAL="run install.sh as the user the pool runs as, not with sudo: the unit runs the pool as that user, with that user's gh login and Docker access"
@@ -171,48 +167,9 @@ parse_args() {
   fi
 }
 
-# machine_name prints the name the pool derives from LocalHostName: lower case,
-# letters and digits only, at most 12 characters.
-# On Linux the name comes from the kernel's host name (uname -n, what the pool's
-# os.Hostname reads), its first DNS label only.
-machine_name() {
-  local host name
-  if [ "$OS" = Linux ]; then
-    host="$(uname -n)"
-    name="$(printf '%s' "${host%%.*}" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9' | cut -c1-12)"
-    [ -n "$name" ] || die "the host name '$host' has no letters or digits; set a host name with letters or digits (hostnamectl set-hostname, or [network] hostname in /etc/wsl.conf)"
-    printf '%s' "$name"
-    return
-  fi
-  host="$(scutil --get LocalHostName 2>/dev/null)" || die "cannot read LocalHostName (scutil --get LocalHostName)"
-  name="$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9' | cut -c1-12)"
-  [ -n "$name" ] || die "LocalHostName '$host' has no letters or digits; set one in System Settings > General > Sharing"
-  printf '%s' "$name"
-}
-
-# slots_for MEM_BYTES CPUS prints the pool's slot count: memory rounded to the
-# nearest GiB (Docker Desktop's VM reports a little under its slider), then
-# min((GiB - RESERVE_GIB) / 4, CPUs / 2, 8). RESERVE_GIB is 2 for a VM Docker
-# runs in (macOS, WSL2) and 8 for the host itself on bare Linux. The pool
-# computes the same number; this copy only lets the installer say why it refuses.
-slots_for() {
-  local mem="$1" cpus="$2" gib rounded by_mem by_cpu slots
-  gib=$((1 << 30))
-  rounded=$(((mem + gib / 2) / gib))
-  by_mem=0
-  if [ "$rounded" -ge "$RESERVE_GIB" ]; then
-    by_mem=$(((rounded - RESERVE_GIB) / 4))
-  fi
-  by_cpu=$((cpus / 2))
-  slots="$by_mem"
-  if [ "$by_cpu" -lt "$slots" ]; then slots="$by_cpu"; fi
-  if [ "$slots" -gt 8 ]; then slots=8; fi
-  printf '%s' "$slots"
-}
-
 # check_linux_host comes before every other check: a WSL distro without systemd
-# hears that first. It also reads whether this is WSL2, which sizes the slots
-# like a Mac's VM, and refuses to replace another user's pool unasked.
+# hears that first. It also reads whether this is WSL2, and refuses to replace
+# another user's pool unasked.
 check_linux_host() {
   local release
   release="$(cat "$ROOT/proc/sys/kernel/osrelease")" || die "cannot read /proc/sys/kernel/osrelease"
@@ -224,10 +181,6 @@ check_linux_host() {
       die "systemd is not running: add [boot] systemd=true to /etc/wsl.conf, run wsl --shutdown in Windows, and open the distro again"
     fi
     die "systemd is not running; the pool runs under systemd"
-  fi
-  if [ "$WSL" = 1 ]; then
-    RESERVE_GIB=2
-    SLOT_NEED="(6 GB and 2 CPUs in the WSL VM); raise memory= and processors= in .wslconfig"
   fi
   check_unit_owner
 }
@@ -280,12 +233,6 @@ check_prerequisites() {
   fi
   command -v docker > /dev/null 2>&1 || die "docker is not installed; install Docker (Engine 28 or newer)"
 
-  local info mem cpus
-  info="$(docker info --format '{{.MemTotal}} {{.NCPU}}' 2> /dev/null)" || die "$DOCKER_DOWN"
-  read -r mem cpus <<< "$info"
-  if ! [[ "$mem" =~ ^[0-9]+$ && "$cpus" =~ ^[0-9]+$ ]]; then
-    die "unexpected output of docker info: '$info'"
-  fi
   # The runner is mounted as an image, which needs Engine API 1.48 (Docker 28).
   local api api_major api_minor
   api="$(docker version --format '{{.Server.APIVersion}}' 2> /dev/null)" || die "$DOCKER_DOWN"
@@ -297,13 +244,6 @@ check_prerequisites() {
   if [ "$api_major" -lt 1 ] || { [ "$api_major" -eq 1 ] && [ "$api_minor" -lt 48 ]; }; then
     die "Docker Engine API $api is older than 1.48 (Docker 28), which the runner's image mount needs; update Docker"
   fi
-  SLOTS="$(slots_for "$mem" "$cpus")"
-  MACHINE="$(machine_name)"
-  if [ "$SLOTS" -lt 1 ]; then
-    die "Docker has $((mem / (1 << 30))) GiB of memory and $cpus CPUs, which is too little for one runner slot $SLOT_NEED"
-  fi
-  say "machine: $MACHINE ($SLOTS slots; heartbeat variable SHUNTMAN_HB_$(printf '%s' "$MACHINE" | tr '[:lower:]' '[:upper:]'))"
-
   if [ "$OS" = Linux ]; then
     case "$(uname -m)" in
       x86_64) ARCH=amd64 HOSTED=ubuntu-24.04 ;;
@@ -574,13 +514,27 @@ bootstrap_agent() {
   done
 }
 
-# health_addr prints the address the pool serves /healthz on, as the given
-# pool binary reports it.
-health_addr() {
-  local addr
-  addr="$("$1" print-defaults 2> /dev/null | sed -n 's/.*"health_addr":"\([^"]*\)".*/\1/p')"
-  [ -n "$addr" ] || die "cannot read the health address from '$1 print-defaults'"
-  printf '%s' "$addr"
+# read_defaults runs the given pool binary's start-up check (print-defaults)
+# and sets HEALTH_ADDR, the address it serves /healthz on, and the machine's
+# name and slots as the pool finds them. A check that cannot run (Docker not
+# answering, say) and a refusal both stop the installer here, before the
+# running pool is touched.
+read_defaults() {
+  local out err reason slots machine
+  if ! out="$("$1" print-defaults 2> "$TMP/defaults.err")"; then
+    err="$(cat "$TMP/defaults.err")"
+    die "the new pool cannot check this machine: ${err#shuntman: }"
+  fi
+  reason="$(printf '%s' "$out" | sed -nE 's/.*"reason":"(([^"\\]|\\.)*)".*/\1/p' |
+    sed -e 's/\\u003c/</g' -e 's/\\u003e/>/g' -e 's/\\u0026/\&/g' -e 's/\\"/"/g' -e 's/\\\\/\\/g')"
+  [ -z "$reason" ] || die "$reason"
+  HEALTH_ADDR="$(printf '%s' "$out" | sed -nE 's/.*"health_addr":"([^"]*)".*/\1/p')"
+  slots="$(printf '%s' "$out" | sed -nE 's/.*"slots":([0-9]+).*/\1/p')"
+  machine="$(printf '%s' "$out" | sed -nE 's/.*"machine":"([a-z0-9]+)".*/\1/p')"
+  if [ -z "$HEALTH_ADDR" ] || [ -z "$slots" ] || [ -z "$machine" ]; then
+    die "unexpected output of '$1 print-defaults': $out"
+  fi
+  say "machine: $machine ($slots slots; heartbeat variable SHUNTMAN_HB_$(printf '%s' "$machine" | tr '[:lower:]' '[:upper:]'))"
 }
 
 # log_size prints the size of the pool's log, so that what the new pool
@@ -665,8 +619,8 @@ wait_new_pool() {
 install_pool() {
   check_prerequisites
   fetch
-  local addr
-  addr="$(health_addr "$TMP/x/shuntman")"
+  read_defaults "$TMP/x/shuntman"
+  local addr="$HEALTH_ADDR"
   # Everything that can fail without touching the running pool comes first:
   # the new binary and the checked plist are staged beside the old files. After
   # the unload only two renames and the load remain.

@@ -251,22 +251,22 @@ git checkout "$(gh release view --json tagName --jq .tagName)"
 ./install.sh
 ```
 
-You should see, among its lines, your machine and slots, the verified release, and the pool
-answering (the version is the latest release; the machine name is your `LocalHostName`, lower-cased
-and cut to its letters and digits, at most 12):
+You should see, among its lines, the verified release, your machine and its slots as the new pool
+finds them, and the pool answering (the version is the latest release; the machine name is your
+`LocalHostName`, lower-cased and cut to its letters and digits, at most 12):
 
 ```
-machine: examplemacbo (3 slots; heartbeat variable SHUNTMAN_HB_EXAMPLEMACBO)
 downloading v1.0.0 for darwin_arm64
 verifying the build provenance of …
 release: v1.0.0 7c4a8d0
+machine: examplemacbo (3 slots; heartbeat variable SHUNTMAN_HB_EXAMPLEMACBO)
 …
 the pool v1.0.0 answers on http://127.0.0.1:8737/healthz
 ```
 
 If it fails, it says why, and the checks run before it replaces anything: `gh is not logged in`,
-`Docker Engine API … is older than 1.48`, too little Docker memory for one slot, or `the attestation
-… did not verify; nothing was installed`. See [Install](docs/runbook.md#install). A pool that is not
+`Docker Engine API … is older than 1.48`, `the attestation … did not verify; nothing was
+installed`, or the new pool's own start-up check, such as too little Docker memory for one slot. See [Install](docs/runbook.md#install). A pool that is not
 ready within a minute is only reported: the first start downloads the runner and builds its image.
 The installed binary is not on your `PATH`, and the pool does not run in your shell; it logs to
 `~/Library/Logs/shuntman/shuntman.log`.
