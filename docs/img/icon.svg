@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="16 23.5 88 88" width="32" height="32" role="img" aria-label="shuntman">
+<title>shuntman</title>
+<style>.i{fill:#172420}@media (prefers-color-scheme:dark){.i{fill:#F0EDE3}}</style>
+<path d="M30 61V52L22 41C20 37 23 34 28 32C37 28 48 26 60 26C72 26 83 28 92 32C97 34 100 37 98 41L90 52V61C90 68 76 70 60 70C44 70 30 68 30 61Z" class="i"/>
+<path d="M30 52H90V60H30Z" fill="#E9B04D"/>
+<circle cx="50" cy="80" r="3.6" class="i"/>
+<circle cx="70" cy="80" r="3.6" class="i"/>
+<path d="M60 84C56 80 44 80 41 86C39.5 91 47 93 52 91C55.5 89.5 58 87.5 60 86C62 87.5 64.5 89.5 68 91C73 93 80.5 91 79 86C76 80 64 80 60 84Z" transform="translate(0 8)" class="i"/>
+</svg>

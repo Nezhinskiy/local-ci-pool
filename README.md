@@ -1,18 +1,37 @@
-# shuntman
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/img/logo-dark.svg">
+    <img src="docs/img/logo-light.svg" alt="shuntman" width="400">
+  </picture>
+</h1>
 
-[![ci](https://github.com/shuntman/shuntman/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/shuntman/shuntman/actions/workflows/ci.yml?query=branch%3Amain)
-[![Latest release](https://img.shields.io/github/v/release/shuntman/shuntman)](https://github.com/shuntman/shuntman/releases/latest)
+<p align="center">
+  <b>Self-hosted GitHub Actions runners for private repos, on the Macs and Linux machines you already own (Windows too, through WSL2).</b><br>
+  When no machine for the job is awake, GitHub-hosted runners take it. No token in the repo, no SaaS in the middle, a throwaway container per job.<br>
+  <sub>Local-first CI, after push: your real CI, not a pre-push check.</sub>
+</p>
+
+<p align="center">
+  <a href="https://github.com/shuntman/shuntman/actions/workflows/ci.yml?query=branch%3Amain"><img alt="ci" src="https://github.com/shuntman/shuntman/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/shuntman/shuntman/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/shuntman/shuntman?labelColor=172420&color=E9B04D"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-E9B04D?labelColor=172420"></a>
+</p>
+
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#requirements">Requirements</a> ·
+  <a href="#what-does-not-work">What does not work</a> ·
+  <a href="SECURITY.md">Security</a>
+</p>
 
 A pool of ephemeral GitHub Actions runners on the Macs you already own, and on Linux machines and
 Windows PCs (through WSL2), for private repositories on a personal account. A machine runs each job
 in a throwaway Docker container while it is awake; when none is, GitHub-hosted runners take the
 job, with no token stored in the repository.
 
-Status: pre-1.0 (v0.9.x), one maintainer. Jobs have run on Apple silicon with Docker Desktop on macOS 27 and
-on Ubuntu 24.04 under WSL2 on an x86_64 Windows PC, with Docker Engine in the distro and with Docker
-Desktop's WSL backend; on `ubuntu-24.04` with Docker Engine, CI proves
-the installer and the service, without a real job; other combinations are untested
-([Requirements](#requirements)).
+![A push fans out 13 jobs across the slots of a Mac, a Linux PC and a Windows PC through WSL2; at night the fallback setting sends jobs to GitHub-hosted runners, makes them wait, or skips them](docs/img/demo.gif)
+
+Status: 1.x, one maintainer. Jobs have run on Apple silicon with Docker Desktop on macOS 27; on bare Ubuntu 24.04, x86_64 and arm64, with Docker Engine; and on Ubuntu 24.04 under WSL2 on an x86_64 Windows PC, with Docker Engine in the distro and with Docker Desktop's WSL backend. Other combinations are untested ([Requirements](#requirements)).
 
 ![Each Mac writes a heartbeat into a repository variable; a hosted route job reads it and sends the jobs to the Mac's label, or to a hosted label when no heartbeat is fresh](docs/img/routing.svg)
 
@@ -56,7 +75,7 @@ git checkout "$(gh release view --json tagName --jq .tagName)" && ./install.sh
 | What | Needs | Check |
 |---|---|---|
 | Mac | macOS, awake and logged in (the pool is a per-user launchd agent). Tested on macOS 27 only (the runbook measured 27.0.1); no older release has been tried. Apple silicon is verified; an Intel build (`darwin_amd64`) is released but untested | `sw_vers -productVersion` |
-| Linux | 64-bit, systemd as PID 1, and `sudo` for the installer (the pool runs as a systemd system unit with `User=` set to you). The installer and the service's lifecycle are proven in CI on GitHub's `ubuntu-24.04` image with Docker Engine - Community 28.0.4; no real job has run on bare Linux. Other distributions are untested; SELinux-enforcing ones may need [a label on the binary](docs/runbook.md#linux-and-wsl2) | `systemctl --version` |
+| Linux | 64-bit, systemd as PID 1, and `sudo` for the installer (the pool runs as a systemd system unit with `User=` set to you). Verified on Ubuntu 24.04 (kernel 7.0, cgroup v2) on both x86_64 and arm64 with Docker Engine 29.10.2: the installer set up the service, which published its heartbeat and ran a real job in each architecture, in a container with the slot's memory, pids and CPU limits, and the uninstaller removed it. CI also runs the installer and the service's lifecycle on GitHub's `ubuntu-24.04` image with Docker Engine - Community 28.0.4. Other distributions are untested; SELinux-enforcing ones may need [a label on the binary](docs/runbook.md#linux-and-wsl2) | `systemctl --version` |
 | Windows | WSL2, an Ubuntu distro with `systemd=true` and either Docker Engine installed in it or Docker Desktop's WSL integration turned on for it. A real job ran on Ubuntu 24.04 under WSL2 (the PC's `wsl --version`: 3.0.5) with Docker Engine 29.10.1, and with Docker Desktop 4.102.0 (Engine 29.10.1, WSL2 kernel 6.18.58.1) and no Docker Engine in the distro | `wsl --version` |
 | Docker | Engine 28 or newer, which is Engine API 1.48 (the runner is mounted as an image). On a Mac, Docker Desktop is the verified one; OrbStack and Colima are untested. On Linux and WSL2, rootful Docker Engine with the memory, pids and CPU-quota cgroup controllers, or on WSL2 Docker Desktop's WSL integration in its place; rootless Docker is not supported. One [slot](#slots) needs 6 GB of memory and 2 CPUs in Docker's VM (WSL2: in the WSL VM), or 12 GB and 2 CPUs on a bare Linux host | `docker version --format '{{.Server.Version}} (API {{.Server.APIVersion}})'` |
 | `gh` | 2.68 or newer (the installer verifies the release with `gh attestation verify --source-ref`, which 2.68 introduced), logged in as the account that owns the repositories. The pool's own calls need the `repo` scope; `workflow` lets the same login push the workflow of the Quick Start over HTTPS; `read:org` is part of every `gh` login | `gh auth status` |
@@ -507,9 +526,10 @@ The latest release is the one `install.sh` installs, and `shuntman version` prin
 [releases page](https://github.com/shuntman/shuntman/releases) lists them, each with notes on
 what changed. A release has `darwin_arm64`, `darwin_amd64`, `linux_amd64` and `linux_arm64`
 archives, their checksums and build provenance. Jobs have run on `darwin_arm64` with Docker Desktop
-on macOS 27 and on `linux_amd64` under WSL2, with Docker Engine and with Docker Desktop's WSL
-backend; CI runs `linux_amd64` as a service on `ubuntu-24.04`; `darwin_amd64` and `linux_arm64` are
-untested ([Requirements](#requirements)).
+on macOS 27, on `linux_amd64` and `linux_arm64` on bare Ubuntu 24.04 with Docker Engine, and on
+`linux_amd64` under WSL2, with Docker Engine and with Docker Desktop's WSL backend; CI runs
+`linux_amd64` as a service on `ubuntu-24.04`; `darwin_amd64` is untested
+([Requirements](#requirements)).
 
 Supported upstream: `actions/scaleset v0.5.0`, pinned exactly.
 

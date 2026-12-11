@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 20 630 100" width="400" height="63" role="img" aria-label="shuntman">
+<title>shuntman</title>
+<g transform="translate(-14 4) scale(.84)">
+<path d="M30 61V52L22 41C20 37 23 34 28 32C37 28 48 26 60 26C72 26 83 28 92 32C97 34 100 37 98 41L90 52V61C90 68 76 70 60 70C44 70 30 68 30 61Z" fill="#172420"/>
+<path d="M30 52H90V60H30Z" fill="#E9B04D"/>
+<circle cx="50" cy="80" r="3.6" fill="#172420"/>
+<circle cx="70" cy="80" r="3.6" fill="#172420"/>
+<path d="M60 84C56 80 44 80 41 86C39.5 91 47 93 52 91C55.5 89.5 58 87.5 60 86C62 87.5 64.5 89.5 68 91C73 93 80.5 91 79 86C76 80 64 80 60 84Z" transform="translate(0 8)" fill="#172420"/>
+</g>
+<path d="M88 93.6H165.6" stroke="#172420" stroke-width="11.6"/>
+<path d="M88 93.6C116 93.6 116 110.2 144 110.2H622" fill="none" stroke="#E9B04D" stroke-width="11.55"/>
+<path d="M88 93.6L104 55.6" stroke="#172420" stroke-width="5.5" stroke-linecap="round"/>
+<circle cx="105.9" cy="51" r="9.5" fill="#E9B04D"/>
+<circle cx="88" cy="93.6" r="7.8" fill="#172420"/>
+<circle cx="88" cy="93.6" r="2.6" fill="#FFFFFF"/>
+<g transform="translate(140 51.6) scale(2.1)">
+<g fill="none" stroke="#172420" stroke-width="5.5" stroke-linecap="butt" stroke-linejoin="round">
+<g transform="translate(4.5 0)">
+<path d="M14.2 3A7.5 5 0 0 0 7.5 0A7.5 5 0 0 0 7.5 10A7.5 5 0 0 1 7.5 20"/>
+</g>
+<g transform="translate(30.5 0)">
+<path d="M0 -12V20"/>
+<path d="M0 8A8 8 0 0 1 16 8V20"/>
+</g>
+<g transform="translate(59.5 0)">
+<path d="M0 0V12A8 8 0 0 0 16 12"/>
+<path d="M16 0V20"/>
+</g>
+<g transform="translate(88.5 0)">
+<path d="M0 0V20"/>
+<path d="M0 8A8 8 0 0 1 16 8V20"/>
+</g>
+<g transform="translate(114.5 0)">
+<path d="M6 -7V14A6 6 0 0 0 12 20H14"/>
+<path d="M0 0H13"/>
+</g>
+<g transform="translate(138.5 0)">
+<path d="M0 0V20"/>
+<path d="M0 7.5A7 7.5 0 0 1 14 7.5V20"/>
+<path d="M14 7.5A7 7.5 0 0 1 28 7.5V20"/>
+</g>
+<g transform="translate(178 0)">
+<path d="M16 10A8 10 0 1 1 0 10A8 10 0 1 1 16 10"/>
+<path d="M16 0V20"/>
+</g>
+<g transform="translate(207 0)">
+<path d="M0 0V20"/>
+<path d="M0 8A8 8 0 0 1 16 8V20"/>
+</g>
+</g>
+</g>
+</svg>

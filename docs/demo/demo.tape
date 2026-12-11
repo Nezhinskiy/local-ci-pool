@@ -1,4 +1,5 @@
-# The recording behind the README demo. Regenerate it with docs/demo/render.sh.
+# A terminal recording of `shuntman status` and `route.sh`; the README's demo is docs/img/demo.gif,
+# not this. Regenerate it with docs/demo/render.sh.
 #
 # Nothing here is faked or typed in by hand afterwards: every line on screen is printed by the real
 # programs of this checkout, run against fixtures in a scratch directory with a scratch HOME:
