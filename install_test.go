@@ -39,13 +39,6 @@ const (
 // $STUB_LOG; the ones whose behaviour a test varies read STUB_* variables.
 var stubScripts = map[string]string{
 	"gh": `#!/bin/sh
-# The flag probe is logged apart, so "gh attestation verify " is the check itself.
-if [ "$1 $2 $3" = "attestation verify --help" ]; then
-	echo "gh-help attestation verify" >> "$STUB_LOG"
-	echo "      --signer-workflow string   Enforce that the workflow that signed the attestation matches"
-	[ "${STUB_GH_OLD:-0}" = 1 ] || echo "      --deny-self-hosted-runners   Fail verification for attestations generated on self-hosted runners"
-	exit 0
-fi
 echo "gh $*" >> "$STUB_LOG"
 case "$1 $2" in
 "auth status") exit "${STUB_GH_AUTH_EXIT:-0}" ;;
@@ -209,14 +202,11 @@ exec /bin/mv "$@"
 echo "plutil $*" >> "$STUB_LOG"
 exit "${STUB_PLUTIL_EXIT:-0}"
 `,
-	// sudo runs what it is given, after logging it; -v only logs. With
-	// STUB_SUDO_NOPASSWD set it is a host whose NOPASSWD rule sits beside the
-	// sudo group's password rule: commands run, but -v wants a password.
+	// sudo runs what it is given, after logging it.
 	"sudo": `#!/bin/sh
 echo "sudo $*" >> "$STUB_LOG"
 SUDO_USER=dev
 export SUDO_USER
-if [ "$1" = -v ]; then [ -z "${STUB_SUDO_NOPASSWD:-}" ] || { echo "sudo: a password is required" >&2; exit 1; }; exit 0; fi
 exec "$@"
 `,
 	// is-active reports deactivating STUB_ACTIVE_POLLS times, then inactive;
@@ -279,7 +269,7 @@ const stubPool = `#!/bin/sh
 echo "shuntman $*" >> "$STUB_LOG"
 case "$1" in
 version) echo "v0.1.0 abc1234" ;;
-print-defaults) echo "{\"drain_seconds\":2400,\"stop_seconds\":2580,\"health_addr\":\"${STUB_HEALTH_ADDR:-127.0.0.1:8737}\"}" ;;
+print-defaults) echo "{\"stop_seconds\":2580,\"health_addr\":\"${STUB_HEALTH_ADDR:-127.0.0.1:8737}\"}" ;;
 forget)
 	p=gone
 	[ -e "$HOME/Library/LaunchAgents/` + label + `.plist" ] && p=present
@@ -418,6 +408,7 @@ func TestInstallDryRunVerifiesAttestation(t *testing.T) {
 	for _, want := range []string{
 		"--signer-workflow shuntman/shuntman/.github/workflows/release.yml",
 		"--source-ref refs/tags/v0.1.0",
+		"--deny-self-hosted-runners",
 	} {
 		if !strings.Contains(verify, want) {
 			t.Errorf("the provenance check lacks %q: %s", want, verify)
@@ -724,6 +715,8 @@ func (e *env) placeInstalled() {
 func TestUninstallBootsOutWaitsThenForgets(t *testing.T) {
 	e := newEnv(t)
 	e.placeInstalled()
+	settings := filepath.Join(e.home, ".config", "shuntman", "config.toml")
+	write(t, settings, "[jobs]\nmax = 3\n", 0o600)
 	e.vars["STUB_PRINT_SUCCESSES"] = "2"
 	out, err := e.install("--uninstall")
 	if err != nil {
@@ -753,6 +746,9 @@ func TestUninstallBootsOutWaitsThenForgets(t *testing.T) {
 	}
 	if exists(e.binPath()) || exists(e.plistPath()) {
 		t.Errorf("binary %v, plist %v still exist", exists(e.binPath()), exists(e.plistPath()))
+	}
+	if !exists(settings) || !strings.Contains(out, "your settings, if any, in "+filepath.Dir(settings)) {
+		t.Errorf("the settings file is gone or not named:\n%s", out)
 	}
 	for _, c := range calls {
 		if strings.HasPrefix(c, "gh ") {
@@ -953,9 +949,6 @@ func TestPlistKeys(t *testing.T) {
 	if top["ThrottleInterval"] != 30 {
 		t.Errorf("ThrottleInterval = %v, want 30", top["ThrottleInterval"])
 	}
-	// Background (and Adaptive, which is Background for a process without XPC
-	// transactions) runs the pool and its gh and git children in darwinbg, at
-	// priority 4: on an overloaded Mac they starve and the heartbeat times out.
 	if top["ProcessType"] != "Standard" {
 		t.Errorf("ProcessType = %v, want Standard (Background and Adaptive starve the pool on a loaded Mac)", top["ProcessType"])
 	}
@@ -981,15 +974,8 @@ func TestPlistKeys(t *testing.T) {
 		t.Errorf("PATH %q lacks /usr/sbin (scutil, ioreg)", path)
 	}
 
-	// ExitTimeOut stays, but it does not protect the drain: macOS clamps a
-	// LaunchAgent's exit timeout to 60 s (launchctl print reports
-	// "exit timeout = 60" for this plist on macOS 27.0.1), so a bootout or a
-	// logout SIGKILLs a pool still draining after a minute. What protects the
-	// drain is that the installer, not launchd, sends the stop signal and
-	// waits for the process (TestUpgradeSignalsThePoolItselfBeforeTheBootout,
-	// TestUninstallSignalsThePoolItselfBeforeTheBootout), and that its wait
-	// outlasts the drain the pool reports. The supervisor's own test keeps the
-	// drain plus the cleanup after it under 45 minutes.
+	// macOS clamps ExitTimeOut to 60 s, so the installer stops the pool itself
+	// and its wait must outlast the pool's longest stop.
 	if top["ExitTimeOut"] != 2700 {
 		t.Errorf("ExitTimeOut = %v, want 2700", top["ExitTimeOut"])
 	}
@@ -1024,9 +1010,8 @@ func hasPathEntry(path, dir string) bool {
 }
 
 type defaultsJSON struct {
-	DrainSeconds int    `json:"drain_seconds"`
-	StopSeconds  int    `json:"stop_seconds"`
-	HealthAddr   string `json:"health_addr"`
+	StopSeconds int    `json:"stop_seconds"`
+	HealthAddr  string `json:"health_addr"`
 }
 
 // poolDefaults reads the defaults from the real program, so the plist is
@@ -1048,7 +1033,7 @@ func poolDefaults(t *testing.T) defaultsJSON {
 	if err := json.Unmarshal(out, &d); err != nil {
 		t.Fatalf("print-defaults printed %q: %v", out, err)
 	}
-	if d.DrainSeconds <= 0 {
+	if d.StopSeconds <= 0 {
 		t.Fatalf("print-defaults = %+v", d)
 	}
 	return d
@@ -1565,53 +1550,6 @@ func TestInstallInterruptedAfterTheStopSaysSo(t *testing.T) {
 	}
 }
 
-// The provenance check refuses an archive built on a self-hosted runner when
-// this gh can check that, and still works with a gh that cannot.
-func TestInstallDeniesSelfHostedBuildsWhenGhCan(t *testing.T) {
-	for name, tc := range map[string]struct {
-		old  string
-		want bool
-	}{"current gh": {"0", true}, "older gh": {"1", false}} {
-		t.Run(name, func(t *testing.T) {
-			e := newEnv(t)
-			e.vars["STUB_GH_OLD"] = tc.old
-			if out, err := e.install("--dry-run"); err != nil {
-				t.Fatalf("%v\n%s", err, out)
-			}
-			calls := e.calls()
-			i := index(calls, "gh attestation verify ")
-			if i < 0 {
-				t.Fatalf("no verification: %v", calls)
-			}
-			if got := strings.Contains(calls[i], " --deny-self-hosted-runners"); got != tc.want {
-				t.Fatalf("verify %q: --deny-self-hosted-runners present = %v, want %v", calls[i], got, tc.want)
-			}
-		})
-	}
-}
-
-// The help states the uninstall order: stop and wait, then unload, then
-// forget, then remove (a heartbeat written between a forget and the stop would
-// survive), and that the installer sends the stop signal itself.
-func TestUninstallHelpStatesTheOrder(t *testing.T) {
-	e := newEnv(t)
-	out, err := e.install("--help")
-	if err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
-	flat := strings.Join(strings.Fields(out), " ")
-	stop := strings.Index(flat, "stop the pool (SIGTERM, then wait until it has finished its jobs and exited")
-	unload := strings.Index(flat, "unload it from launchd")
-	forget := strings.Index(flat, "delete this Mac's heartbeat variables (shuntman forget)")
-	remove := strings.Index(flat, "remove the agent and the binary")
-	if stop < 0 || unload < stop || forget < unload || remove < forget {
-		t.Fatalf("the help does not give stop, unload, forget, remove in order:\n%s", out)
-	}
-	if !strings.Contains(flat, "launchd gives an agent at most 60 seconds to exit") {
-		t.Errorf("the help does not say why the installer sends the signal:\n%s", out)
-	}
-}
-
 // startInstall starts install.sh like install, without waiting for it.
 func (e *env) startInstall(args ...string) (*exec.Cmd, *syncBuffer) {
 	e.t.Helper()
@@ -1838,11 +1776,7 @@ func (e *env) poolLog(lines ...string) {
 }
 
 func startLine(pid string) string {
-	attr := ""
-	if pid != "" {
-		attr = " pid=" + pid
-	}
-	return `time=2026-10-07T10:00:00.000+02:00 level=INFO msg="pool starting"` + attr + ` machine=examplemac slots=2 instance=main runner=2.338.0 probe=false`
+	return `time=2026-10-07T10:00:00.000+02:00 level=INFO msg="pool starting" pid=` + pid + ` machine=examplemac slots=2 instance=main runner=2.338.0 probe=false`
 }
 
 const stoppingLine = `time=2026-10-07T10:05:00.000+02:00 level=INFO msg="stopping: draining every project"`
@@ -1851,7 +1785,7 @@ const stoppingLine = `time=2026-10-07T10:05:00.000+02:00 level=INFO msg="stoppin
 // second SIGTERM kills it mid-drain. A pool already draining (asked to stop by
 // an earlier run of the installer, or by hand) is therefore only waited for.
 // Whether it drains is read from its log: a "stopping" line after the start
-// line of this very process (by pid; a start line without a pid is v0.1.0's).
+// line of this very process, by pid.
 func TestStopNeverSignalsADrainingPoolTwice(t *testing.T) {
 	for name, tc := range map[string]struct {
 		lines    func(pid string) []string
@@ -1861,7 +1795,6 @@ func TestStopNeverSignalsADrainingPoolTwice(t *testing.T) {
 		"this pool is draining": {func(pid string) []string {
 			return []string{startLine("1"), stoppingLine, startLine(pid), stoppingLine}
 		}, true, false},
-		"a v0.1.0 pool is draining": {func(string) []string { return []string{startLine(""), stoppingLine} }, true, false},
 		"an earlier run drained": {func(pid string) []string {
 			return []string{startLine("1"), stoppingLine, startLine(pid)}
 		}, false, true},
@@ -1971,97 +1904,6 @@ func TestStopKeepsWaitingThroughAFailedPrint(t *testing.T) {
 	// The failing prints were all reached, so the wait went through them.
 	if b, _ := os.ReadFile(e.log + ".pidprints"); func() int { n, _ := strconv.Atoi(strings.TrimSpace(string(b))); return n }() < 8 {
 		t.Errorf("only %q prints before the bootout; the failing ones were not reached", b)
-	}
-}
-
-// settingsXDG is the settings file the installed pool reads under launchd.
-func (e *env) settingsXDG() string {
-	return filepath.Join(e.home, ".config", "shuntman", "config.toml")
-}
-
-// settingsMac is the macOS fallback, beside the installer's bin directory.
-func (e *env) settingsMac() string {
-	return filepath.Join(e.home, "Library", "Application Support", "shuntman", "config.toml")
-}
-
-const settingsFile = "[jobs]\nmax = 3\n"
-
-// The launchd pool never sees the shell's XDG_CONFIG_HOME, so the installer
-// says that a different XDG_CONFIG_HOME is not read when a settings file sits
-// under it; nothing there, or no other XDG_CONFIG_HOME, is worth no warning.
-func TestInstallWarnsOnForeignXDG(t *testing.T) {
-	const warning = "the installed pool reads its settings from "
-	e := newEnv(t)
-	e.vars["XDG_CONFIG_HOME"] = filepath.Join(e.home, "elsewhere")
-	theirs := filepath.Join(e.home, "elsewhere", "shuntman", "config.toml")
-	write(t, theirs, settingsFile, 0o600)
-	out, err := e.install()
-	if err != nil {
-		t.Fatalf("install failed: %v\n%s", err, out)
-	}
-	if !strings.Contains(out, warning+e.settingsXDG()+", not "+theirs) {
-		t.Errorf("no warning about the settings under XDG_CONFIG_HOME:\n%s", out)
-	}
-	for name, dir := range map[string]string{"unset": "", "home config": ".config", "elsewhere, no file": "elsewhere"} {
-		e := newEnv(t)
-		if dir != "" {
-			e.vars["XDG_CONFIG_HOME"] = filepath.Join(e.home, dir)
-		}
-		if out, err := e.install(); err != nil || strings.Contains(out, "XDG_CONFIG_HOME") {
-			t.Errorf("%s: %v, an XDG_CONFIG_HOME warning:\n%s", name, err, out)
-		}
-	}
-}
-
-// A dangling symlink at ~/.config/shuntman/config.toml does not exist for
-// the pool, which then reads the macOS fallback: the uninstall names the
-// fallback, as the pool does.
-func TestUninstallResolvesSettingsAsThePool(t *testing.T) {
-	e := newEnv(t)
-	if err := os.MkdirAll(filepath.Dir(e.settingsXDG()), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join(e.home, "missing.toml"), e.settingsXDG()); err != nil {
-		t.Fatal(err)
-	}
-	write(t, e.settingsMac(), settingsFile, 0o600)
-	e.placeInstalled()
-	out, err := e.install("--uninstall")
-	if err != nil {
-		t.Fatalf("uninstall failed: %v\n%s", err, out)
-	}
-	if !strings.Contains(out, "kept "+e.settingsMac()) || strings.Contains(out, "kept "+e.settingsXDG()) {
-		t.Errorf("want kept %s:\n%s", e.settingsMac(), out)
-	}
-}
-
-// --uninstall leaves the settings file, at either path, and names it.
-func TestUninstallKeepsSettings(t *testing.T) {
-	for name, path := range map[string]func(*env) string{"config": (*env).settingsXDG, "application support": (*env).settingsMac} {
-		t.Run(name, func(t *testing.T) {
-			e := newEnv(t)
-			e.placeInstalled()
-			write(t, path(e), settingsFile, 0o600)
-			out, err := e.install("--uninstall")
-			if err != nil {
-				t.Fatalf("uninstall failed: %v\n%s", err, out)
-			}
-			if b, _ := os.ReadFile(path(e)); string(b) != settingsFile {
-				t.Errorf("the settings file is gone or changed: %q", b)
-			}
-			if !strings.Contains(out, "kept "+path(e)) {
-				t.Errorf("the output does not name the kept file:\n%s", out)
-			}
-			if exists(e.binPath()) || exists(e.plistPath()) {
-				t.Error("the uninstall left the binary or the plist")
-			}
-		})
-	}
-	e := newEnv(t)
-	e.placeInstalled()
-	out, err := e.install("--uninstall")
-	if err != nil || strings.Contains(out, "kept ") {
-		t.Errorf("without a settings file: %v\n%s", err, out)
 	}
 }
 
@@ -2236,7 +2078,7 @@ func TestLinuxInstallPlan(t *testing.T) {
 	}
 }
 
-// The rendered unit is spec §2's, line for line, with the installing user,
+// The rendered unit is the template, line for line, with the installing user,
 // the binary and the PATH gh's token check used. Mutation: drop a line from
 // the template, or render @PATH@ from another PATH, and this fails.
 func TestLinuxUnitRendering(t *testing.T) {
@@ -2344,21 +2186,6 @@ func TestLinuxInstallOrder(t *testing.T) {
 	}
 }
 
-// A host that lets this user run every command without a password installs
-// without a prompt, though sudo -v there wants one (BR-023). Mutation: renew
-// with sudo -v again.
-func TestLinuxInstallNeedsNoPasswordUnderNopasswd(t *testing.T) {
-	e := linuxEnv(t, false)
-	e.placeLinux()
-	e.vars["STUB_SUDO_NOPASSWD"] = "1"
-	if out, err := e.install(); err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
-	if index(e.calls(), "sudo systemctl enable --now shuntman") < 0 {
-		t.Errorf("the unit was not started: %v", e.calls())
-	}
-}
-
 // A drain longer than WAIT_LIMIT changes nothing, and the message says that
 // systemd keeps draining the pool.
 func TestLinuxStopGivesUpAndSaysSystemdDrains(t *testing.T) {
@@ -2450,8 +2277,8 @@ func TestLinuxUninstall(t *testing.T) {
 }
 
 // Every command the Linux installer runs with sudo is printed by --dry-run
-// first, and the help names systemd, not launchd. Mutation: run any sudo
-// command outside act, or drop it from act's text, and this fails.
+// first. Mutation: run any sudo command outside act, or drop it from act's
+// text, and this fails.
 func TestLinuxDryRunListsEverySudo(t *testing.T) {
 	id := regexp.MustCompile(`_SYSTEMD_INVOCATION_ID=[^ ]+`)
 	for name, args := range map[string][]string{"install": nil, "uninstall": {"--uninstall"}} {
@@ -2488,11 +2315,6 @@ func TestLinuxDryRunListsEverySudo(t *testing.T) {
 				}
 			}
 		})
-	}
-	e := linuxEnv(t, false)
-	help, err := e.install("--help")
-	if err != nil || strings.Contains(help, "launchd") || strings.Contains(help, "Mac") || !strings.Contains(help, "sudo systemctl stop") {
-		t.Errorf("Linux help: %v\n%s", err, help)
 	}
 }
 

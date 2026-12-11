@@ -22,19 +22,11 @@
 	</dict>
 	<key>ThrottleInterval</key>
 	<integer>30</integer>
-	<!-- Asks for 45 minutes, but macOS clamps a LaunchAgent's exit timeout to
-	     60 s, so this does not protect the drain: install.sh sends the pool
-	     SIGTERM itself and waits for it before it unloads the agent. -->
+	<!-- macOS clamps this to 60 s; install.sh stops the pool itself. -->
 	<key>ExitTimeOut</key>
 	<integer>2700</integer>
-	<!-- Standard, not Background. Background puts the pool and everything it
-	     starts (gh, git) in darwinbg: the lowest CPU priority (4), throttled
-	     disk and network I/O. On a Mac loaded far past its cores that starves
-	     the pool, and its GitHub calls hit their 30 s timeout, heartbeats
-	     included. Adaptive is the same as Background here: it lifts a job only
-	     while an XPC transaction is open, and the pool has none. Standard runs at
-	     priority 20, below apps and the Docker VM (31), so the jobs still come
-	     first, and the coordinator itself is light. -->
+	<!-- Not Background or Adaptive, which starve the pool on a loaded Mac
+	     (docs/runbook.md, Install). -->
 	<key>ProcessType</key>
 	<string>Standard</string>
 	<key>StandardOutPath</key>
