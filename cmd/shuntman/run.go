@@ -86,8 +86,9 @@ type services struct {
 	newForgetter func() (forgetter, error)
 	// localName is this machine's name (machine.LocalName).
 	localName func(ctx context.Context) (string, error)
-	// thisMachine is this machine as the pool would find it at start.
-	thisMachine func(ctx context.Context) machineDefaults
+	// startDeps are what the pool's start-up check reads, found as the
+	// service finds them.
+	startDeps func() (supervisor.Deps, error)
 	// fetchHealth asks the health endpoint at addr for the pool's state. It
 	// returns the status and the body for any answer, and an error only when
 	// nothing answers.
@@ -145,33 +146,39 @@ func usageError(stderr io.Writer, msg string) int {
 // defaults are what the installer reads from the pool rather than keep a
 // copy of: its wait for a stopping pool must exceed the longest stop (the
 // drain plus the work after it), it probes the health address, and it names
-// this machine and its slots.
+// this machine and its slots as the pool's start-up check finds them
+// (supervisor.Supervisor.CheckStart): zero when the check refused before it
+// derived them, with Reason, the refusal.
 type defaults struct {
 	StopSeconds int    `json:"stop_seconds"`
 	HealthAddr  string `json:"health_addr"`
-	machineDefaults
+	Slots       int    `json:"slots"`
+	Machine     string `json:"machine"`
+	Reason      string `json:"reason,omitempty"`
 }
 
-// machineDefaults is this machine as the pool would find it at start: its
-// slots, 0 when Docker carries none or cannot be read, and its name, "" when
-// the host name gives none. Reason says why the pool would refuse to start
-// here, "" when it would not.
-type machineDefaults struct {
-	Slots   int    `json:"slots"`
-	Machine string `json:"machine"`
-	Reason  string `json:"reason,omitempty"`
-}
-
+// cmdPrintDefaults runs the pool's start-up check. A refusal is printed as
+// the reason; any other error, such as Docker not answering, is one waiting
+// may fix, and exits 1 with nothing printed on stdout.
 func cmdPrintDefaults(ctx context.Context, stdout, stderr io.Writer, svc services) int {
-	b, err := json.Marshal(defaults{
-		StopSeconds:     int((supervisor.DefaultDrain + supervisor.DefaultAfterBound).Seconds()),
-		HealthAddr:      supervisor.DefaultHealthAddr,
-		machineDefaults: svc.thisMachine(ctx),
-	})
+	d := defaults{
+		StopSeconds: int((supervisor.DefaultDrain + supervisor.DefaultAfterBound).Seconds()),
+		HealthAddr:  supervisor.DefaultHealthAddr,
+	}
+	deps, err := svc.startDeps()
+	if err == nil {
+		var m machine.Machine
+		m, _, _, err = supervisor.New(supervisor.Config{}, deps).CheckStart(ctx)
+		d.Slots, d.Machine = m.Slots, m.Name
+		if errors.Is(err, supervisor.ErrTerminal) {
+			d.Reason, err = err.Error(), nil
+		}
+	}
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "shuntman: %v\n", err)
 		return exitError
 	}
+	b, _ := json.Marshal(d)
 	_, _ = fmt.Fprintf(stdout, "%s\n", b)
 	return exitOK
 }

@@ -23,7 +23,7 @@ on:
       ref:
         description: Commit of shuntman/shuntman whose tests are timed
         type: string
-        default: b1a51f5ff796b32928614e558129ad2efbb94688
+        required: true
 
 permissions: {}
 

@@ -8,7 +8,7 @@ The class runs on macOS only. A pool on Linux or WSL2 serves the repository's co
 `<identity>-docker` scale set and reports the class as not served here:
 
 ```
-pool v0.9.0 (9a7290a) on examplehost: docker ok, login ok, 6 slots, 0 in use
+pool v1.0.0 (7c4a8d0) on examplehost: docker ok, login ok, 6 slots, 0 in use
   alice/alpha           healthy
   alice/alpha (docker)  not served here: the docker class runs on macOS only
 ```
@@ -105,18 +105,11 @@ before a repository commits the block.**
   containers never release or remove it. Its clone's end is its exit; an idle one beyond the assigned
   jobs, or one left at the drain bound, is removed by deleting its clone.
 
-## What a job can reach (measured with Lima 2.3.0, `vz`, `--plain`)
+## What a job can reach
 
-- Root inside its own VM, and so the runner's own credentials. They are valid for that one runner and job,
-  and die with the VM, as in a container job.
-- The internet and the LAN through the VM's NAT, like a container job.
-- **The Mac's loopback services**, as from a container job: Lima's user-mode gateway `192.168.5.2`
-  (`host.lima.internal`) leads to the Mac's `127.0.0.1`. Listeners on `127.0.0.1` and `0.0.0.0` and a Docker
-  Desktop port published on `127.0.0.1` all answered from the VM. Firewall rules inside the VM do not
-  count, because the job is root there ([SECURITY.md](../SECURITY.md)).
-- Lima itself reaches into the VM: it forwards a port on the Mac's loopback to the VM's SSH, which the pool
-  uses to run the runner. A local process on the Mac that holds Lima's key could open a shell in a job VM.
-- Not the other way: in plain mode a port opened inside the VM is not forwarded to the Mac.
+Root inside its own VM, and so the runner's own credentials, valid for that one runner and job; the
+internet and the LAN through the VM's NAT; and the Mac's loopback services, as from a container job.
+[SECURITY.md](../SECURITY.md#residual-risk-host-services-are-reachable-from-jobs) has the measurements.
 
 ## Measured cost (Apple Silicon, 4 CPU / 6 GiB per VM)
 

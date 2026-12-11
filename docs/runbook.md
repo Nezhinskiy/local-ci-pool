@@ -54,16 +54,12 @@ docker version --format '{{.Server.Version}} (API {{.Server.APIVersion}})'
 The installer always installs a published release (the latest, or `--version`), never the code of
 the clone it runs from.
 
-Under launchd `DOCKER_HOST` is unset, so the pool finds Docker as the `docker` CLI does: `DOCKER_HOST`
-first, then the current docker context, then the first of the known socket paths that exists. It
-chooses once, when it starts. The launchd job never sees a `DOCKER_HOST` exported in your shell, so
-if your engine is reachable only that way, with no docker context and no known socket, the installer
-checks that engine and the pool then cannot find it (`docker down` in `shuntman status`). Give the
-`docker` CLI a context for that host, and the pool follows it:
-
-```sh
-docker context create NAME --docker host=$DOCKER_HOST && docker context use NAME
-```
+The pool finds Docker through `DOCKER_HOST`, else at the first of the known sockets that exists:
+`/var/run/docker.sock`, then Docker Desktop's, OrbStack's and Colima's under your home
+(`~/.docker/run`, `~/.orbstack/run`, `~/.colima/default`). It chooses once, when it starts, and it
+does not read docker contexts. The launchd job never sees a `DOCKER_HOST` exported in your shell, so
+an engine reachable only that way, or only through a docker context, is one the installer checks and
+the pool cannot find (`docker down` in `shuntman status`): make one of those socket paths lead to it.
 
 After you switch Docker runtimes while the old one keeps running, make
 the pool choose again:
@@ -76,37 +72,24 @@ launchctl kickstart -k gui/$(id -u)/io.github.shuntman
 [launchd's 60-second limit](#launchds-60-second-limit), where that was measured); stop it with
 `SIGTERM` as shown there if a job is running.
 
-Run `./install.sh --dry-run` first if you want to see what it would do. The installer:
-
-1. refuses to run as root, checks `gh auth status`, `docker info` and the slot count, and picks the
-   archive for this Mac: `arm64` on any Apple Silicon Mac (even from a shell under Rosetta), `amd64`
-   on an Intel Mac;
-2. downloads the release archive with `gh release download` and runs `gh attestation verify` on it,
-   requiring that it was signed by this repository's `release.yml` workflow for the very tag it
-   downloaded (and, when this `gh` supports `--deny-self-hosted-runners`, on a GitHub-hosted
-   runner). If the verification fails, nothing is installed;
-3. stages the new binary as `shuntman.new` beside the old one, and renders the agent to
-   `io.github.shuntman.plist.new` (logs go to `~/Library/Logs/shuntman/shuntman.log`), checking it
-   with `plutil -lint`. Everything that can fail does so here, while the running pool is untouched;
-4. stops a running pool itself: it reads the pool's pid from
-   `launchctl print gui/$UID/io.github.shuntman`, sends it `SIGTERM`, and waits until that
-   process has exited. The pool finishes its running jobs first (up to 40 minutes, then at most 3
-   more to clean up), and the installer prints a line every minute while it waits. If the pool is
-   still draining after 46 minutes the installer stops there: nothing has been replaced, and the pool
-   exits on its own once its drain ends. The installer does not leave the stop to launchd, which
-   would kill a draining pool after a minute (see [launchd's 60-second limit](#launchds-60-second-limit));
-5. runs `launchctl bootout gui/$UID/io.github.shuntman`, which is quick now that the process is
-   gone, and polls `launchctl print` until launchd no longer lists the agent; then waits, with the
-   same bound and progress lines, until nothing answers on the health address any more, so that the
-   new pool can bind it;
-6. renames the staged files into place (`~/Library/Application Support/shuntman/bin/shuntman` and
-   `~/Library/LaunchAgents/io.github.shuntman.plist`);
-7. runs `launchctl bootstrap` (retried a few times) and waits until `/healthz` reports the version it
-   just installed. If an older version answers, or the new pool logged `terminal:` (for example
-   `already running`), it prints a `WARNING`, restarts the agent once with
-   `launchctl kickstart -k gui/$UID/io.github.shuntman`, and fails if that did not help. A first
-   start downloads the runner and builds images, so a pool that is not ready within a minute (it
-   answers HTTP 503 until then) is only reported, not treated as a failure.
+Run `./install.sh --dry-run` first to see what it would do. The installer refuses to run as root,
+checks `gh`, Docker and the slots, and picks the archive for this Mac (`arm64` on any Apple silicon
+Mac, even from a shell under Rosetta). It downloads the release and runs `gh attestation verify` on
+it, which requires that this repository's `release.yml` signed it for that very tag on a
+GitHub-hosted runner; if that fails, nothing is installed. It stages the new binary and the agent
+beside the old ones and checks the agent with `plutil -lint`, so everything that can fail does so
+while the running pool is untouched. It then stops a running pool itself, with `SIGTERM`, and waits
+until the process has exited: the pool finishes its running jobs first (up to 40 minutes, then at
+most 3 more to clean up), and if it is still draining after 46 minutes the installer stops there
+with nothing replaced (see [launchd's 60-second limit](#launchds-60-second-limit) for why launchd
+is not trusted with the stop). Then it unloads the agent, waits until launchd lets go of it and
+nothing answers on the health address, renames the staged files into place
+(`~/Library/Application Support/shuntman/bin/shuntman`,
+`~/Library/LaunchAgents/io.github.shuntman.plist`; logs go to `~/Library/Logs/shuntman/shuntman.log`),
+loads the agent, and waits until `/healthz` reports the new version. If an older version answers,
+or the new pool logged `terminal:`, it prints a `WARNING`, restarts the agent once with
+`launchctl kickstart -k`, and fails if that did not help. A first start downloads the runner and
+builds images, so a pool that is not ready within a minute is only reported.
 
 The pool writes no configuration, and neither does the installer: `config.toml` is yours (see
 [Limiting concurrent jobs](#limiting-concurrent-jobs)).
@@ -127,32 +110,14 @@ another Mac, or a token GitHub refuses after the pool read it again (`gh login r
 cause and run the installer again (or `launchctl kickstart gui/$UID/io.github.shuntman`).
 
 The agent runs with `ProcessType` `Standard`: priority 20, below apps and the Docker VM (31), so jobs
-and your own work come first. Agents installed by earlier releases ran as `Background`, which puts
-the pool and every `gh` and `git` it starts in darwinbg: priority 4, with disk and network I/O
-throttled. On a Mac loaded far past its cores that starves the pool: its GitHub calls hit their
-30-second timeout, heartbeats included, and the Mac drops out of routing although it is up.
-`Adaptive` is no better, since it lifts a job only while an XPC transaction is open and the pool has
-none. Measured on macOS 27.2.1 with one probe agent per type running side by side, on a 14-core Mac
-at a load of 113 to 166 for 9 minutes, each cycle a fixed 30 ms CPU task, a child process and a fresh
-HTTPS request to `api.github.com`:
-
-| `ProcessType` | cycles | CPU task, median / max | child, median / max | HTTPS, median / max |
-|---|---|---|---|---|
-| `Background` | 27 | 1.1 s / 55 s | 0.7 s / 15 s | 0.4 s / 10.6 s |
-| `Adaptive` | 42 | 3.5 s / 21 s | 0.9 s / 9.7 s | 0.6 s / 4.9 s |
-| `Standard` | 91 | 0.35 s / 1.0 s | 0.07 s / 0.9 s | 0.3 s / 0.9 s |
-| `Interactive` | 101 | 0.04 s / 0.05 s | 0.01 s / 0.03 s | 0.16 s / 0.4 s |
-
-`Interactive` is faster still, but it competes with apps at their own priority, and launchd's
-documentation keeps it for jobs a user interface waits on. The pool itself is light: about 90
-seconds of CPU in 31 hours. `launchctl print gui/$UID/io.github.shuntman` reports
-`spawn type = daemon (3)` for `Standard` and `background (5)` for an agent from an earlier release;
-run the installer again to replace the latter.
+and your own work come first. `Background`, and `Adaptive` for a process with no XPC transaction,
+would put the pool and every `gh` and `git` it starts in darwinbg, at priority 4 with throttled I/O:
+on a Mac loaded far past its cores its GitHub calls then time out, heartbeats included, and the Mac
+drops out of routing although it is up.
 
 A token `gh auth token` cannot give is not one of those causes: the pool keeps running and retries.
 `gh` exits 1 both when it is logged out and when its keychain lookup times out (60 seconds), which a
-stalled Mac can make it do, so the failure does not prove a logout. On 2026-10-21, a pool that took
-it for one exited 0 and stayed down for 42 hours with the login intact. At start the pool reads
+stalled Mac can make it do, so the failure does not prove a logout. At start the pool reads
 again after 2 seconds, doubling up to every 5 minutes, and logs
 `gh gives no token; retrying` each time; it probes Docker only once it has a token. Later, after a
 refusal dropped the cached token, a failed read leaves the affected project down until its next
@@ -189,8 +154,7 @@ about 62 seconds into its drain, with a job still running. So every stop that co
 the pool at most 60 seconds: a logout, a shutdown or a reboot, and `launchctl bootout` or
 `launchctl stop` by hand. A job still running then is not lost with the pool as long as Docker keeps
 running: the next pool to start leaves its container running, holds a slot for it until it exits, and
-removes only the containers that had already stopped (v0.1.0's start-up sweep removed the running ones
-too, so the job was lost). A reboot or a shutdown stops Docker as well, and its jobs are lost anyway.
+removes only the containers that had already stopped. A reboot or a shutdown stops Docker as well, and its jobs are lost anyway.
 
 A `SIGTERM` sent from outside launchd has no such limit. Measured on the same Mac: the pool drained for
 as long as its running job needed, the job finished green, the pool deleted its scale set and exited 0
@@ -222,7 +186,7 @@ variables are never touched), then removes the plist and the binary. The order m
 dies with the process, so a variable deleted before the pool is gone could be written again. Workflows
 fall back to hosted runners within five minutes, since a heartbeat is fresh for no longer than that.
 Logs, the cache and the Docker images stay; delete them by hand if you want the space back. The
-settings file stays too, and the installer prints its path.
+settings file stays too.
 
 The pool deletes its scale sets while it drains. If it was not running when you uninstalled, or its
 drain hit the bound, a scale set can be left: check each served repository's Settings > Actions >
@@ -298,8 +262,8 @@ systemctl status shuntman
 journalctl -u shuntman -f
 ```
 
-`journalctl` works without `sudo` when your user is in group `adm` or `systemd-journal`. That is
-how it read in CI, where the user is in both, and Ubuntu puts its first user in `adm`. Otherwise
+`journalctl` works without `sudo` when your user is in group `adm` or `systemd-journal`; Ubuntu
+puts its first user in `adm`. Otherwise
 use `sudo journalctl`. The installer reads without `sudo` first, and with it only when that read
 is refused. The health token is `~/.local/share/shuntman/health-8737.token`.
 
@@ -310,8 +274,8 @@ answers. A pool that logs `terminal: …` exits 0 and stays down. Fix the cause,
 `sudo systemctl stop shuntman` drains the pool first, up to 45 minutes.
 
 **Reboot and poweroff.** A reboot waits for the drain too, but no longer than the shutdown job's
-own limit. On `ubuntu-24.04` CI read `JobTimeoutUSec=30min` with `JobTimeoutAction=reboot-force`
-on `reboot.target`, and `poweroff-force` on `poweroff.target`. So after 30 minutes systemd forces
+own limit. GitHub's `ubuntu-24.04` image has `JobTimeoutUSec=30min` with
+`JobTimeoutAction=reboot-force` on `reboot.target`, and `poweroff-force` on `poweroff.target`. So after 30 minutes systemd forces
 the reboot, and a job still running is lost and needs a re-run. To reboot at once instead, run
 `sudo systemctl kill -s SIGKILL shuntman && sudo reboot`: the pool ends without a drain, and
 the reboot ends its jobs. Reboot within 30 seconds, because `Restart=on-failure` starts the pool
@@ -401,17 +365,10 @@ To run fewer jobs than the slots allow, without touching Docker, set a cap inste
   finish, no new ones start) and deletes its scale set. A repository that moves to another owner is
   drained the same way.
 - **Making a served repository public:** stop the pool first (`./install.sh --uninstall`, or by hand
-  as in [launchd's 60-second limit](#launchds-60-second-limit)). A running pool needs GitHub's
-  answer that the repository is private, at most one minute old, before it starts a runner, and asks
-  again while jobs are assigned. So for up to a minute after the change, a pull request from a fork
-  could still target `<identity>-local` directly and run on this Mac. When a runner start or a
-  listener call sees the change, the pool logs a WARN line, removes the project's job containers at
-  once, busy ones and those a previous pool process left included, and deletes the scale set. While
-  GitHub still counts a removed job, the delete is retried for up to three minutes; a scale set left
-  after that has no session, so no runner starts for it. `/healthz` and `shuntman status` then list the
-  project as unhealthy with the reason `the repository is no longer private`, until it is private
-  and served again or the pool restarts. A discovery pass that sees the change first drains the
-  project as for a removed marker; its capacity is zero from then on, so no new job reaches it.
+  as in [launchd's 60-second limit](#launchds-60-second-limit)). A running pool notices within a
+  minute, removes the project's job containers and deletes its scale set; until then a pull request
+  from a fork could still run on this Mac ([SECURITY.md](../SECURITY.md)). `shuntman status` then
+  lists the project as unhealthy: `the repository is no longer private`.
 - **Repository names:** the `route` action accepts identities of 1 to 40 characters. A repository
   whose identity is longer fails its route job visibly; rename it to use the pool.
 
@@ -679,7 +636,7 @@ fresh heartbeat, so the question is why this one did not.
    ```
 
    ```
-   pool v0.9.0 (9a7290a) on examplemacbo: docker ok, login ok, 3 slots, 0 in use, at most 4 jobs
+   pool v1.0.0 (7c4a8d0) on examplemacbo: docker ok, login ok, 3 slots, 0 in use, at most 4 jobs
      alice/alpha  healthy
      alice/beta   unhealthy: draining
        queued 12m0s: test https://github.com/alice/beta/actions/runs/1
@@ -693,8 +650,7 @@ fresh heartbeat, so the question is why this one did not.
      `terminal:` names a cause the pool will not retry (see [Install](#install)).
    - `docker down`: Docker does not answer. No heartbeat is written until it does.
    - Healthy, but `shuntman.log` has `heartbeat write failed` with `Client.Timeout exceeded` or
-     `i/o timeout`: the pool could not reach GitHub within 30 seconds. On a Mac loaded far past its
-     cores, check that the agent is not `Background` (see [Install](#install)).
+     `i/o timeout`: the pool could not reach GitHub within 30 seconds.
    - `login lost`: `gh` cannot give the pool a token. The pool keeps retrying and writes no
      heartbeat meanwhile. Run `gh auth status`; if `gh` is logged out, run `gh auth login`.
    - `unhealthy: <reason>` under a project: that project writes no heartbeat; the reason says why (see
@@ -707,34 +663,12 @@ fresh heartbeat, so the question is why this one did not.
    - `queued <time>: <job> <run URL>`: GitHub has not offered the pool a job that has waited that
      long for a runner (see [A job stays queued on a free pool](#a-job-stays-queued-on-a-free-pool)).
 
-2. **Read the run's annotation.** An `auto` route that falls back says so on the `route` job. The
-   three lines, here for `hosted-label: ubuntu-24.04-arm`:
-
-   ```
-   ::notice title=shuntman::no heartbeat found; running on ubuntu-24.04-arm
-   ::warning title=shuntman::no fresh heartbeat (the newest, SHUNTMAN_HB_EXAMPLEMACBO, is 1d 18h old); running on ubuntu-24.04-arm
-   ::warning title=shuntman::no fresh heartbeat (the newest, SHUNTMAN_HB_EXAMPLEMACBO, is in the future); running on ubuntu-24.04-arm
-   ```
-
-   - The notice: the repository has no heartbeat variable. Check
-     `gh variable list --repo OWNER/NAME`; a healthy pool writes `SHUNTMAN_HB_<MACHINE>` within two
-     minutes.
-   - The first warning: the newest heartbeat is too old (fresh is at most 300 seconds). It names the
-     machine and its age; the pool has been quiet for that long, so go to that Mac and run
-     `shuntman status`.
-   - The second warning: the newest heartbeat is more than 30 seconds ahead of the runner's clock.
-     Fix the Mac's clock.
-
-   A run forced to `mode: hosted` prints none of them.
-
-3. **An example of a pool that was down.** On 2026-10-21 the pool started at 03:29. Its first
-   `gh auth token` ran until 03:55 and exited 1, and the pool took that for a logout: it logged
-   `terminal: gh logged out` and exited 0, which launchd never restarts. It stayed down for 42 hours
-   with the login intact. `gh` exits 1 both when it is logged out and when its keychain lookup times
-   out, so that status proves nothing. The annotations did not exist yet; a run after 42 hours of
-   that would show `is 1d 18h old` in the first warning above. Since v0.3.2 the pool does not exit
-   on a token it cannot read: it retries, and `shuntman status` shows `login lost` while `gh` cannot
-   give a token (see [Install](#install)).
+2. **Read the run's annotation.** An `auto` route that falls back says so on the `route` job; the
+   README's [What happens when no machine is awake](../README.md#what-happens-when-no-machine-is-awake)
+   explains each line. A notice that no heartbeat was found means the repository has no heartbeat
+   variable (`gh variable list --repo OWNER/NAME`); a warning names the newest heartbeat's machine
+   and its age, so go to that machine and run `shuntman status`. A run forced to `mode: hosted`
+   prints none.
 
 ## Limiting concurrent jobs
 
@@ -745,14 +679,11 @@ as it always has.
 
 Every container job the pool starts is held to its share of the Docker VM's CPUs: the VM's CPUs divided
 by the jobs that can run at once (the cap, never more than the slots; the slots without a cap), at least
-1 (with a cap of 4 on 14 CPUs, 3 each). The share is a CPU quota, not a set of CPUs: Node's
-`os.availableParallelism()` follows it, while `nproc` and `os.cpus()` do not. Measured on a 14-CPU
-Docker VM under `--cpus=3` with Node 22: `os.availableParallelism()` gave 3, `nproc` and
-`os.cpus().length` gave 14. A job that sizes its workers by the former starts as many as
-its share holds; one that sizes them by the latter starts one per CPU of the whole VM and is only
-throttled. A job never gets more CPUs than its memory limit (below) backs, 2 GiB each: jest 30 starts
-`os.availableParallelism() - 1` workers, and 10 CPUs beside 4 GiB started 9 that the cgroup's OOM killer
-took. So a 16 GiB Mac with a 9.7 GiB Docker VM gives each of 2 jobs 4 GiB and 2 CPUs, and its single
+1 (with a cap of 4 on 14 CPUs, 3 each). The share is a CPU quota, not a set of CPUs: a job that sizes
+its workers by the quota (Node's `os.availableParallelism()`) starts as many as its share holds, and
+one that counts every CPU of the VM (`nproc`, `os.cpus()`) is only throttled. A job never gets more
+CPUs than its memory limit (below) backs, 2 GiB each, so that workers sized by the quota fit in its
+memory. So a 16 GiB Mac with a 9.7 GiB Docker VM gives each of 2 jobs 4 GiB and 2 CPUs, and its single
 job with `max = 1` 8 GiB and 4 CPUs. A job left running by a previous pool (a survivor, after a kill or launchd's 60-second limit)
 keeps the CPU limit it started with, which from a release before this one is none. A docker VM keeps
 its own 4 CPUs and counts as one job.
@@ -771,23 +702,11 @@ keeps 4 GiB. The pool reads the Mac's memory once at start (`sysctl hw.memsize`)
 share then (`a job's share`) and on every change of the cap. A survivor keeps the limit it started
 with.
 
-**Where.** The pool resolves the path on every read:
-
-1. `$XDG_CONFIG_HOME/shuntman/config.toml` when `XDG_CONFIG_HOME` is set and absolute,
-   otherwise `~/.config/shuntman/config.toml`;
-2. when that file does not exist (a symlink to a missing file counts as missing) and
-   `~/Library/Application Support/shuntman/config.toml` does, the latter (the macOS fallback,
-   beside the installer's `bin/`).
-
-The installed pool does not inherit your shell's environment (its launchd agent sets only `PATH`), so
-an `XDG_CONFIG_HOME` set in a shell does not reach it, and it reads
-`~/.config/shuntman/config.toml`, or the fallback. A value set for launchd itself with
-`launchctl setenv XDG_CONFIG_HOME` does reach it (`launchctl getenv XDG_CONFIG_HOME` prints it, if
-any). A pool started by hand (probe mode) resolves with its shell's `XDG_CONFIG_HOME`. `shuntman.log`
-logs `config file` with the `path` at start, and again whenever the resolution changes; `/healthz`
-never shows the path. The installer never writes the file; it warns when its own `XDG_CONFIG_HOME`
-names another directory that holds one, which the installed pool does not read, and `--uninstall`
-leaves the file and prints its path.
+**Where.** `$XDG_CONFIG_HOME/shuntman/config.toml` when `XDG_CONFIG_HOME` is set and absolute,
+otherwise `~/.config/shuntman/config.toml`, resolved on every read. The installed pool does not
+inherit your shell's environment (its launchd agent and its systemd unit set only `PATH`), so it reads
+`~/.config/shuntman/config.toml`. `shuntman.log` logs `config file` with the `path` at start;
+`/healthz` never shows the path. The installer never writes the file, and `--uninstall` leaves it.
 
 **The keys.** Two tables, `[jobs]` and `[docker]`, with one key each:
 
@@ -829,14 +748,6 @@ valid cap stays in force (none, when the file has been invalid since the start),
 `config invalid; keeping the last valid settings` with the error, once per new error. The pool never
 exits over the file.
 
-**A `[budget]` table** left from a release with the core budget is not read: `shuntman.log` warns
-`config: [budget] is no longer read; the core budget was removed, set [jobs] max instead` once, and
-the pool runs on. Delete the table. The core budget gave each job a share of the Mac's cores through
-coreslot and capped its container at that share; a job container is now capped at a static share
-instead (above), `CORESLOT_CPU` is no longer set in a job's
-environment, so a workflow that read `"${CORESLOT_CPU:-2}"` gets its default, and
-`install.sh --budget-cpu` is gone.
-
 ## Probe mode
 
 Probe mode serves one repository under `probe-` names, writes no heartbeat, and so cannot attract the
@@ -859,15 +770,8 @@ without it the marker is read from the default branch.
 
 A run whose local jobs were assigned to a Mac that then lost power or closed its lid can wait until
 GitHub's queue limit. GitHub requeues a job that had not started to another live Mac when there is
-one; a job that had started fails with a lost runner and needs a re-run. Otherwise:
-
-- A repository whose workflow can re-plan on dispatch: cancel the run, then dispatch the workflow again
-  on the integration branch with its runner input set to hosted (`gh workflow run <workflow> --ref
-  <branch> -f runner=hosted`). That plans every mutation and re-promotes the default branch.
-- A repository whose workflow cannot: cancel the run, then choose **Re-run all jobs**. Re-running only
-  the failed jobs reuses the stale route.
-
-The specific commands live in each project's own runbook.
+one; a job that had started fails with a lost runner and needs a re-run. Otherwise cancel the run,
+then choose **Re-run all jobs**: re-running only the failed jobs reuses the stale route.
 
 ## A job stays queued on a free pool
 

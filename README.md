@@ -1,8 +1,6 @@
 <h1 align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/img/logo-dark.svg">
-    <img src="docs/img/logo-light.svg" alt="shuntman" width="400">
-  </picture>
+  <img src="docs/img/logo-light.svg#gh-light-mode-only" alt="shuntman" width="433">
+  <img src="docs/img/logo-dark.svg#gh-dark-mode-only" alt="shuntman" width="433">
 </h1>
 
 <p align="center">
@@ -29,11 +27,12 @@ for your private repositories, and sends jobs to GitHub-hosted runners when none
 Windows PCs join through WSL2. The repositories are on a personal account; each job runs in a
 throwaway Docker container, and no token is stored in the repository.
 
-![A push fans out 13 jobs across the slots of a Mac, a Linux PC and a Windows PC through WSL2; at night the fallback setting sends jobs to GitHub-hosted runners, makes them wait, or skips them](docs/img/demo.gif)
+![A push fans out 13 jobs across the slots of a Mac, a Linux PC and a Windows PC through WSL2; at night the fallback setting sends jobs to GitHub-hosted runners, makes them wait, or lets the workflow skip them](docs/img/demo.gif)
 
 Status: 1.x, one maintainer. Jobs have run on Apple silicon with Docker Desktop on macOS 27; on bare Ubuntu 24.04, x86_64 and arm64, with Docker Engine; and on Ubuntu 24.04 under WSL2 on an x86_64 Windows PC, with Docker Engine in the distro and with Docker Desktop's WSL backend. Other combinations are untested ([Requirements](#requirements)).
 
-![Each Mac writes a heartbeat into a repository variable; a hosted route job reads it and sends the jobs to the Mac's label, or to a hosted label when no heartbeat is fresh](docs/img/routing.svg)
+![Your machines (a Mac, a Linux PC, a Windows PC through WSL2) write heartbeats into repository variables; a GitHub-hosted route job reads them and sends the jobs to the machines' label, or applies the fallback (hosted by default, wait or skip) when no heartbeat is fresh](docs/img/routing-light.svg#gh-light-mode-only)
+![Your machines (a Mac, a Linux PC, a Windows PC through WSL2) write heartbeats into repository variables; a GitHub-hosted route job reads them and sends the jobs to the machines' label, or applies the fallback (hosted by default, wait or skip) when no heartbeat is fresh](docs/img/routing-dark.svg#gh-dark-mode-only)
 
 ## Why run GitHub Actions on your own machines
 
@@ -258,11 +257,11 @@ and cut to its letters and digits, at most 12):
 
 ```
 machine: examplemacbo (3 slots; heartbeat variable SHUNTMAN_HB_EXAMPLEMACBO)
-downloading v0.9.0 for darwin_arm64
+downloading v1.0.0 for darwin_arm64
 verifying the build provenance of …
-release: v0.9.0 9a7290a
+release: v1.0.0 7c4a8d0
 …
-the pool v0.9.0 answers on http://127.0.0.1:8737/healthz
+the pool v1.0.0 answers on http://127.0.0.1:8737/healthz
 ```
 
 If it fails, it says why, and the checks run before it replaces anything: `gh is not logged in`,
@@ -288,14 +287,14 @@ rest, WSL2's lifetime settings included.
 While the runner and your image are being fetched or built, the project is not healthy yet:
 
 ```
-pool v0.9.0 (9a7290a) on examplemacbo: docker ok, login ok, 3 slots, 0 in use
+pool v1.0.0 (7c4a8d0) on examplemacbo: docker ok, login ok, 3 slots, 0 in use
   alice/alpha  unhealthy: starting
 ```
 
 Run it again until the project reads `healthy`:
 
 ```
-pool v0.9.0 (9a7290a) on examplemacbo: docker ok, login ok, 3 slots, 0 in use
+pool v1.0.0 (7c4a8d0) on examplemacbo: docker ok, login ok, 3 slots, 0 in use
   alice/alpha  healthy
   alice/beta   healthy
 ```
@@ -383,16 +382,13 @@ The pool refuses to start when `slots` is below 1. A [cap on jobs](#configuratio
 
 ## Routing and fallback to GitHub-hosted runners
 
-Every machine of a repository carries two labels: `<identity>-local`, shared by all of them (for
-the identity `alpha`: `alpha-local`), and the label of its architecture, `<identity>-local-<arch>`
-(`alpha-local-arm64` on Apple silicon, usually `alpha-local-amd64` on Linux and WSL2). The `route`
-action emits `<identity>-local` when at least one machine has a fresh heartbeat, and the hosted label
-you pass otherwise. With `arch: arm64` or `arch: amd64` it counts only the machines of that
-architecture and emits their label, so a job that needs one architecture takes its label from such
-a step ([docs/routing.md](docs/routing.md#tie-a-job-to-one-architecture)). The workflow of
+Every machine of a repository carries the label `<identity>-local` (for the identity `alpha`:
+`alpha-local`) and the label of its architecture, `<identity>-local-<arch>`. The `route` action emits
+`<identity>-local` when at least one machine has a fresh heartbeat, and the hosted label you pass
+otherwise; with `arch` it counts only the machines of that architecture. The workflow of
 [step 3](#3-route-a-workflow) is the minimal form; [docs/routing.md](docs/routing.md) has the sharded
-form, every input and output, and the heartbeat format. `shuntman status --machines` shows every machine
-of the pool with its architecture and heartbeat ([runbook](docs/runbook.md#the-fleet)).
+form, `arch`, every input and output, and the heartbeat format. `shuntman status --machines` shows every
+machine of the pool ([runbook](docs/runbook.md#the-fleet)).
 
 With several machines, the marker can order them: `"machines": ["ALPHA", "BETA"]` lists heartbeat machine
 names (1 to 12 of `A-Z` and `0-9`, each once), and a machine it does not list comes after the listed ones,
@@ -420,7 +416,8 @@ The jobs still run, on the hosted label. With the workflow of step 3, the three 
 - The first warning: the newest heartbeat is too old. It names the machine and its age; here the Mac
   went quiet 42 hours ago. Start with `shuntman status` on that Mac, and see
   [CI went hosted](docs/runbook.md#ci-went-hosted).
-- The second warning: the newest heartbeat is more than 30 seconds ahead of the runner's clock.
+- The second warning: the newest heartbeat is more than 30 seconds ahead of the runner's clock; fix
+  that machine's clock.
 
 `mode: hosted` forces the hosted label and prints no annotation. The `fallback` input changes what
 `auto` does when no Mac is fresh: `wait` keeps the local label, so the jobs wait for a Mac, and `skip`
@@ -437,32 +434,12 @@ needs.
 
 ## Security model
 
-The pool serves private repositories that you own and trust. It is not a sandbox for untrusted
-code: everything a job runs is code from those repositories. In short:
-
-- The pool holds your `gh` login. It reads the token with `gh auth token` when it needs it and never
-  writes it to disk, logs it or passes it to a container. A job sees only the `GITHUB_TOKEN` its
-  workflow grants it.
-- A job container mounts only the read-only runner, with no host folders and no Docker socket. It
-  runs as a non-root user outside group root, with `--init`, a memory limit of at least 4 GiB and a limit of 4096
-  processes, and is removed after its job.
-- A public repository is refused. Before each runner starts, the pool needs GitHub's answer, at most a
-  minute old, that the repository is private; a failed check is a refusal.
-- Release binaries are built by this repository's CI and carry build provenance, which the installer
-  verifies before it places anything.
-- What a job can still reach: services bound to `127.0.0.1` on a Mac (through Docker Desktop's host
-  gateway); under Docker Desktop's WSL backend, through the same gateway, the pool's `/healthz`
-  bound to `127.0.0.1` in the WSL distro and a Windows listener on port 22 (whether Windows
-  services bound only to loopback are reachable was not measured); untested, under WSL2's mirrored
-  networking; on
-  Linux and WSL2, the host's services bound to `0.0.0.0`, and under WSL2 those of every distro on
-  the PC; your LAN and the internet. It can fill Docker's disk, because there is no disk
-  cap.
-  Anyone with write access to a repository can set its heartbeat variables and so steer the routing
-  (for example, queue jobs for a Mac that is not there); they can already edit its workflows.
-
-[SECURITY.md](SECURITY.md) has the threat model, each residual risk and how to report a
-vulnerability.
+The pool serves private repositories that you own and trust; it is not a sandbox for untrusted code.
+It holds your `gh` login and never passes the token to a job. A job gets a throwaway container as a
+non-root user, with no host folders and no Docker socket, but it can still reach your LAN, the
+internet and some host services, and fill Docker's disk. A public repository is refused, and release
+binaries carry build provenance that the installer verifies. [SECURITY.md](SECURITY.md) has the
+threat model, each residual risk and how to report a vulnerability.
 
 ## Compared with other self-hosted runner tools
 
@@ -498,10 +475,9 @@ max = 4      # a whole number, 1 or more
 vms = 2      # docker-class VMs at once, 1 to 4; 1 without it
 ```
 
-The file is `~/.config/shuntman/config.toml`; on a Mac, when only
-`~/Library/Application Support/shuntman/config.toml` exists, the pool reads that one
-([the exact rule](docs/runbook.md#limiting-concurrent-jobs)). Without the file, or without `max`, the
-slots alone decide. With it, at most `min(slots, max)` container jobs run, and container jobs and the
+The file is `~/.config/shuntman/config.toml` (`$XDG_CONFIG_HOME/shuntman/config.toml` for a pool
+started where that is set; [the details](docs/runbook.md#limiting-concurrent-jobs)). Without the
+file, or without `max`, the slots alone decide. With it, at most `min(slots, max)` container jobs run, and container jobs and the
 docker VMs together never exceed `max`. Each docker VM keeps its own 4 CPUs and 6 GiB of the Mac. The pool reads the file again every 30 seconds, so an edit
 takes effect without a restart; a lowered cap stops no running job. `shuntman status` shows the cap
 (`at most 4 jobs`), and `/healthz` as `"jobs":{"max":4}`. A file the pool cannot use is ignored,

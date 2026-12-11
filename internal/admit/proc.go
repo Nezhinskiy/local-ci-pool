@@ -27,9 +27,10 @@ type proc struct {
 	closeOnce sync.Once
 }
 
-// StartProc starts `path args...` in the pool's environment. The first line on the child's stdout is the grant; the child's stderr goes
-// to the default logger at debug. The request is not tied to ctx: it ends by
-// Withdraw or Close, so that coreslot can withdraw its ticket.
+// StartProc starts `path args...` in the pool's environment. The first line
+// on the child's stdout is the grant; the child's stderr goes to the default
+// logger at debug. The request ends by Withdraw or Close, so that coreslot can
+// withdraw its ticket.
 func StartProc(path string, args []string) (Proc, error) {
 	cmd := exec.Command(path, args...)
 	cmd.Stderr = &debugWriter{log: slog.Default().With(slog.String("child", "coreslot"))}

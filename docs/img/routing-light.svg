@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 376" width="800" height="376" role="img" aria-label="How route picks a runner">
+<title>How route picks a runner: your machines write heartbeats into repository variables; a GitHub-hosted route job reads them and sends the jobs to the machines' label, or applies the fallback when no heartbeat is fresh</title>
+<rect width="800" height="376" rx="12" fill="#FFFFFF"/>
+<rect x="20" y="24" width="236" height="112" rx="10" fill="#172420"/>
+<text x="138" y="58" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#F0EDE3">Your machines</text>
+<text x="138" y="82" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#C9D1CC">a Mac, a Linux PC, a Windows PC</text>
+<text x="138" y="99" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#C9D1CC">through WSL2</text>
+<text x="138" y="122" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#F0EDE3">each writes a heartbeat every 2 min</text>
+<rect x="282" y="24" width="236" height="112" rx="10" fill="#F6F4EC" stroke="#D9D4C4" stroke-width="1.5"/>
+<text x="400" y="58" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#1F2328">Repository variables</text>
+<text x="400" y="82" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5" fill="#1F2328">SHUNTMAN_HB_&lt;MACHINE&gt;</text>
+<text x="400" y="100" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" fill="#59636E">"&lt;epoch&gt; &lt;slots&gt; &lt;free&gt; &lt;arch&gt;"</text>
+<text x="400" y="122" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#59636E">no token in the repo</text>
+<rect x="544" y="24" width="236" height="112" rx="10" fill="#F6F4EC" stroke="#D9D4C4" stroke-width="1.5"/>
+<text x="662" y="58" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#1F2328">route job, GitHub-hosted</text>
+<text x="662" y="82" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5" fill="#1F2328">reads toJSON(vars)</text>
+<text x="662" y="108" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#59636E">any heartbeat at most</text>
+<text x="662" y="124" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#59636E">300 s old?</text>
+<path d="M256 80H275" stroke="#59636E" stroke-width="1.6"/><path d="M282 80l-8 -4.5v9z" fill="#59636E"/>
+<path d="M518 80H537" stroke="#59636E" stroke-width="1.6"/><path d="M544 80l-8 -4.5v9z" fill="#59636E"/>
+<path d="M662 136V180C662 192 654 200 642 200H400" fill="none" stroke="#172420" stroke-width="6"/>
+<path d="M400 200H240C222 200 210 212 210 230V250" fill="none" stroke="#172420" stroke-width="6"/>
+<path d="M400 200H404C460 200 460 224 510 224H570C588 224 600 236 600 250" fill="none" stroke="#E9B04D" stroke-width="6"/>
+<path d="M400 200L391 179" stroke="#172420" stroke-width="4.5" stroke-linecap="round"/>
+<circle cx="389" cy="174" r="7" fill="#E9B04D"/>
+<circle cx="400" cy="200" r="7.5" fill="#172420"/><circle cx="400" cy="200" r="2.4" fill="#FFFFFF"/>
+<text x="300" y="192" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#59636E">yes</text>
+<text x="470" y="238" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#9C6B0A">no</text>
+<rect x="20" y="250" width="380" height="106" rx="10" fill="#172420"/>
+<text x="210" y="282" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5" fill="#F0EDE3">runs-on: &lt;identity&gt;-local</text>
+<text x="210" y="306" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#C9D1CC">one throwaway container per job, on your machine</text>
+<text x="210" y="330" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" fill="#C9D1CC">with arch: &lt;identity&gt;-local-&lt;arch&gt;</text>
+<rect x="420" y="250" width="360" height="106" rx="10" fill="#F6F4EC" stroke="#E9B04D" stroke-width="1.5"/>
+<text x="600" y="282" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5" fill="#9C6B0A">fallback: hosted (default)</text>
+<text x="600" y="306" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#1F2328">runs-on: your hosted-label, e.g. ubuntu-24.04</text>
+<text x="600" y="330" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#59636E">or wait for a machine, or skip (gate the jobs with if:)</text></svg>

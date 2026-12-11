@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -11,7 +10,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"time"
 
 	"github.com/moby/moby/client"
@@ -33,21 +31,31 @@ func realServices() services {
 		newPool:      newRealPool,
 		newForgetter: newRealForgetter,
 		localName:    machine.LocalName,
-		thisMachine:  thisMachine,
+		startDeps:    func() (supervisor.Deps, error) { return startDeps(false) },
 		fetchHealth:  fetchHealth,
 		goos:         runtime.GOOS,
 		now:          time.Now,
 	}
 }
 
-func newRealPool(cfg supervisor.Config, log *slog.Logger) (pool, varWriter, error) {
+// startDeps are what the pool's start-up check reads (CheckStart): the host
+// and Docker, found as newDockerClient does with env.
+func startDeps(env bool) (supervisor.Deps, error) {
 	host, err := machine.HostOf(runtime.GOOS)
 	if err != nil {
-		return nil, nil, err
+		return supervisor.Deps{}, err
 	}
-	docker, err := newDockerClient()
+	docker, err := newDockerClient(env)
 	if err != nil {
-		return nil, nil, fmt.Errorf("creating the Docker client: %w", err)
+		return supervisor.Deps{}, fmt.Errorf("creating the Docker client: %w", err)
+	}
+	return supervisor.Deps{Host: host, Docker: docker}, nil
+}
+
+func newRealPool(cfg supervisor.Config, log *slog.Logger) (pool, varWriter, error) {
+	deps, err := startDeps(true)
+	if err != nil {
+		return nil, nil, err
 	}
 	cache, err := os.UserCacheDir()
 	if err != nil {
@@ -64,31 +72,22 @@ func newRealPool(cfg supervisor.Config, log *slog.Logger) (pool, varWriter, erro
 	tok := ghauth.NewSource(nil)
 	gh := github.New(tok, "")
 	var sup *supervisor.Supervisor
-	sup = supervisor.New(cfg, supervisor.Deps{
-		Docker:  docker,
-		GitHub:  gh,
-		Token:   tok,
-		Clients: supervisor.NewClientFactory(""),
-		// The mirrors are derived state: deleting them costs a fetch.
-		// git authenticates with the token the pool already holds: a `gh`
-		// per git call reads the keychain each time, which a loaded Mac can
-		// make time out.
-		Mirror: mirror.Mirror{Root: filepath.Join(cache, "shuntman", "mirror"), Token: tok.Token},
-		Log:    log,
-		Host:   host,
-		Serve:  health.Serve(func() supervisor.Snapshot { return sup.Snapshot() }, supportDir(), log),
-		// The settings file at its default path, read at start and on every
-		// watchdog tick.
-		Settings: config.NewFile(nil, log).Load,
-		// The host's memory, which bounds a job's memory share; none on WSL.
-		HostMem:  machine.HostMemory(host),
-		VM:       vmBackend(host, home),
-		StateDir: supportDir(),
-		// A docker VM waits for the installed coreslot to admit its room,
-		// asked through `shuntman hold`; without coreslot it starts at once.
-		Coreslot: findCoreslot(home),
-		Self:     self,
-	})
+	deps.GitHub, deps.Token, deps.Clients, deps.Log = gh, tok, supervisor.NewClientFactory(""), log
+	// The mirrors are derived state: deleting them costs a fetch. git
+	// authenticates with the token the pool already holds: a `gh` per git call
+	// reads the keychain each time, which a loaded Mac can make time out.
+	deps.Mirror = mirror.Mirror{Root: filepath.Join(cache, "shuntman", "mirror"), Token: tok.Token}
+	deps.Serve = health.Serve(func() supervisor.Snapshot { return sup.Snapshot() }, supportDir(), log)
+	// The settings file at its default path, read at start and on every
+	// watchdog tick.
+	deps.Settings = config.NewFile(nil, log).Load
+	// The host's memory, which bounds a job's memory share; none on WSL.
+	deps.HostMem = machine.HostMemory(deps.Host)
+	deps.VM, deps.StateDir = vmBackend(deps.Host, home), supportDir()
+	// A docker VM waits for the installed coreslot to admit its room, asked
+	// through `shuntman hold`; without coreslot it starts at once.
+	deps.Coreslot, deps.Self = findCoreslot(home), self
+	sup = supervisor.New(cfg, deps)
 	return sup, gh, nil
 }
 
@@ -131,56 +130,20 @@ func newRealForgetter() (forgetter, error) {
 // newDockerClient connects to DOCKER_HOST, else to the first socket of
 // knownSockets that exists: under launchd DOCKER_HOST is unset, and the socket
 // of Docker Desktop, OrbStack or Colima may be reachable only at a path under
-// the home directory.
-func newDockerClient() (*client.Client, error) {
-	opts := []client.Opt{client.FromEnv}
+// the home directory. Without env it reads no DOCKER_ variable, as the pool
+// under launchd or systemd, which is given none, finds Docker.
+func newDockerClient(env bool) (*client.Client, error) {
+	var opts []client.Opt
+	getenv := func(string) string { return "" }
+	if env {
+		opts, getenv = append(opts, client.FromEnv), os.Getenv
+	}
 	if home, err := os.UserHomeDir(); err == nil {
-		if h := dockerHost(os.Getenv, knownSockets(home)); h != "" {
+		if h := dockerHost(getenv, knownSockets(home)); h != "" {
 			opts = append(opts, client.WithHost(h))
 		}
 	}
 	return client.New(opts...)
-}
-
-// thisMachine derives this machine's name and slots as the pool does at
-// start, from the host name and Docker's memory and CPUs, with the reasons
-// the pool would refuse them.
-func thisMachine(ctx context.Context) machineDefaults {
-	var d machineDefaults
-	var why []string
-	host, err := machine.HostOf(runtime.GOOS)
-	if err != nil {
-		why = append(why, err.Error())
-	}
-	if d.Machine, err = machine.LocalName(ctx); err != nil {
-		if errors.Is(err, machine.ErrHostName) {
-			err = fmt.Errorf("%w: %s", err, machine.HostNameFix(host))
-		}
-		why = append(why, err.Error())
-	}
-	if fp, err := dockerFingerprint(ctx); err != nil {
-		why = append(why, "reading Docker: "+err.Error())
-	} else if d.Slots = machine.Slots(host, fp.Mem, fp.CPUs); d.Slots < 1 {
-		why = append(why, machine.TooSmall(host, fp))
-	}
-	d.Reason = strings.Join(why, "; ")
-	return d
-}
-
-// dockerFingerprint is Docker's memory and CPUs, asked within 10 seconds.
-func dockerFingerprint(ctx context.Context) (machine.Fingerprint, error) {
-	docker, err := newDockerClient()
-	if err != nil {
-		return machine.Fingerprint{}, err
-	}
-	defer func() { _ = docker.Close() }()
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	res, err := docker.Info(ctx, client.InfoOptions{})
-	if err != nil {
-		return machine.Fingerprint{}, err
-	}
-	return machine.Fingerprint{Mem: res.Info.MemTotal, CPUs: res.Info.NCPU}, nil
 }
 
 // supportDir is the pool's directory, where the installer puts the binary and

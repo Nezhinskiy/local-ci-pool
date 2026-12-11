@@ -1,14 +1,11 @@
 #!/usr/bin/env bash
-# Install, upgrade or remove the pool on this Mac or Linux host.
-#
-#   install.sh [--version vX.Y.Z] [--dry-run] [--replace-other-user]
-#   install.sh --uninstall [--dry-run]
+# Install, upgrade or remove the pool on this Mac or Linux host (see --help).
 #
 # The release archive is downloaded with gh and its build provenance is verified
 # before anything is placed; a failed verification installs nothing. On macOS the
 # script writes the binary, one launchd agent and its log directory; on Linux the
-# binary and, with sudo, one systemd system unit that runs the pool as you.
-# Neither it nor the pool writes configuration: `config.toml` is yours.
+# binary and, with sudo, one systemd system unit that runs the pool as you. It
+# writes no configuration.
 #
 # macOS ships bash 3.2, so this script avoids newer bash features.
 set -euo pipefail
@@ -24,30 +21,17 @@ BIN_DIR="$SUPPORT_DIR/bin"
 BIN="$BIN_DIR/shuntman"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 LOG_DIR="$HOME/Library/Logs/shuntman"
-# The settings file the installed pool reads. The pool does not inherit
-# your shell's environment (its agent sets PATH only), so a shell's
-# XDG_CONFIG_HOME does not reach it, and it resolves ~/.config, or the macOS
-# fallback beside bin/ when only that file exists. This script assumes that no
-# XDG_CONFIG_HOME was set for launchd itself with launchctl setenv, which would
-# reach the pool (launchctl getenv XDG_CONFIG_HOME prints such a value).
-SETTINGS_XDG="$HOME/.config/shuntman/config.toml"
-SETTINGS_MAC="$SUPPORT_DIR/config.toml"
 DOMAIN="gui/$(id -u)"
 OS="$(uname -s)"
 # Tests point ROOT at a directory that stands in for / on Linux: the kernel
 # release, systemd's run directory and the unit directory are read under it.
 ROOT="${SHUNTMAN_INSTALL_ROOT:-}"
 
-# A stopping pool drains for at most 40 minutes plus 3 to clean up. The
-# installer sends it SIGTERM itself and waits up to WAIT_LIMIT for its process
-# to exit, then as long again for launchd to let go of the agent and for the
-# health address to come free. launchd is not trusted with the drain: macOS
-# clamps a LaunchAgent's ExitTimeOut to 60 s (the plist's 2700 is reported as
-# "exit timeout = 60" by launchctl print on macOS 27.0.1), and SIGKILLs the
-# pool then. The knobs below exist so that the tests do not wait for real.
+# A stopping pool drains for at most 40 minutes plus 3 to clean up
+# (stop_seconds in "shuntman print-defaults"; STOP_MINUTES rounds it up for the
+# messages). Each wait of a stop gives up after WAIT_LIMIT seconds. The
+# SHUNTMAN_INSTALL_* knobs let the tests not wait for real.
 WAIT_LIMIT="${SHUNTMAN_INSTALL_WAIT_LIMIT:-2760}"
-# STOP_MINUTES is the longest stop of the pool, its drain plus the work after
-# it (stop_seconds in "shuntman print-defaults"), rounded up; messages only.
 STOP_MINUTES=43
 WAIT_POLL="${SHUNTMAN_INSTALL_POLL:-2}"
 WAIT_PROGRESS="${SHUNTMAN_INSTALL_PROGRESS:-60}"
@@ -85,7 +69,6 @@ case "$OS" in
     SUPPORT_DIR="$HOME/.local/share/shuntman"
     BIN_DIR="$SUPPORT_DIR/bin"
     BIN="$BIN_DIR/shuntman"
-    SETTINGS_MAC=""
     SERVICE="shuntman"
     UNIT="$ROOT/etc/systemd/system/$SERVICE.service"
     ME="$(id -un)"
@@ -99,44 +82,19 @@ case "$OS" in
 esac
 
 usage() {
-  if [ "$OS" = Linux ]; then
-    cat <<'EOF'
+  cat <<'EOF'
 usage: install.sh [--version vX.Y.Z] [--dry-run] [--replace-other-user]
        install.sh --uninstall [--dry-run]
 
   --version vX.Y.Z      install this release instead of the latest
   --dry-run             verify the release, then print what would be placed or
                         run, every sudo command included
-  --replace-other-user  replace the pool another user installed on this host
-                        (one pool runs per host)
-  --uninstall           stop the pool (sudo systemctl stop, which waits until it
-                        has finished its jobs and exited, up to 45 minutes),
-                        disable and remove its systemd unit, delete this
-                        machine's heartbeat variables (shuntman forget), then
-                        remove the binary
+  --uninstall           let the pool finish its jobs and stop, delete this
+                        machine's heartbeat variables, then remove the pool
+  --replace-other-user  Linux only: replace the pool another user installed on
+                        this host (one pool runs per host)
 
-The pool runs as a systemd system unit with User= set to you, so installing,
-upgrading and removing it run sudo for systemctl, journalctl (only when the
-journal is not readable without it) and the unit file. A long drain can outlast
-sudo's credential cache; the installer runs sudo true after the wait, so a
-password prompt may come there.
-EOF
-    return
-  fi
-  cat <<'EOF'
-usage: install.sh [--version vX.Y.Z] [--dry-run]
-       install.sh --uninstall [--dry-run]
-
-  --version vX.Y.Z  install this release instead of the latest
-  --dry-run         verify the release, then print what would be placed or run
-  --uninstall       stop the pool (SIGTERM, then wait until it has finished
-                    its jobs and exited, up to 46 minutes), unload it from
-                    launchd, then delete this Mac's heartbeat variables
-                    (shuntman forget), then remove the agent and the binary
-
-An upgrade stops the running pool the same way before it replaces anything.
-The installer sends the signal itself because launchd gives an agent at most
-60 seconds to exit before it kills it, whatever the plist asks for.
+docs/runbook.md has the details.
 EOF
 }
 
@@ -274,13 +232,10 @@ check_linux_host() {
   check_unit_owner
 }
 
-# check_unit_owner stops before replacing a pool another user installed: the
-# unit name is fixed and the health port is the single-instance lock, so one
-# pool runs per host. No adversary: whoever runs this has sudo and can replace
-# the unit by hand. It stops an honest mistake on a shared host, a second
-# developer draining and replacing the first one's pool, whose owner is not
-# there to agree; its anchor is the unit's User= line, which only root writes.
-# --replace-other-user is that agreement.
+# check_unit_owner refuses to drain and replace a pool another user installed
+# (the unit name is fixed, so one pool runs per host) unless --replace-other-user
+# says so. It stops a mistake on a shared host, not an adversary: whoever runs
+# this has sudo. The owner is the unit's User= line, which only root writes.
 check_unit_owner() {
   local owner
   [ -f "$UNIT" ] || return 0
@@ -395,15 +350,10 @@ fetch() {
 
   say "verifying the build provenance of $(basename "$archive")"
   # The archive must come from this repository's release workflow, run for
-  # this very tag, on a GitHub-hosted runner when this gh can check that.
-  local help deny=""
-  help="$(gh attestation verify --help 2>&1 || true)"
-  case "$help" in
-    *--deny-self-hosted-runners*) deny="--deny-self-hosted-runners" ;;
-  esac
+  # this very tag on a GitHub-hosted runner.
   if ! gh attestation verify "$archive" --repo "$REPO" \
     --signer-workflow "$REPO/.github/workflows/release.yml" \
-    --source-ref "refs/tags/$VERSION" ${deny:+"$deny"}; then
+    --source-ref "refs/tags/$VERSION" --deny-self-hosted-runners; then
     die "the attestation of $(basename "$archive") did not verify; nothing was installed"
   fi
 
@@ -484,17 +434,12 @@ pid_in() {
   done <<< "$1"
 }
 
-# agent_pid prints the pid launchd reports for the agent, or nothing when the
-# agent is not loaded or not running.
-agent_pid() {
-  pid_in "$(agent_print)"
-}
-
-# launchd_let_go PID reports whether launchctl print shows that the agent no
-# longer runs PID: it names another pid, or says "state = not running". An
-# empty or failed print shows nothing either way.
-launchd_let_go() {
+# pool_gone PID reports whether the process PID has exited, or launchctl print
+# shows that the agent no longer runs it: it names another pid, or says
+# "state = not running". An empty or failed print shows nothing either way.
+pool_gone() {
   local out now
+  kill -0 "$1" 2> /dev/null || return 0
   out="$(agent_print)"
   now="$(pid_in "$out")"
   if [ -n "$now" ]; then
@@ -507,17 +452,37 @@ launchd_let_go() {
   return 1
 }
 
+# wait_until WHAT GIVE_UP COMMAND [ARG...] runs COMMAND every WAIT_POLL seconds
+# until it succeeds, saying so every WAIT_PROGRESS seconds. After WAIT_LIMIT
+# seconds it dies with GIVE_UP, its @WAITED@ replaced by the seconds waited;
+# whatever it waited for still runs then, so the "stopped" line would be false.
+wait_until() {
+  local what="$1" give_up="$2" began="$SECONDS" next="$WAIT_PROGRESS" waited
+  shift 2
+  until "$@"; do
+    waited=$((SECONDS - began))
+    if [ "$waited" -ge "$WAIT_LIMIT" ]; then
+      STOPPED=0
+      die "${give_up//@WAITED@/$waited}"
+    fi
+    if [ "$waited" -ge "$next" ]; then
+      say "still waiting for $what (${waited}s)"
+      next=$((next + WAIT_PROGRESS))
+    fi
+    sleep "$WAIT_POLL"
+  done
+}
+
 # already_stopping PID reports whether the pool process PID was already asked
 # to stop (by an earlier run of this script, or by hand): its log has the
 # "stopping: draining every project" line after its own "pool starting" line,
-# which names its pid. A start line without a pid (v0.1.0) counts as its own.
-# The pool restores the default action of SIGTERM after the first one, so a
-# second SIGTERM would kill it mid-drain.
+# which names its pid. The pool restores the default action of SIGTERM after
+# the first one, so a second SIGTERM would kill it mid-drain.
 already_stopping() {
   [ -f "$LOG_DIR/shuntman.log" ] || return 1
   awk -v pid="$1" '
     index($0, "msg=\"pool starting\"") {
-      ours = ($0 !~ / pid=[0-9]/) || ($0 ~ (" pid=" pid "( |$)"))
+      ours = ($0 ~ (" pid=" pid "( |$)"))
       stopping = 0
       next
     }
@@ -527,23 +492,14 @@ already_stopping() {
 }
 
 # stop_pool sends the running pool SIGTERM, unless it is already draining, and
-# waits until its process has exited, for at most WAIT_LIMIT seconds, saying so
-# every WAIT_PROGRESS seconds. The pool then finishes its running jobs (up to
-# STOP_MINUTES), deletes its scale sets and exits 0, which launchd does not
-# restart (KeepAlive SuccessfulExit=false). The signal comes from here and not
-# from launchctl bootout: launchd clamps a LaunchAgent's exit timeout to 60 s
-# and SIGKILLs a pool still draining after that, losing its running jobs.
-#
-# The process counts as exited when it is gone, or when launchd reports
-# another pid for the agent or says it is not running: a pid reused by another
-# process is not waited for. A print that fails or shows no pid without saying
-# "not running" proves nothing, so the wait goes on while the process lives.
-# A pool that exits non-zero mid-drain (a fatal error) is restarted by launchd
-# (KeepAlive, at most once per 30 s ThrottleInterval); a new process is then
-# booted out by the next step, and the jobs the old one left running are kept
-# by the pool that starts after the install.
+# waits until it is gone (pool_gone: a reused pid is not waited for). The pool
+# finishes its running jobs, deletes its scale sets and exits 0, which launchd
+# does not restart. The signal comes from here, not from launchctl bootout,
+# which SIGKILLs a pool still draining after 60 s. A pool that exits non-zero
+# mid-drain is restarted by launchd and then booted out by the next step; the
+# next pool keeps the jobs the old one left running.
 stop_pool() {
-  local out pid began next waited
+  local out pid
   out="$(agent_print)"
   pid="$(pid_in "$out")"
   if [ -z "$pid" ]; then
@@ -563,27 +519,13 @@ stop_pool() {
       die "cannot signal the pool (pid $pid); nothing was changed"
     fi
   fi
-  began="$SECONDS"
-  next="$WAIT_PROGRESS"
-  while kill -0 "$pid" 2> /dev/null && ! launchd_let_go "$pid"; do
-    waited=$((SECONDS - began))
-    if [ "$waited" -ge "$WAIT_LIMIT" ]; then
-      STOPPED=0 # the pool is still running, so the "stopped" line would be false
-      die "the pool (pid $pid) is still finishing its jobs ${waited}s after it was asked to stop. Nothing was replaced or removed. It exits once its drain ends, and launchd does not restart it then (workflows fall back to hosted runners). Do not signal it again or unload it with launchctl bootout: either kills it before its jobs finish. Run this script again after it has exited ('drained' in $LOG_DIR/shuntman.log)"
-    fi
-    if [ "$waited" -ge "$next" ]; then
-      say "still waiting for the pool to finish its jobs and exit (${waited}s)"
-      next=$((next + WAIT_PROGRESS))
-    fi
-    sleep "$WAIT_POLL"
-  done
+  wait_until "the pool to finish its jobs and exit" "the pool (pid $pid) is still finishing its jobs @WAITED@s after it was asked to stop. Nothing was replaced or removed. It exits once its drain ends, and launchd does not restart it then (workflows fall back to hosted runners). Do not signal it again or unload it with launchctl bootout: either kills it before its jobs finish. Run this script again after it has exited ('drained' in $LOG_DIR/shuntman.log)" pool_gone "$pid"
   say "the pool has exited"
 }
 
 # bootout_agent asks launchd to unload the agent, whose process stop_pool has
-# already seen exit, so this is quick. It still does not rely on the call to
-# block: wait_gone is what decides. "Not loaded" is the normal case on a first
-# install.
+# already seen exit; wait_gone decides when it is done. "Not loaded" is the
+# normal case on a first install.
 bootout_agent() {
   local err
   if ! err="$(launchctl bootout "$DOMAIN/$LABEL" 2>&1)"; then
@@ -594,48 +536,29 @@ bootout_agent() {
   fi
 }
 
-# wait_gone polls launchd until it no longer knows the agent, for at most
-# WAIT_LIMIT seconds, and says so every WAIT_PROGRESS seconds.
-wait_gone() {
-  local began="$SECONDS" next="$WAIT_PROGRESS" waited
-  while launchctl print "$DOMAIN/$LABEL" > /dev/null 2>&1; do
-    waited=$((SECONDS - began))
-    if [ "$waited" -ge "$WAIT_LIMIT" ]; then
-      STOPPED=0 # the message below says what is running
-      die "launchd still has $DOMAIN/$LABEL ${waited}s after the bootout. No installed file was changed, and the pool it ran was asked to stop, so nothing serves this Mac (workflows fall back to hosted runners). Check 'launchctl print $DOMAIN/$LABEL' and $LOG_DIR/shuntman.log, then run this script again"
-    fi
-    if [ "$waited" -ge "$next" ]; then
-      say "still waiting for launchd to unload the agent (${waited}s)"
-      next=$((next + WAIT_PROGRESS))
-    fi
-    sleep "$WAIT_POLL"
-  done
+agent_unloaded() {
+  ! launchctl print "$DOMAIN/$LABEL" > /dev/null 2>&1
 }
 
-# wait_port_free polls the health address until nothing accepts a connection
-# on it, for at most WAIT_LIMIT seconds, saying so every WAIT_PROGRESS seconds.
-# launchd can stop listing an agent whose process is still draining; a new pool
-# started then cannot bind the address, exits with "terminal: already running"
-# and is not restarted. curl's exit status 7 is "could not connect".
+# wait_gone waits until launchd no longer knows the agent.
+wait_gone() {
+  wait_until "launchd to unload the agent" "launchd still has $DOMAIN/$LABEL @WAITED@s after the bootout. No installed file was changed, and the pool it ran was asked to stop, so nothing serves this Mac (workflows fall back to hosted runners). Check 'launchctl print $DOMAIN/$LABEL' and $LOG_DIR/shuntman.log, then run this script again" agent_unloaded
+}
+
+# port_free ADDR reports whether nothing accepts a connection on ADDR (curl's
+# exit status 7 is "could not connect").
+port_free() {
+  local rc=0
+  curl -s -o /dev/null --max-time 2 "http://$1/healthz" > /dev/null 2>&1 || rc=$?
+  [ "$rc" = 7 ]
+}
+
+# wait_port_free waits until nothing answers on the health address. launchd can
+# stop listing an agent whose process is still draining; a new pool started
+# then cannot bind the address, exits with "terminal: already running" and is
+# not restarted.
 wait_port_free() {
-  local addr="$1" began="$SECONDS" next="$WAIT_PROGRESS" waited rc
-  while :; do
-    rc=0
-    curl -s -o /dev/null --max-time 2 "http://$addr/healthz" > /dev/null 2>&1 || rc=$?
-    if [ "$rc" = 7 ]; then
-      return 0
-    fi
-    waited=$((SECONDS - began))
-    if [ "$waited" -ge "$WAIT_LIMIT" ]; then
-      STOPPED=0 # a process still holds the address, so the "stopped" line would be false
-      die "something still answers on $addr ${waited}s after launchd let go of the pool: the old pool may still be finishing its jobs. No installed file was changed, but nothing restarts the pool once it exits. Check 'lsof -iTCP@$addr -sTCP:LISTEN' and $LOG_DIR/shuntman.log, then run this script again"
-    fi
-    if [ "$waited" -ge "$next" ]; then
-      say "still waiting for the old pool to release $addr (${waited}s)"
-      next=$((next + WAIT_PROGRESS))
-    fi
-    sleep "$WAIT_POLL"
-  done
+  wait_until "the old pool to release $1" "something still answers on $1 @WAITED@s after launchd let go of the pool: the old pool may still be finishing its jobs. No installed file was changed, but nothing restarts the pool once it exits. Check 'lsof -iTCP@$1 -sTCP:LISTEN' and $LOG_DIR/shuntman.log, then run this script again" port_free "$1"
 }
 
 # bootstrap_agent loads the agent. A short retry covers launchd still tearing
@@ -739,38 +662,8 @@ wait_new_pool() {
   fi
 }
 
-# settings_in_use prints the settings file the installed pool reads,
-# resolved as the pool does: SETTINGS_XDG when it exists, else SETTINGS_MAC
-# when it exists, else nothing. A dangling symlink does not exist (stat fails),
-# so a dangling SETTINGS_XDG leaves the pool reading SETTINGS_MAC.
-settings_in_use() {
-  if [ -e "$SETTINGS_XDG" ]; then
-    printf '%s' "$SETTINGS_XDG"
-  elif [ -n "$SETTINGS_MAC" ] && [ -e "$SETTINGS_MAC" ]; then
-    printf '%s' "$SETTINGS_MAC"
-  fi
-}
-
-# warn_foreign_xdg says that a shell's XDG_CONFIG_HOME other than ~/.config is
-# not where the installed pool looks for its settings: the pool does not
-# inherit the shell's environment. It matters only when a settings file sits
-# under that XDG_CONFIG_HOME, which the installed pool never reads.
-warn_foreign_xdg() {
-  local xdg="${XDG_CONFIG_HOME:-}"
-  case "$xdg" in
-    /*) ;;
-    *) return 0 ;;
-  esac
-  xdg="${xdg%/}"
-  [ "$xdg" != "$HOME/.config" ] || return 0
-  if [ -e "$xdg/shuntman/config.toml" ]; then
-    warn "XDG_CONFIG_HOME is set in this shell, but the installed pool does not inherit the shell's environment: the installed pool reads its settings from $SETTINGS_XDG, not $xdg/shuntman/config.toml"
-  fi
-}
-
 install_pool() {
   check_prerequisites
-  warn_foreign_xdg
   fetch
   local addr
   addr="$(health_addr "$TMP/x/shuntman")"
@@ -836,33 +729,22 @@ render_unit() {
     -e "s|@BIN@|$(unit_escape "$BIN")|g" -e "s|@PATH@|$(unit_escape "$UNIT_PATH")|g"
 }
 
-# unit_stop asks systemd to stop the pool and waits until it has, for at most
-# WAIT_LIMIT seconds, saying so every WAIT_PROGRESS seconds. The pool drains
-# first (up to STOP_MINUTES); systemd does not restart a unit it was told to
-# stop. --no-block keeps the wait, and its limit, here.
+unit_inactive() {
+  case "$(systemctl is-active "$SERVICE" 2> /dev/null || true)" in
+    active | activating | deactivating | reloading | refreshing) return 1 ;;
+  esac
+}
+
+# unit_stop asks systemd to stop the pool and waits until it has. The pool
+# drains first; systemd does not restart a unit it was told to stop.
+# --no-block keeps the wait, and its limit, here.
 unit_stop() {
-  local began="$SECONDS" next="$WAIT_PROGRESS" waited
   if [ ! -f "$UNIT" ]; then
     say "no pool is installed"
     return 0
   fi
   sudo systemctl stop --no-block "$SERVICE"
-  while :; do
-    case "$(systemctl is-active "$SERVICE" 2> /dev/null || true)" in
-      active | activating | deactivating | reloading | refreshing) ;;
-      *) break ;;
-    esac
-    waited=$((SECONDS - began))
-    if [ "$waited" -ge "$WAIT_LIMIT" ]; then
-      STOPPED=0 # the message below says what runs
-      die "the pool is still finishing its jobs ${waited}s after it was asked to stop. Nothing was replaced or removed. systemd keeps draining it and does not restart it after (workflows fall back to hosted runners). Run this script again once 'systemctl is-active $SERVICE' no longer says deactivating"
-    fi
-    if [ "$waited" -ge "$next" ]; then
-      say "still waiting for the pool to finish its jobs and exit (${waited}s)"
-      next=$((next + WAIT_PROGRESS))
-    fi
-    sleep "$WAIT_POLL"
-  done
+  wait_until "the pool to finish its jobs and exit" "the pool is still finishing its jobs @WAITED@s after it was asked to stop. Nothing was replaced or removed. systemd keeps draining it and does not restart it after (workflows fall back to hosted runners). Run this script again once 'systemctl is-active $SERVICE' no longer says deactivating" unit_inactive
   say "the pool has stopped"
 }
 
@@ -960,13 +842,13 @@ uninstall_pool() {
     check_unit_owner
     act "stop the pool, if it runs: sudo systemctl stop --no-block $SERVICE, then wait until systemctl is-active $SERVICE no longer says deactivating (it finishes its jobs first, up to $STOP_MINUTES minutes; gives up after $WAIT_LIMIT s and changes nothing)" unit_stop
     act "disable and remove the unit: sudo systemctl disable $SERVICE, sudo rm -f $UNIT, sudo systemctl daemon-reload" remove_unit
-    uninstall_tail "this machine's" "$BIN" "the cache in $HOME/.cache/shuntman and the pool's lines in the journal"
+    uninstall_tail "this machine's" "$BIN" "the cache in $HOME/.cache/shuntman, the pool's lines in the journal"
     return
   fi
   act "stop the pool, if it runs: kill -TERM <the pid launchctl print reports>, then wait until it has exited (it finishes its jobs first, up to $STOP_MINUTES minutes; gives up after $WAIT_LIMIT s and changes nothing)" stop_pool
   act "unload the agent: launchctl bootout $DOMAIN/$LABEL" bootout_agent
   act "wait until launchd no longer lists it (gives up after $WAIT_LIMIT s)" wait_gone
-  uninstall_tail "this Mac's" "$PLIST and $BIN" "logs in $LOG_DIR and the cache in $HOME/Library/Caches/shuntman"
+  uninstall_tail "this Mac's" "$PLIST and $BIN" "logs in $LOG_DIR, the cache in $HOME/Library/Caches/shuntman"
 }
 
 # uninstall_tail WHOSE REMOVED KEPT forgets the heartbeats while the binary is
@@ -978,12 +860,7 @@ uninstall_tail() {
     warn "no binary at $BIN; skipping the heartbeat cleanup (the variables go stale within five minutes)"
   fi
   act "remove $2" remove_files
-  say "left in place: $3"
-  local p
-  p="$(settings_in_use)"
-  if [ -n "$p" ]; then
-    say "kept $p: your settings; delete it yourself if you no longer want it"
-  fi
+  say "left in place: $3 and your settings, if any, in $HOME/.config/shuntman"
 }
 
 main() {
