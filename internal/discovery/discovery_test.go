@@ -79,8 +79,8 @@ func TestParseMarkerForms(t *testing.T) {
 			if got.Image != tc.want.Image || got.Dockerfile != tc.want.Dockerfile || strings.Join(got.Inputs, ",") != strings.Join(tc.want.Inputs, ",") {
 				t.Fatalf("got %+v, want %+v", got, tc.want)
 			}
-			if strings.Join(got.Order(), ",") != strings.Join(tc.want.Machines, ",") || (got.Order() == nil) != (tc.want.Machines == nil) {
-				t.Fatalf("order: got %q, want %q", got.Order(), tc.want.Machines)
+			if strings.Join(got.Machines, ",") != strings.Join(tc.want.Machines, ",") || (got.Machines == nil) != (tc.want.Machines == nil) {
+				t.Fatalf("machines: got %q, want %q", got.Machines, tc.want.Machines)
 			}
 			if strings.Join(got.Arch, ",") != strings.Join(tc.want.Arch, ",") {
 				t.Fatalf("arch: got %q, want %q", got.Arch, tc.want.Arch)
@@ -144,10 +144,10 @@ func TestParseMarkerForms(t *testing.T) {
 		"machine listed twice":           {`{"image":"x@` + digest + `","machines":["ALPHA","BETA","ALPHA"]}`, "twice"},
 		"machines not an array":          {`{"image":"x@` + digest + `","machines":"ALPHA"}`, ""},
 		"no machines":                    {`{"image":"x@` + digest + `","machines":[]}`, "at least one"},
-		"no architectures":               {`{"image":"x@` + digest + `","arch":[]}`, "marker arch must name at least one architecture"},
-		"GitHub's x64":                   {`{"image":"x@` + digest + `","arch":["x64"]}`, `marker arch "x64" must be arm64 or amd64`},
-		"upper-case ARM64":               {`{"image":"x@` + digest + `","arch":["ARM64"]}`, `marker arch "ARM64" must be arm64 or amd64`},
-		"architecture listed twice":      {`{"image":"x@` + digest + `","arch":["arm64","arm64"]}`, `marker arch "arm64" is listed twice`},
+		"no architectures":               {`{"image":"x@` + digest + `","arch":[]}`, "marker arch must name at least one"},
+		"GitHub's x64":                   {`{"image":"x@` + digest + `","arch":["x64"]}`, `marker arch: "x64" must be arm64 or amd64`},
+		"upper-case ARM64":               {`{"image":"x@` + digest + `","arch":["ARM64"]}`, `marker arch: "ARM64" must be arm64 or amd64`},
+		"architecture listed twice":      {`{"image":"x@` + digest + `","arch":["arm64","arm64"]}`, `marker arch: "arm64" is listed twice`},
 		"arch not an array":              {`{"image":"x@` + digest + `","arch":"arm64"}`, ""},
 	}
 	for name, tc := range bad {
@@ -671,7 +671,7 @@ func TestCacheNeverKeepsAFailedRead(t *testing.T) {
 	}
 }
 
-// Review focus 1: the listing and the re-check disagree on the default branch.
+// A cached pass reads the marker at the re-checked default branch.
 func TestCacheReadsAtTheRecheckedDefaultBranch(t *testing.T) {
 	src, c, _ := cached()
 	src.repos["o/alpha"] = github.Repo{FullName: "o/alpha", Name: "alpha", DefaultBranch: "trunk", Private: true}
@@ -682,8 +682,8 @@ func TestCacheReadsAtTheRecheckedDefaultBranch(t *testing.T) {
 	}
 }
 
-// Review focus 2: a served repository turned public while its marker is
-// cached is caught by the re-check of that pass.
+// A served repository turned public while its marker is cached is caught by
+// the re-check of that pass.
 func TestCacheARepositoryTurnedPublicIsNotServed(t *testing.T) {
 	src, c, _ := cached()
 	pass(t, src, c)
