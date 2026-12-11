@@ -327,8 +327,10 @@ func TestRouteNeedsJq(t *testing.T) {
 }
 
 // The action hands every input to route.sh in the environment variable named
-// after it, never splices an expression into the script, and takes every
-// output from the route step; an optional input has a default.
+// after it, never splices an expression into a script (one run: line, no
+// ${{ in it), and takes every output from the route step. The optional
+// inputs' defaults are the documented ones. Mutation: a second step with
+// run: echo "${{ inputs.identity }}", or fallback's default set to wait.
 func TestActionWiring(t *testing.T) {
 	b, err := os.ReadFile("action.yml")
 	if err != nil {
@@ -346,14 +348,21 @@ func TestActionWiring(t *testing.T) {
 	if len(in) < 8 || len(out) != 4 {
 		t.Fatalf("found %d inputs and %d outputs in action.yml", len(in), len(out))
 	}
+	defaults := map[string]string{"local-label": `""`, "arch": `""`, "mode": "auto", "fallback": "hosted"}
 	for _, m := range in {
 		env := strings.ToUpper(strings.ReplaceAll(m[1], "-", "_"))
 		if !strings.Contains(steps, "        "+env+": ${{ inputs."+m[1]+" }}\n") || !strings.Contains(string(script), env) {
 			t.Errorf("input %s does not reach route.sh as %s", m[1], env)
 		}
-		if strings.Contains(m[2], "required: false") && !strings.Contains(m[2], "default:") {
-			t.Errorf("optional input %s has no default", m[1])
+		want, pinned := defaults[m[1]]
+		optional := strings.Contains(m[2], "required: false")
+		if optional != pinned || pinned && !strings.Contains(m[2], "    default: "+want+"\n") {
+			t.Errorf("input %s: optional %v, want default %s as documented", m[1], optional, want)
 		}
+	}
+	runs := regexp.MustCompile(`(?m)^\s*run:.*$`).FindAllString(string(b), -1)
+	if len(runs) != 1 || strings.Contains(runs[0], "${{") {
+		t.Errorf("run lines %q, want one that splices no expression", runs)
 	}
 	for _, m := range out {
 		if !strings.Contains(m[2], "value: ${{ steps.route.outputs."+m[1]+" }}") {
