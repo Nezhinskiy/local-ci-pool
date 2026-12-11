@@ -9,7 +9,7 @@ import (
 
 // The module is pinned to one exact version, and the notice and the README
 // name it: a dependency bump that changes only go.mod goes red here.
-func TestScalesetPinIsNamed(t *testing.T) {
+func TestDocsNameTheScalesetPin(t *testing.T) {
 	b, err := os.ReadFile("go.mod")
 	if err != nil {
 		t.Fatal(err)

@@ -78,7 +78,7 @@ func TestDocsQuoteStatusOutput(t *testing.T) {
 }
 
 // The runbook's fleet section quotes what formatFleet prints for fleetExample.
-func TestRunbookQuotesTheFleet(t *testing.T) {
+func TestDocsRunbookQuotesTheFleet(t *testing.T) {
 	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "runbook.md"))
 	if err != nil {
 		t.Fatal(err)

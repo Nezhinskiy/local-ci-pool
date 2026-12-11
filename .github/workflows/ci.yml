@@ -15,8 +15,10 @@ jobs:
   changes:
     # prose is true when a pull request or a branch push changes only *.md
     # files and docs/img: then the race suite and docker-linux are skipped, and
-    # the tests that read the docs run alone. A tag (release.yml), a new branch
-    # or a failure of this job runs everything.
+    # the tests that read the docs (TestDocs*) run alone. A branch push is
+    # measured from main, as its pull request is, and a push to main from the
+    # commit before it; a renamed file counts by both names. A tag
+    # (release.yml) or a failure of this job runs everything.
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -30,13 +32,18 @@ jobs:
           persist-credentials: false
       - id: diff
         env:
-          FROM: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
           TO: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          files=
           case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
-            pull_request:* | push:refs/heads/*) files="$(git diff --name-only "$FROM...$TO")" || files= ;;
+            pull_request:*) from="$BASE" ;;
+            push:refs/heads/main) from="$BEFORE" ;;
+            push:refs/heads/*) from=origin/main ;;
+            *) from= ;;
           esac
+          files=
+          [ -z "$from" ] || files="$(git diff --no-renames --name-only "$from...$TO")" || files=
           printf '%s\n' "$files"
           prose=false
           if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qvE '\.md$|^docs/img/'; then prose=true; fi
@@ -82,7 +89,7 @@ jobs:
         run: go test -race ./...
       - name: go test, the tests that read the docs
         if: needs.changes.outputs.prose == 'true'
-        run: go test -run '^(TestReadmeQuotesRouteMessages|TestReadmeQuotesTheInstallerOutput|TestScalesetPinIsNamed|TestDocsQuoteStatusOutput|TestRunbookQuotesTheFleet)$' ./...
+        run: go test -run '^TestDocs' ./...
       - name: actionlint
         run: actionlint
       - uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94 # v7.2.3

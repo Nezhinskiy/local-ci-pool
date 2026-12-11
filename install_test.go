@@ -2382,7 +2382,7 @@ func TestLinuxUnitCannotBeSwappedDuringTheDrain(t *testing.T) {
 // line that is only "…" is skipped. The release and commit are the ones
 // cmd/shuntman/docs_test.go quotes for the status output, so one version bump
 // moves both tests and the README.
-func TestReadmeQuotesTheInstallerOutput(t *testing.T) {
+func TestDocsReadmeQuotesTheInstallerOutput(t *testing.T) {
 	src, err := os.ReadFile(filepath.Join("cmd", "shuntman", "docs_test.go"))
 	if err != nil {
 		t.Fatal(err)
