@@ -9,44 +9,21 @@ import (
 
 // DefaultPath resolves the settings file's path from the process environment, on every
 // call: $XDG_CONFIG_HOME/shuntman/config.toml when XDG_CONFIG_HOME is absolute, otherwise
-// ~/.config/shuntman/config.toml; when that file does not exist and the one under
-// os.UserConfigDir() does, the latter.
+// ~/.config/shuntman/config.toml.
 func DefaultPath() (string, error) {
-	return resolveSettingsPath(os.Getenv, os.UserHomeDir, os.UserConfigDir, func(p string) bool {
-		_, err := os.Stat(p)
-		return err == nil
-	})
+	return settingsPath(os.Getenv, os.UserHomeDir)
 }
 
-// resolveSettingsPath is DefaultPath over its sources.
-func resolveSettingsPath(getenv func(string) string, home, userConfigDir func() (string, error),
-	exists func(string) bool) (string, error) {
-	h := "" // the home directory is needed only when XDG_CONFIG_HOME is not absolute
-	if !filepath.IsAbs(getenv("XDG_CONFIG_HOME")) {
-		var err error
-		if h, err = home(); err != nil {
+// settingsPath is DefaultPath over its sources; the home directory is asked for only when
+// XDG_CONFIG_HOME is not absolute.
+func settingsPath(getenv func(string) string, home func() (string, error)) (string, error) {
+	base := getenv("XDG_CONFIG_HOME")
+	if !filepath.IsAbs(base) {
+		h, err := home()
+		if err != nil {
 			return "", err
 		}
+		base = filepath.Join(h, ".config")
 	}
-	ucd, err := userConfigDir()
-	if err != nil {
-		ucd = ""
-	}
-	return settingsPath(getenv, h, ucd, exists), nil
-}
-
-func settingsPath(getenv func(string) string, home, userConfigDir string, exists func(string) bool) string {
-	base := filepath.Join(home, ".config")
-	if x := getenv("XDG_CONFIG_HOME"); filepath.IsAbs(x) {
-		base = x
-	}
-	first := filepath.Join(base, "shuntman", "config.toml")
-	if userConfigDir == "" {
-		return first
-	}
-	if second := filepath.Join(userConfigDir, "shuntman", "config.toml"); second != first &&
-		!exists(first) && exists(second) {
-		return second
-	}
-	return first
+	return filepath.Join(base, "shuntman", "config.toml"), nil
 }

@@ -4,7 +4,52 @@ import (
 	"fmt"
 	"regexp"
 	"strconv"
+	"strings"
 )
+
+// VarPrefix starts the name of every heartbeat variable,
+// SHUNTMAN_HB_<MACHINE>.
+const VarPrefix = "SHUNTMAN_HB_"
+
+// varMachineRE is the <MACHINE> of a heartbeat variable's name, the one shape
+// route/route.sh, the spillover gate, the fleet view and a marker's machines
+// accept.
+var varMachineRE = regexp.MustCompile(`\A[A-Z0-9]{1,12}\z`)
+
+// ValidVarMachine reports whether m is the <MACHINE> of a heartbeat
+// variable's name: 1 to 12 of A-Z and 0-9.
+func ValidVarMachine(m string) bool { return varMachineRE.MatchString(m) }
+
+// VarName is the heartbeat variable of the machine called name: VarPrefix and
+// the name in upper case. It fails for a name the routing would not accept.
+func VarName(name string) (string, error) {
+	m := strings.ToUpper(name)
+	if !ValidVarMachine(m) {
+		return "", fmt.Errorf("%q is not a machine name the routing accepts (1 to 12 of A-Z and 0-9)", name)
+	}
+	return VarPrefix + m, nil
+}
+
+// VarMachine is the <MACHINE> of the heartbeat variable called key; false for
+// any other name.
+func VarMachine(key string) (string, bool) {
+	m, ok := strings.CutPrefix(key, VarPrefix)
+	return m, ok && ValidVarMachine(m)
+}
+
+// A heartbeat is fresh at most MaxAge seconds old and at most MaxAhead
+// seconds ahead, as route/route.sh has it.
+const (
+	MaxAge   = 300
+	MaxAhead = 30
+)
+
+// Fresh reports whether a heartbeat written at epoch is fresh at now, both in
+// Unix seconds.
+func Fresh(epoch, now int64) bool {
+	age := now - epoch
+	return age >= -MaxAhead && age <= MaxAge
+}
 
 // valueRE is a heartbeat value, "<epoch> <slots> <free> <arch>", the one shape
 // every reader accepts: route/route.sh, the spillover gate and the fleet

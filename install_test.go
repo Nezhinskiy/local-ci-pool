@@ -2,7 +2,6 @@ package shuntman
 
 import (
 	"bytes"
-	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -18,6 +17,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/shuntman/shuntman/internal/supervisor"
 )
 
 // The installer is driven with stubs for every tool that would touch the real
@@ -979,9 +980,8 @@ func TestPlistKeys(t *testing.T) {
 	if top["ExitTimeOut"] != 2700 {
 		t.Errorf("ExitTimeOut = %v, want 2700", top["ExitTimeOut"])
 	}
-	stop := poolDefaults(t).StopSeconds
-	if wait := installerWaitLimit(t); wait <= stop || wait < 45*60 {
-		t.Errorf("the installer waits %d s for the pool to exit; it must exceed the pool's longest stop %d s and 45 minutes", wait, stop)
+	if wait := installerWaitLimit(t); wait <= poolStop || wait < 45*60 {
+		t.Errorf("the installer waits %d s for the pool to exit; it must exceed the pool's longest stop %d s and 45 minutes", wait, poolStop)
 	}
 }
 
@@ -1009,35 +1009,10 @@ func hasPathEntry(path, dir string) bool {
 	return false
 }
 
-type defaultsJSON struct {
-	StopSeconds int    `json:"stop_seconds"`
-	HealthAddr  string `json:"health_addr"`
-}
-
-// poolDefaults reads the defaults from the real program, so the plist is
-// checked against the number the pool uses and not a copy of it.
-func poolDefaults(t *testing.T) defaultsJSON {
-	t.Helper()
-	goBin, err := exec.LookPath("go")
-	if err != nil {
-		t.Skip("no go toolchain on PATH")
-	}
-	cmd := exec.Command(goBin, "run", "./cmd/shuntman", "print-defaults")
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("go run ./cmd/shuntman print-defaults: %v\n%s", err, stderr.String())
-	}
-	var d defaultsJSON
-	if err := json.Unmarshal(out, &d); err != nil {
-		t.Fatalf("print-defaults printed %q: %v", out, err)
-	}
-	if d.StopSeconds <= 0 {
-		t.Fatalf("print-defaults = %+v", d)
-	}
-	return d
-}
+// poolStop is the pool's longest stop in seconds, its drain plus the work
+// after it: the supervisor's own numbers, which print-defaults prints as
+// stop_seconds.
+var poolStop = int((supervisor.DefaultDrain + supervisor.DefaultAfterBound).Seconds())
 
 // A home directory with characters that matter to sed and XML still gives a
 // valid plist with the right paths.
@@ -1863,11 +1838,7 @@ func TestStopTreatsAChangedPidAsExited(t *testing.T) {
 // its drain plus the work after it, rounded up.
 func TestDryRunStatesThePoolsStopBound(t *testing.T) {
 	e := newEnv(t)
-	stop := poolDefaults(t).StopSeconds
-	if stop <= 0 {
-		t.Fatalf("print-defaults reports no stop_seconds")
-	}
-	want := fmt.Sprintf("it finishes its jobs first, up to %d minutes;", (stop+59)/60)
+	want := fmt.Sprintf("it finishes its jobs first, up to %d minutes;", (poolStop+59)/60)
 	for _, args := range [][]string{{"--dry-run"}, {"--uninstall", "--dry-run"}} {
 		if args[0] == "--uninstall" {
 			e.placeInstalled()

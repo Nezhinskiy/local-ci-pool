@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"sort"
 	"sync"
 	"testing"
@@ -77,13 +76,8 @@ func (d *fakeDeleter) repos() []string {
 
 func forgetServices(src *fakeSource, del *fakeDeleter, machine string) services {
 	return services{
-		newForgetter: func(*slog.Logger) (forgetter, error) {
-			return forgetter{
-				source:  src,
-				deleter: del,
-				machine: func(context.Context) (string, error) { return machine, nil },
-			}, nil
-		},
+		newForgetter: func() (forgetter, error) { return forgetter{source: src, deleter: del}, nil },
+		localName:    func(context.Context) (string, error) { return machine, nil },
 	}
 }
 

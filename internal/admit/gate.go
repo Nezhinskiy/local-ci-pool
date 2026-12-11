@@ -45,8 +45,6 @@ const (
 type Grant struct {
 	// Hold is coreslot's id for the hold (CORESLOT_HOLD).
 	Hold string
-	// DockerHost is the hold's DOCKER_HOST.
-	DockerHost string
 	// Unbudgeted is non-empty when coreslot ran the hold outside the budget
 	// (CORESLOT_UNBUDGETED); its text is shown, never interpreted.
 	Unbudgeted string
@@ -77,10 +75,8 @@ type Config struct {
 	Self string
 	// Size returns the size flags, read per request, such as ["--mem", "4G"].
 	Size func() []string
-	// Env is extra environment for the child.
-	Env []string
 	// Start starts a request's process; StartProc is the real one.
-	Start func(ctx context.Context, path string, args, env []string) (Proc, error)
+	Start func(path string, args []string) (Proc, error)
 	// Clock is the gate's time, nil time.Now; After its timer, nil time.After.
 	Clock func() time.Time
 	After func(time.Duration) <-chan time.Time
@@ -110,8 +106,6 @@ type Health struct {
 // admitted; unbudgeted is the reason it runs without the budget, if it does.
 type held struct {
 	proc       Proc
-	grant      Grant
-	granted    bool
 	unbudgeted string
 	lost       bool
 }
@@ -193,7 +187,7 @@ func (g *Gate) Bind(ctx context.Context, runner string, queued time.Time) bool {
 	if stopped || !g.Budgeted() {
 		return ctx.Err() == nil
 	}
-	p, err := g.cfg.Start(ctx, g.cfg.Coreslot, g.args(queued), g.cfg.Env)
+	p, err := g.cfg.Start(g.cfg.Coreslot, g.args(queued))
 	if err != nil {
 		reason := ReasonStart
 		if errors.Is(err, os.ErrNotExist) {
@@ -239,7 +233,7 @@ func (g *Gate) admitted(ctx context.Context, runner string, p Proc, grant Grant)
 		p.Close()
 		return false
 	}
-	h := &held{proc: p, grant: grant, granted: true, unbudgeted: grant.Unbudgeted}
+	h := &held{proc: p, unbudgeted: grant.Unbudgeted}
 	g.held[runner] = h
 	if grant.Unbudgeted != "" {
 		g.lastUnbg = grant.Unbudgeted
@@ -372,17 +366,6 @@ func (g *Gate) Unbind(runner string) {
 	if ok && h.proc != nil {
 		h.proc.Close()
 	}
-}
-
-// Grant is the grant runner was bound with, if coreslot ran its hold.
-func (g *Gate) Grant(runner string) (Grant, bool) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	h, ok := g.held[runner]
-	if !ok || !h.granted {
-		return Grant{}, false
-	}
-	return h.grant, true
 }
 
 // Stop withdraws every waiting request, as a latch does: each Bind returns

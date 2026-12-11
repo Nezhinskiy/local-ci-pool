@@ -21,11 +21,11 @@ func TestHoldWritesOneLine(t *testing.T) {
 				"DOCKER_HOST":         "unix:///x/pool/docker.sock",
 				"CORESLOT_UNBUDGETED": "timeout",
 			},
-			want: map[string]string{"hold": "h-1", "docker_host": "unix:///x/pool/docker.sock", "unbudgeted": "timeout"},
+			want: map[string]string{"hold": "h-1", "unbudgeted": "timeout"},
 		},
 		"none set": {
 			env:  map[string]string{},
-			want: map[string]string{"hold": "", "docker_host": "", "unbudgeted": ""},
+			want: map[string]string{"hold": "", "unbudgeted": ""},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

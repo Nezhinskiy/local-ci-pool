@@ -24,6 +24,7 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/shuntman/shuntman/internal/admit"
+	"github.com/shuntman/shuntman/internal/config"
 	"github.com/shuntman/shuntman/internal/discovery"
 	"github.com/shuntman/shuntman/internal/github"
 	"github.com/shuntman/shuntman/internal/image"
@@ -257,10 +258,10 @@ type Deps struct {
 	// ctx is cancelled.
 	Serve func(ctx context.Context, ln net.Listener)
 	// Settings reads the settings file at start and on every watchdog tick:
-	// the machine-wide cap on jobs and the docker VMs at once (Settings), and
-	// whether the file was one the pool could not use, whose last valid
-	// settings stay in force (config.File). Nil: no cap, one docker VM.
-	Settings func() (s Settings, invalid bool)
+	// the machine-wide cap on jobs and the docker VMs at once, and whether
+	// the file was one the pool could not use, whose last valid settings stay
+	// in force (config.File.Load). Nil: no cap, one docker VM.
+	Settings func() (s config.Settings, invalid bool)
 	// HostMem reads the host's physical memory in bytes
 	// (machine.HostMemory), once at start: a job's memory share never counts
 	// on more of it than there is (memoryPerJob). Nil or an error: the share
@@ -277,17 +278,7 @@ type Deps struct {
 	// (internal/admit); without coreslot it starts at once, as before.
 	Coreslot, Self string
 	// AdmitStart starts one coreslot request (admit.StartProc, the default).
-	AdmitStart func(ctx context.Context, path string, args, env []string) (admit.Proc, error)
-}
-
-// Settings is what the settings file says (config.Settings).
-type Settings struct {
-	// JobsMax is the cap on jobs, container jobs and docker VMs together; 0
-	// is no cap beyond the slots.
-	JobsMax int
-	// DockerVMs is how many docker VMs, base builds included, run at once on
-	// the machine; 0 is 1.
-	DockerVMs int
+	AdmitStart func(path string, args []string) (admit.Proc, error)
 }
 
 // Snapshot is the pool's state for the health endpoint and the heartbeat.
@@ -521,29 +512,8 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	case err != nil:
 		return fmt.Errorf("reading the GitHub token: %w", err)
 	}
-	m, arch, err := s.deps.Detect(ctx)
-	if errors.Is(err, machine.ErrHostName) {
-		if s.deps.Host == machine.Darwin {
-			return terminal("%v: set a LocalHostName with letters or digits", err)
-		}
-		return terminal("%v: set a host name with letters or digits (hostnamectl set-hostname, or [network] hostname in /etc/wsl.conf)", err)
-	}
+	m, arch, labelArch, err := s.CheckStart(ctx)
 	if err != nil {
-		return fmt.Errorf("detecting the machine: %w", err)
-	}
-	labelArch, err := machine.LabelArch(arch)
-	if err != nil {
-		return terminal("%v", err)
-	}
-	if m.Slots < 1 {
-		need := "one slot needs 6 GB of memory and 2 CPUs"
-		if s.deps.Host == machine.Linux {
-			need = "on Linux one slot needs 12 GB of memory and 2 CPUs, since 8 GB stays with the host"
-		}
-		return terminal("Docker gives the pool %.1f GB of memory and %d CPUs, too little for one runner slot: %s",
-			float64(m.FP.Mem)/(1<<30), m.FP.CPUs, need)
-	}
-	if err := s.checkLimits(ctx); err != nil {
 		return err
 	}
 	if s.cfg.Probe && s.cfg.OnlyRepo == "" {
@@ -1204,6 +1174,38 @@ func (s *Supervisor) checkLimits(ctx context.Context) error {
 		return terminal("Docker cannot apply the job limits: the memory, pids or CPU quota cgroup controller is missing (%s); see the runbook", strings.Join(missing, ", "))
 	}
 	return nil
+}
+
+// CheckStart is the pool's start-up check: it derives the machine, its runner
+// architecture and that architecture's label token, and refuses a host name
+// without letters or digits, an architecture without runners, Docker with no
+// slot and Docker that cannot apply the job limits. A refusal matches
+// ErrTerminal; any other error, such as Docker not answering, is one a
+// restart may fix. Run calls it, and so does print-defaults.
+func (s *Supervisor) CheckStart(ctx context.Context) (m machine.Machine, arch, labelArch string, err error) {
+	m, arch, err = s.deps.Detect(ctx)
+	if errors.Is(err, machine.ErrHostName) {
+		fix := "set a host name with letters or digits (hostnamectl set-hostname, or [network] hostname in /etc/wsl.conf)"
+		if s.deps.Host == machine.Darwin {
+			fix = "set a LocalHostName with letters or digits"
+		}
+		return m, "", "", terminal("%v: %s", err, fix)
+	}
+	if err != nil {
+		return m, "", "", fmt.Errorf("detecting the machine: %w", err)
+	}
+	if labelArch, err = machine.LabelArch(arch); err != nil {
+		return m, "", "", terminal("%v", err)
+	}
+	if m.Slots < 1 {
+		need := "one slot needs 6 GB of memory and 2 CPUs"
+		if s.deps.Host == machine.Linux {
+			need = "on Linux one slot needs 12 GB of memory and 2 CPUs, since 8 GB stays with the host"
+		}
+		return m, "", "", terminal("Docker gives the pool %.1f GB of memory and %d CPUs, too little for one runner slot: %s",
+			float64(m.FP.Mem)/(1<<30), m.FP.CPUs, need)
+	}
+	return m, arch, labelArch, s.checkLimits(ctx)
 }
 
 // detect is the default Deps.Detect.

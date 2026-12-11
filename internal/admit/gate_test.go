@@ -18,7 +18,6 @@ import (
 type fakeProc struct {
 	path     string
 	args     []string
-	env      []string
 	admitted chan Grant
 	done     chan int
 	endOnce  sync.Once
@@ -75,14 +74,14 @@ type fakeCoreslot struct {
 
 func newFakeCoreslot() *fakeCoreslot { return &fakeCoreslot{started: make(chan *fakeProc, 16)} }
 
-func (f *fakeCoreslot) start(_ context.Context, path string, args, env []string) (Proc, error) {
+func (f *fakeCoreslot) start(path string, args []string) (Proc, error) {
 	if f.err != nil {
 		f.mu.Lock()
 		f.procs = append(f.procs, nil)
 		f.mu.Unlock()
 		return nil, f.err
 	}
-	p := &fakeProc{path: path, args: args, env: env, admitted: make(chan Grant, 1), done: make(chan int, 1)}
+	p := &fakeProc{path: path, args: args, admitted: make(chan Grant, 1), done: make(chan int, 1)}
 	f.mu.Lock()
 	f.procs = append(f.procs, p)
 	f.mu.Unlock()
@@ -144,7 +143,6 @@ func newRig(t *testing.T) *rig {
 		Label:    "alpha:docker-vm",
 		Self:     "/x/pool",
 		Size:     func() []string { return []string{"--mem", "6G"} },
-		Env:      []string{"DOCKER_HOST=unix:///x/pool/docker.sock"},
 		Start:    r.coreslot.start,
 		Clock:    r.clock.now,
 		After: func(d time.Duration) <-chan time.Time {
@@ -215,9 +213,6 @@ func TestBindCarriesTheJobQueueTime(t *testing.T) {
 		}
 		age = nil
 	}
-	if !slices.Equal(r.coreslot.procs[0].env, []string{"DOCKER_HOST=unix:///x/pool/docker.sock"}) {
-		t.Fatalf("env %q", r.coreslot.procs[0].env)
-	}
 }
 
 // Mutation: returning true before the admission (right after Start) turns it
@@ -231,12 +226,9 @@ func TestBindWaitsForAdmission(t *testing.T) {
 		h := r.gate.Health()
 		return h.State == "parked" && h.Parked == 1
 	})
-	p.admit(Grant{Hold: "h-1", DockerHost: "unix:///x/d.sock"})
+	p.admit(Grant{Hold: "h-1"})
 	if !answer(t, got) {
 		t.Fatal("Bind = false after the admission")
-	}
-	if g, ok := r.gate.Grant("r1"); !ok || g.Hold != "h-1" || g.DockerHost != "unix:///x/d.sock" {
-		t.Fatalf("Grant = %+v %v", g, ok)
 	}
 	if h := r.gate.Health(); h.State != "held" || h.Held != 1 || h.Unbudgeted != 0 {
 		t.Fatalf("health once held = %+v", h)
@@ -271,9 +263,6 @@ func TestLateAdmissionIsClosed(t *testing.T) {
 	}
 	p.admit(Grant{Hold: "h-late"})
 	eventually(t, "the late admission is closed", func() bool { _, c := p.counts(); return c == 1 })
-	if _, ok := r.gate.Grant("r1"); ok {
-		t.Fatal("a late admission is held")
-	}
 	if h := r.gate.Health(); h.Held != 0 || h.Parked != 0 {
 		t.Fatalf("health = %+v, want nothing held or parked", h)
 	}
@@ -382,9 +371,6 @@ func TestFailedRequestRunsUnbudgeted(t *testing.T) {
 	if h := r.gate.Health(); h.Unbudgeted != 1 || h.LastUnbudgeted != "exit 70" {
 		t.Fatalf("health = %+v, want 1 unbudgeted, reason exit 70", h)
 	}
-	if _, ok := r.gate.Grant("r1"); ok {
-		t.Fatal("a grant for a request that was never admitted")
-	}
 	r.gate.Unbind("r1")
 	if h := r.gate.Health(); h.Held != 0 || h.Unbudgeted != 0 {
 		t.Fatalf("health after Unbind = %+v", h)
@@ -485,9 +471,6 @@ func TestUnbindClosesHold(t *testing.T) {
 	if _, c := p.counts(); c != 1 {
 		t.Fatalf("closed %d times, want 1", c)
 	}
-	if _, ok := r.gate.Grant("r1"); ok {
-		t.Fatal("Grant after Unbind")
-	}
 	q.admit(Grant{Hold: "h-2"})
 	answer(t, waiting)
 }
@@ -577,14 +560,14 @@ func TestStartProcReadsTheLine(t *testing.T) {
 		}
 		return p
 	}
-	hold := script("hold", `echo '{"hold":"h-1","docker_host":"unix:///x/d.sock","unbudgeted":""}'; cat >/dev/null`)
-	p, err := StartProc(context.Background(), hold, []string{"run", "--", "/x/pool", "hold"}, nil)
+	hold := script("hold", `echo '{"hold":"h-1","unbudgeted":""}'; cat >/dev/null`)
+	p, err := StartProc(hold, []string{"run", "--", "/x/pool", "hold"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	select {
 	case g, ok := <-p.Admitted():
-		if !ok || g != (Grant{Hold: "h-1", DockerHost: "unix:///x/d.sock"}) {
+		if !ok || g != (Grant{Hold: "h-1"}) {
 			t.Fatalf("grant %+v %v", g, ok)
 		}
 	case <-time.After(5 * time.Second):
@@ -606,7 +589,7 @@ func TestStartProcReadsTheLine(t *testing.T) {
 	}
 
 	old := script("old", "exit 64")
-	p, err = StartProc(context.Background(), old, nil, nil)
+	p, err = StartProc(old, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

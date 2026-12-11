@@ -14,18 +14,12 @@ package heartbeat
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
-	"regexp"
-	"strings"
 	"time"
 
 	"github.com/shuntman/shuntman/internal/machine"
 	"github.com/shuntman/shuntman/internal/supervisor"
 )
-
-// Prefix starts the name of every heartbeat variable.
-const Prefix = "SHUNTMAN_HB_"
 
 // Every is the heartbeat period.
 const Every = 120 * time.Second
@@ -34,21 +28,6 @@ const Every = 120 * time.Second
 // that come and go in a burst cost one write, made at most wakeGap after the
 // wake.
 const wakeGap = 15 * time.Second
-
-// nameRE is the key shape the routing action (route/route.sh) accepts. The
-// heartbeat refuses to write anything else, so a variable the routing would
-// skip never reaches GitHub; the value's shape is machine.Value's.
-var nameRE = regexp.MustCompile(`^` + Prefix + `[A-Z0-9]{1,12}$`)
-
-// VarName is the heartbeat variable of a machine: SHUNTMAN_HB_ and the machine
-// name in upper case. It fails for a name the routing action would not accept.
-func VarName(machine string) (string, error) {
-	name := Prefix + strings.ToUpper(machine)
-	if !nameRE.MatchString(name) {
-		return "", fmt.Errorf("%q is not a machine name the routing accepts (1 to 12 of A-Z and 0-9)", machine)
-	}
-	return name, nil
-}
 
 // VarWriter sets a repository variable. *github.Client satisfies it.
 type VarWriter interface {
@@ -128,7 +107,8 @@ func beat(ctx context.Context, cfg Config, now func() time.Time, log *slog.Logge
 	if !snap.Docker || snap.Probe {
 		return false
 	}
-	name, err := VarName(snap.Machine)
+	// Only a name and a value the routing accepts reach GitHub.
+	name, err := machine.VarName(snap.Machine)
 	if err != nil {
 		log.Debug("no heartbeat", "reason", err.Error())
 		return false

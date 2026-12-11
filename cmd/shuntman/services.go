@@ -14,7 +14,6 @@ import (
 
 	"github.com/moby/moby/client"
 
-	"github.com/shuntman/shuntman/internal/admit"
 	"github.com/shuntman/shuntman/internal/config"
 	"github.com/shuntman/shuntman/internal/ghauth"
 	"github.com/shuntman/shuntman/internal/github"
@@ -31,20 +30,32 @@ func realServices() services {
 	return services{
 		newPool:      newRealPool,
 		newForgetter: newRealForgetter,
+		localName:    machine.LocalName,
+		startDeps:    func() (supervisor.Deps, error) { return startDeps(false) },
 		fetchHealth:  fetchHealth,
 		goos:         runtime.GOOS,
 		now:          time.Now,
 	}
 }
 
-func newRealPool(cfg supervisor.Config, log *slog.Logger) (pool, varWriter, error) {
+// startDeps are what the pool's start-up check reads (CheckStart): the host
+// and Docker, found as newDockerClient does with env.
+func startDeps(env bool) (supervisor.Deps, error) {
 	host, err := machine.HostOf(runtime.GOOS)
 	if err != nil {
-		return nil, nil, err
+		return supervisor.Deps{}, err
 	}
-	docker, err := newDockerClient()
+	docker, err := newDockerClient(env)
 	if err != nil {
-		return nil, nil, fmt.Errorf("creating the Docker client: %w", err)
+		return supervisor.Deps{}, fmt.Errorf("creating the Docker client: %w", err)
+	}
+	return supervisor.Deps{Host: host, Docker: docker}, nil
+}
+
+func newRealPool(cfg supervisor.Config, log *slog.Logger) (pool, varWriter, error) {
+	deps, err := startDeps(true)
+	if err != nil {
+		return nil, nil, err
 	}
 	cache, err := os.UserCacheDir()
 	if err != nil {
@@ -58,39 +69,25 @@ func newRealPool(cfg supervisor.Config, log *slog.Logger) (pool, varWriter, erro
 	if err != nil {
 		return nil, nil, fmt.Errorf("finding the pool's executable: %w", err)
 	}
-	settings := config.NewFile(nil, log)
 	tok := ghauth.NewSource(nil)
 	gh := github.New(tok, "")
 	var sup *supervisor.Supervisor
-	sup = supervisor.New(cfg, supervisor.Deps{
-		Docker:  docker,
-		GitHub:  gh,
-		Token:   tok,
-		Clients: supervisor.NewClientFactory(""),
-		// The mirrors are derived state: deleting them costs a fetch.
-		// git authenticates with the token the pool already holds: a `gh`
-		// per git call reads the keychain each time, which a loaded Mac can
-		// make time out.
-		Mirror: mirror.Mirror{Root: filepath.Join(cache, "shuntman", "mirror"), Token: tok.Token},
-		Log:    log,
-		Host:   host,
-		Serve:  health.Serve(func() supervisor.Snapshot { return sup.Snapshot() }, supportDir(), log),
-		// The settings file at its default path, read at start and on every
-		// watchdog tick.
-		Settings: func() (supervisor.Settings, bool) {
-			s, invalid := settings.Load()
-			return supervisor.Settings{JobsMax: s.JobsMax, DockerVMs: s.DockerVMs}, invalid
-		},
-		// The host's memory, which bounds a job's memory share; none on WSL.
-		HostMem:  machine.HostMemory(host),
-		VM:       vmBackend(host, home),
-		StateDir: supportDir(),
-		// A docker VM waits for the installed coreslot to admit its room,
-		// asked through `shuntman hold`; without coreslot it starts at once.
-		Coreslot:   findCoreslot(home),
-		Self:       self,
-		AdmitStart: admit.StartProc,
-	})
+	deps.GitHub, deps.Token, deps.Clients, deps.Log = gh, tok, supervisor.NewClientFactory(""), log
+	// The mirrors are derived state: deleting them costs a fetch. git
+	// authenticates with the token the pool already holds: a `gh` per git call
+	// reads the keychain each time, which a loaded Mac can make time out.
+	deps.Mirror = mirror.Mirror{Root: filepath.Join(cache, "shuntman", "mirror"), Token: tok.Token}
+	deps.Serve = health.Serve(func() supervisor.Snapshot { return sup.Snapshot() }, supportDir(), log)
+	// The settings file at its default path, read at start and on every
+	// watchdog tick.
+	deps.Settings = config.NewFile(nil, log).Load
+	// The host's memory, which bounds a job's memory share; none on WSL.
+	deps.HostMem = machine.HostMemory(deps.Host)
+	deps.VM, deps.StateDir = vmBackend(deps.Host, home), supportDir()
+	// A docker VM waits for the installed coreslot to admit its room, asked
+	// through `shuntman hold`; without coreslot it starts at once.
+	deps.Coreslot, deps.Self = findCoreslot(home), self
+	sup = supervisor.New(cfg, deps)
 	return sup, gh, nil
 }
 
@@ -125,19 +122,24 @@ func findCoreslot(home string) string {
 	return path
 }
 
-func newRealForgetter(*slog.Logger) (forgetter, error) {
+func newRealForgetter() (forgetter, error) {
 	gh := github.New(ghauth.NewSource(nil), "")
-	return forgetter{source: gh, deleter: gh, vars: gh, machine: machine.LocalName}, nil
+	return forgetter{source: gh, deleter: gh, vars: gh}, nil
 }
 
-// newDockerClient connects the way the docker CLI does: under launchd
-// DOCKER_HOST is unset, and the socket of Docker Desktop, OrbStack or Colima
-// may be reachable only through the current docker context or a path under
-// the home directory.
-func newDockerClient() (*client.Client, error) {
-	opts := []client.Opt{client.FromEnv}
+// newDockerClient connects to DOCKER_HOST, else to the first socket of
+// knownSockets that exists: under launchd DOCKER_HOST is unset, and the socket
+// of Docker Desktop, OrbStack or Colima may be reachable only at a path under
+// the home directory. Without env it reads no DOCKER_ variable, as the pool
+// under launchd or systemd, which is given none, finds Docker.
+func newDockerClient(env bool) (*client.Client, error) {
+	var opts []client.Opt
+	getenv := func(string) string { return "" }
+	if env {
+		opts, getenv = append(opts, client.FromEnv), os.Getenv
+	}
 	if home, err := os.UserHomeDir(); err == nil {
-		if h := dockerHost(os.Getenv, home, knownSockets(home)); h != "" {
+		if h := dockerHost(getenv, knownSockets(home)); h != "" {
 			opts = append(opts, client.WithHost(h))
 		}
 	}

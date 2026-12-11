@@ -1,5 +1,5 @@
-// Command pool runs ephemeral GitHub Actions runners for the private
-// repositories of one account on this Mac. This file holds only what a process
+// Command shuntman runs ephemeral GitHub Actions runners for the private
+// repositories of one account on this machine. This file holds only what a process
 // owns: build identity, signals and the exit code. The behaviour is in run.go.
 package main
 
