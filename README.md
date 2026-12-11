@@ -489,10 +489,11 @@ the last valid cap staying in force, and reported (`config invalid`); the runboo
 macOS only. Where coreslot is installed
 ([runbook](docs/runbook.md#coreslot)), each job's runner takes its job at once and
 parks before the first step until coreslot admits its memory; `shuntman status` shows the parked runners
-(`coreslot: parked 1, held 0`). That needs a coreslot whose `coreslot run` accepts `--age` and whose
-`coreslot status --json` has `mem.admits_mib`. With an older coreslot the pool runs as it does
-without coreslot, and `shuntman status` says so under each class:
+(`coreslot: parked 1, held 0`). That needs a coreslot whose `coreslot run` accepts `--age`; with an
+older one the pool runs as it does without coreslot, and `shuntman status` says so under each class:
 `coreslot: off, jobs run without the memory budget: the installed coreslot is too old for the budget (coreslot-too-old)`.
+coreslot 0.19.0 and later also report `mem.admits_mib`, which caps the free slots the heartbeat
+reports; without it the heartbeat reports the pool's own free slots.
 Without coreslot the jobs run at once.
 
 

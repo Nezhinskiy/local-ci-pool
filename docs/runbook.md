@@ -436,14 +436,15 @@ once and then **parks** before the job's first step until coreslot admits the jo
 container's share for the container class, the VM's memory for the
 [docker class](#the-docker-class).
 
-Parking needs a coreslot new enough for it: one whose `coreslot run` accepts `--age` and whose
-`coreslot status --json` has `mem.admits_mib`. With an older coreslot the pool runs as it does without
-coreslot: no job waits for coreslot, coreslot does not cap the free slots, and `shuntman status` shows, under
-each class, `coreslot: off, jobs run without the memory budget: the installed coreslot is too old for the
-budget (coreslot-too-old)`. The pool notices within about 15 seconds and wakes any job parked until
-then. Replacing the coreslot binary at the path the pool found at start with one new enough turns the
-budget on without a restart; a coreslot installed at another path needs one (see **Where the pool
-looks** and **Unbudgeted** below).
+Parking needs a coreslot whose `coreslot run` accepts `--age`. With an older coreslot the pool runs as
+it does without coreslot: the first request that coreslot rejects turns the budget off and wakes any
+job parked until then, no job waits for coreslot after it, and `shuntman status` shows, under each
+class, `coreslot: off, jobs run without the memory budget: the installed coreslot is too old for the
+budget (coreslot-too-old)`. Capping the free slots needs `mem.admits_mib` in `coreslot status --json`,
+which coreslot 0.19.0 and later report (see **The free slots** below). Replacing the coreslot
+binary at the path the pool found at start with one new enough turns the budget on without a
+restart; a coreslot installed at another path needs one (see **Where the pool looks** and
+**Unbudgeted** below).
 
 - **Where the pool looks.** Once, at start, in this order: `~/.local/bin/coreslot`,
   `/opt/homebrew/bin/coreslot`, `/usr/local/bin/coreslot`, then the launchd agent's `PATH`. The pool
@@ -476,7 +477,7 @@ looks** and **Unbudgeted** below).
   outside the budget; `shuntman status` shows `coreslot: parked 0, held 1, unbudgeted 1 (exit 75)`. Three
   causes turn the budget off for the whole class and wake every parked runner: no coreslot found or the
   found one could not be run (`not-installed`), any other failure to start it (`start`), and a coreslot
-  too old for these flags or its status (`coreslot-too-old`). Runners then start unparked, as without
+  that rejects these flags (`coreslot-too-old`). Runners then start unparked, as without
   coreslot; `shuntman status` shows `coreslot: off, jobs run without the memory budget:` with the cause in
   words and the reason in parentheses, and `/healthz` shows `"state":"unbudgeted"` with the reason.
   `shuntman.log` has one error line for each class that turns it off, `coreslot is off`, with the reason.
@@ -485,8 +486,9 @@ looks** and **Unbudgeted** below).
   once the coreslot binary at the path the pool found changes; a Mac where none was found needs the
   restart above.
 - **The free slots.** Every 15 seconds the pool reads `coreslot status --json`; the heartbeat's free
-  slots are then no more than coreslot's `admits_mib` holds container jobs. A failed read keeps the
-  last value for 60 seconds, then falls back to the free slots alone.
+  slots are then no more than coreslot's `admits_mib` holds container jobs. A failed read, a status
+  without `admits_mib` (coreslot before 0.19.0) included, keeps the last value for 60 seconds, then
+  falls back to the free slots alone.
 - **A stopped or restarted pool.** A drain wakes every parked runner, to run without the budget. A
   started pool cancels, by id, the waiting requests a previous pool left under its labels, and wakes
   each surviving container launched parked, once; those run without the budget, as every survivor
