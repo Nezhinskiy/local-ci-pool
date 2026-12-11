@@ -1149,7 +1149,7 @@ func (s *Supervisor) firstNotServed(repo string) bool {
 	return first
 }
 
-// checkLimits refuses a Docker that cannot apply a job's limits (T9): Docker
+// checkLimits refuses a Docker that cannot apply a job's limits: Docker
 // drops --memory and --pids-limit with only a warning when the cgroup
 // controller is missing, and fails every create with --cpus without CPU CFS.
 // No adversary: a precondition like the slots, not a control. It stops the

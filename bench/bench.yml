@@ -9,7 +9,7 @@
 #
 # and change `bench-local` in the matrix below to the runs-on
 # label your pool serves for that repository. Then dispatch it from the
-# Actions tab or with `gh workflow run bench.yml`, and read the timings with
+# Actions tab or with `gh workflow run bench.yml -f ref=<sha>`, and read the timings with
 # scripts/bench-report.sh (see bench/README.md).
 #
 # There is no max-parallel on purpose: how long a job waits for a runner is
