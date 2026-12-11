@@ -352,7 +352,7 @@ instead, which drains it first.
 2. Docker Desktop > Settings > General: tick "Start Docker Desktop when you sign in".
 3. `gh auth login --scopes repo,workflow,read:org`, as the account that owns the repositories.
 4. Run the installer.
-5. Check [`/healthz`](#health-and-logs) and, within two minutes, the `SHUNTMAN_HB_<MACHINE>` variable
+5. Check [`/healthz`](#health-and-logs-1) and, within two minutes, the `SHUNTMAN_HB_<MACHINE>` variable
    in a served repository.
 
 Two Macs whose names agree in their first 12 letters and digits collide on the same scale set; the
