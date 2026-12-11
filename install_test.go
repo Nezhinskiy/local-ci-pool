@@ -1024,9 +1024,8 @@ func hasPathEntry(path, dir string) bool {
 }
 
 type defaultsJSON struct {
-	DrainSeconds int    `json:"drain_seconds"`
-	StopSeconds  int    `json:"stop_seconds"`
-	HealthAddr   string `json:"health_addr"`
+	StopSeconds int    `json:"stop_seconds"`
+	HealthAddr  string `json:"health_addr"`
 }
 
 // poolDefaults reads the defaults from the real program, so the plist is
@@ -1048,7 +1047,7 @@ func poolDefaults(t *testing.T) defaultsJSON {
 	if err := json.Unmarshal(out, &d); err != nil {
 		t.Fatalf("print-defaults printed %q: %v", out, err)
 	}
-	if d.DrainSeconds <= 0 {
+	if d.StopSeconds <= 0 {
 		t.Fatalf("print-defaults = %+v", d)
 	}
 	return d
