@@ -256,7 +256,7 @@ finds them, and the pool answering (the version is the latest release; the machi
 `LocalHostName`, lower-cased and cut to its letters and digits, at most 12):
 
 ```
-downloading v1.0.0 for darwin_arm64
+fetching v1.0.0 for darwin_arm64
 verifying the build provenance of …
 release: v1.0.0 7c4a8d0
 machine: examplemacbo (3 slots; heartbeat variable SHUNTMAN_HB_EXAMPLEMACBO)
