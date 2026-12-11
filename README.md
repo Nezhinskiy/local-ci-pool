@@ -13,6 +13,8 @@
   <a href="https://github.com/shuntman/shuntman/actions/workflows/ci.yml?query=branch%3Amain"><img alt="ci" src="https://github.com/shuntman/shuntman/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="https://github.com/shuntman/shuntman/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/shuntman/shuntman?labelColor=172420&color=E9B04D"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-E9B04D?labelColor=172420"></a>
+  <a href="#requirements"><img alt="Runs on: macOS, Linux, Windows (WSL2)" src="https://img.shields.io/badge/runs%20on-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows%20%28WSL2%29-E9B04D?labelColor=172420"></a>
+  <a href="skills/shuntman/SKILL.md"><img alt="Coding agents: any, through the Agent Skills format" src="https://img.shields.io/badge/coding%20agents-any%20%28Agent%20Skills%29-E9B04D?labelColor=172420"></a>
 </p>
 
 <p align="center">
@@ -36,24 +38,25 @@ Status: 1.x, one maintainer. Jobs have run on Apple silicon with Docker Desktop 
 
 ## Why run GitHub Actions on your own machines
 
-- **Past the plan's included usage, hosted minutes cost money; a Mac you already own does not.**
+- **Past the plan's included usage, hosted minutes cost money; a machine you already own does not.**
   A private repository's jobs draw on the account's included Actions usage and are then billed by
-  the minute. Here the jobs run on your Macs, and GitHub's runners take only the jobs that arrive
-  while no Mac is serving, plus the short `route` job of every run.
-- **CI still runs when the Macs sleep, with no secret.** Each Mac writes a heartbeat into a
-  repository variable, and a `route` job reads it to choose the Mac's label or a hosted one. The
+  the minute. Here the jobs run on your machines, and GitHub's runners take only the jobs that arrive
+  while none of them is serving, plus the short `route` job of every run.
+- **CI still runs when your machines sleep, with no secret.** Each machine writes a heartbeat into a
+  repository variable, and a `route` job reads it to choose the machines' label or a hosted one. The
   usual selector, runner-fallback-action, chooses from the runners the REST API lists, with a token
   that can read the repository's runners
   ([Compared with](#compared-with-other-self-hosted-runner-tools)). For a scale-set pool like this
   one, that API lists no runner while the pool is idle, and a runner with no labels while one is up.
-- **A job gets a throwaway container, not your Mac.** A plain self-hosted runner runs jobs as your
+- **A job gets a throwaway container, not your machine.** A plain self-hosted runner runs jobs as your
   user, with your files and your Docker. Here each job runs in a fresh container that is removed
   when it ends, as a non-root user, with no Docker socket and no host folders.
   [SECURITY.md](SECURITY.md) lists what a job can still reach.
 
-It is for a developer with private repositories on a personal account and a Mac or two that are
-on most of the day. It is not built to be faster than GitHub's runners, and nothing here claims it
-is; [bench/](bench/README.md) is a harness to measure your own jobs. Check
+It is for a developer with private repositories on a personal account and a machine or two that are
+on most of the day: a Mac, a Linux box or a Windows PC through WSL2. It is not built to be faster
+than GitHub's runners, and nothing here claims it is; [bench/](bench/README.md) is a harness to
+measure your own jobs. Check
 [What does not work](#what-does-not-work) before you install.
 
 ## Quick start at a glance
@@ -411,16 +414,16 @@ The jobs still run, on the hosted label. With the workflow of step 3, the three 
 ::warning title=shuntman::no fresh heartbeat (the newest, SHUNTMAN_HB_EXAMPLEMACBO, is in the future); running on ubuntu-24.04-arm
 ```
 
-- The notice: the repository has no heartbeat variable at all. No Mac has ever published one, or
+- The notice: the repository has no heartbeat variable at all. No machine has ever published one, or
   they were deleted.
-- The first warning: the newest heartbeat is too old. It names the machine and its age; here the Mac
-  went quiet 42 hours ago. Start with `shuntman status` on that Mac, and see
+- The first warning: the newest heartbeat is too old. It names the machine and its age; here it
+  went quiet 42 hours ago. Start with `shuntman status` on that machine, and see
   [CI went hosted](docs/runbook.md#ci-went-hosted).
 - The second warning: the newest heartbeat is more than 30 seconds ahead of the runner's clock; fix
   that machine's clock.
 
 `mode: hosted` forces the hosted label and prints no annotation. The `fallback` input changes what
-`auto` does when no Mac is fresh: `wait` keeps the local label, so the jobs wait for a Mac, and `skip`
+`auto` does when no machine is fresh: `wait` keeps the local label, so the jobs wait for one, and `skip`
 sets the output `skip` to `true` for the workflow to skip the jobs; each prints a notice instead of the
 lines above ([docs/routing.md](docs/routing.md)).
 
@@ -463,7 +466,7 @@ pages we read describe no built-in fallback to GitHub-hosted runners.
 
 ## Configuration (optional)
 
-The pool needs no configuration. One optional setting caps the jobs it runs at once on the Mac,
+The pool needs no configuration. One optional setting caps the jobs it runs at once on the machine,
 container jobs and [docker-class](docs/docker-class.md) VMs together, below what the slots allow,
 for example to leave room for local builds; another lets more than one docker-class VM run at once:
 

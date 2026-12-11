@@ -25,8 +25,8 @@ You may use coding assistants. In the pull request, say which parts a tool wrote
 `go test -race ./...` and the other checks above that your change touches, read every changed line,
 and be ready to explain any of them. Pull requests that cannot answer a reviewer's question about
 their own code are closed. Issues and comments must be written or checked by you; do not paste
-unreviewed model output. Open tasks are labelled
-[`help wanted`](https://github.com/shuntman/shuntman/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22).
+unreviewed model output. Open tasks are in the
+[issue list](https://github.com/shuntman/shuntman/issues).
 
 ## Public repository hygiene
 
