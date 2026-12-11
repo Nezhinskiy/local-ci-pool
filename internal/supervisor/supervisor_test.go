@@ -1058,7 +1058,7 @@ func TestExcludedArchitectureServesNothing(t *testing.T) {
 	}
 }
 
-// The docker class's off-macOS line and the architecture line have separate
+// The docker class's no-KVM line and the architecture line have separate
 // keys: a repository whose docker-class line was logged while it was
 // admitted still logs the architecture line once its marker excludes the
 // machine.
@@ -1068,12 +1068,12 @@ func TestArchitectureLineHasItsOwnKey(t *testing.T) {
 	h.withDocker("alpha")
 	h.lima = nil
 	h.start()
-	h.eventually("the docker-class line", func() bool { return h.logged("the docker class runs on macOS only") })
+	h.eventually("the docker-class line", func() bool { return h.logged("not served here: /dev/kvm is not available") })
 	h.gh.edit(func() { h.gh.repos[alphaRepo].marker = withArch(dockerMarker(), "arm64") })
 	h.eventually("the architecture line", func() bool { return h.logged(archLine) })
 	n := h.gh.listings()
 	h.eventually("two more passes", func() bool { return h.gh.listings() >= n+3 })
-	if a, d := h.linesWith(archLine), h.linesWith("the docker class runs on macOS only"); len(a) != 1 || len(d) != 1 {
+	if a, d := h.linesWith(archLine), h.linesWith("not served here: /dev/kvm is not available"); len(a) != 1 || len(d) != 1 {
 		t.Fatalf("architecture lines %q, docker-class lines %q; want one each", a, d)
 	}
 }

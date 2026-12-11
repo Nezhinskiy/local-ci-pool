@@ -2066,6 +2066,42 @@ func TestLinuxInstallPlan(t *testing.T) {
 	}
 }
 
+// The optional docker class needs /dev/kvm, limactl and the host's QEMU. The
+// installer names each missing piece and goes on; with all three it says the
+// class is ready. Mutation: making any of them fatal stops a plain install on
+// a host that serves only container jobs.
+func TestLinuxInstallReportsTheDockerClassTools(t *testing.T) {
+	e := linuxEnv(t, false)
+	out, err := e.install("--dry-run")
+	if err != nil {
+		t.Fatalf("a host without the docker class's tools must still install: %v\n%s", err, out)
+	}
+	for _, want := range []string{
+		"docker class not served here: /dev/kvm is missing",
+		"docker class not served here: limactl is missing",
+		"docker class not served here: qemu-system-x86_64 is missing",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+
+	e = linuxEnv(t, false)
+	write(t, filepath.Join(e.root, "dev/kvm"), "", 0o600)
+	write(t, filepath.Join(e.stubs, "limactl"), "#!/bin/sh\nexit 0\n", 0o755)
+	write(t, filepath.Join(e.stubs, "qemu-system-x86_64"), "#!/bin/sh\nexit 0\n", 0o755)
+	out, err = e.install("--dry-run")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !strings.Contains(out, "docker class: /dev/kvm, limactl and qemu-system-x86_64 found") {
+		t.Errorf("the found line is missing:\n%s", out)
+	}
+	if strings.Contains(out, "docker class not served here") {
+		t.Errorf("a host with every tool still reports the class missing:\n%s", out)
+	}
+}
+
 // The rendered unit is the template, line for line, with the installing user,
 // the binary and the PATH gh's token check used. Mutation: drop a line from
 // the template, or render @PATH@ from another PATH, and this fails.

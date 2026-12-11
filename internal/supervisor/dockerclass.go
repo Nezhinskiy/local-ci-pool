@@ -44,12 +44,13 @@ import (
 // just before the build began.
 var errBuilding = errors.New("docker class: the base is being built")
 
-// errNotInstalled is the docker class's setup on a Mac without limactl, or on
-// any other OS (errOffMacOS): a state of the machine, not a failure (health's
-// not_installed), tried again on every discovery pass.
+// errNotInstalled is the docker class's setup without limactl: a state of the
+// machine, not a failure (health's not_installed), tried again on every
+// discovery pass. errNoKVM is a Linux or WSL2 host without /dev/kvm, which the
+// class's QEMU VMs need: also no fault, and reported as not served here.
 var (
 	errNotInstalled = errors.New("docker class: limactl not found")
-	errOffMacOS     = fmt.Errorf("%w: the docker class runs on macOS only", errNotInstalled)
+	errNoKVM        = errors.New("docker class: /dev/kvm is not available")
 )
 
 // dockerKey is the suffix of a docker-class project's key in s.projects.
@@ -71,13 +72,14 @@ func (s *Supervisor) servesDocker(p discovery.Project) bool {
 // It returns the key and the commit the inputs were read at.
 func (pr *project) baseKey(ctx context.Context, p discovery.Project, m runnermount.Mount) (key, commit string, err error) {
 	s := pr.s
-	// Before the VM backend, which newRealPool builds on macOS only.
-	if s.deps.Host != machine.Darwin {
-		return "", "", errOffMacOS
-	}
 	b := s.deps.VM
 	if b == nil {
-		return "", "", errors.New("docker class: no VM backend")
+		// newRealPool leaves the backend nil on Linux and WSL2 without
+		// /dev/kvm; a Mac always has one and reports a missing limactl below.
+		if s.deps.Host == machine.Darwin {
+			return "", "", errNotInstalled
+		}
+		return "", "", errNoKVM
 	}
 	ver, err := b.Lima.Run(ctx, nil, "--version")
 	if errors.Is(err, exec.ErrNotFound) {

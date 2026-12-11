@@ -65,10 +65,12 @@ type project struct {
 	mountErr string
 	// launchErr: the docker class's last VM launch failed; diskShort: it
 	// failed for the free disk, which health clears once the disk recovers.
-	// notInstalled: the docker class's setup found no limactl.
+	// notInstalled: the docker class's setup found no limactl or /dev/kvm.
+	// notServed: it found no /dev/kvm on this Linux or WSL2 host.
 	launchErr    string
 	diskShort    bool
 	notInstalled bool
+	notServed    bool
 	up           bool   // a listener runs on an open session
 	reason       string // why the project is not up
 	failed       bool   // setup failed; the next discovery pass starts it again
@@ -167,9 +169,9 @@ func (pr *project) run() {
 			return
 		}
 		switch {
-		case errors.Is(err, errOffMacOS):
+		case errors.Is(err, errNoKVM):
 			if pr.s.firstNotServed(pr.repo) { // once per run: discovery starts the project again on every pass
-				pr.log.Info("not served here: the docker class runs on macOS only")
+				pr.log.Info("not served here: /dev/kvm is not available")
 			}
 		case errors.Is(err, errNotInstalled):
 			pr.log.Debug("the docker class is not installed here", "error", err.Error())
@@ -178,7 +180,8 @@ func (pr *project) run() {
 		}
 		pr.mu.Lock()
 		pr.failed, pr.reason = true, err.Error()
-		pr.notInstalled = errors.Is(err, errNotInstalled)
+		pr.notInstalled = errors.Is(err, errNotInstalled) || errors.Is(err, errNoKVM)
+		pr.notServed = errors.Is(err, errNoKVM)
 		pr.mu.Unlock()
 		return
 	}
@@ -1009,7 +1012,7 @@ func (pr *project) health() ProjectHealth {
 	case pr.draining:
 		h.Reason, h.Class = "draining", "draining"
 	case pr.notInstalled:
-		h.Healthy, h.NotInstalled = true, true // nothing is wrong: this Mac serves no docker jobs
+		h.Healthy, h.NotInstalled, h.NotServed = true, true, pr.notServed // nothing is wrong: this host serves no docker jobs
 	case pr.failed:
 		h.Reason, h.Class = pr.reason, "setup"
 	case !pr.up && pr.reason == "starting":

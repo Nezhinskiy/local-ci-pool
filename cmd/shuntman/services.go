@@ -91,17 +91,33 @@ func newRealPool(cfg supervisor.Config, log *slog.Logger) (pool, varWriter, erro
 	return sup, gh, nil
 }
 
-// vmBackend runs the docker class's VMs (docs/docker-class.md) on macOS only:
-// [docker] vms at a time, one unless set; below MinFreeGiB of free disk where
-// Lima keeps them none. Nil elsewhere, where the class is not served.
+// vmBackend runs the docker class's VMs (docs/docker-class.md): [docker] vms
+// at a time, one unless set; below MinFreeGiB of free disk where Lima keeps
+// them none. A Mac needs only Lima; Linux and WSL2 also need /dev/kvm for
+// Lima's QEMU VMs, so the class is not served without it.
 func vmBackend(host machine.Host, home string) *vm.Backend {
-	if host != machine.Darwin {
+	if host != machine.Darwin && !kvmAvailable() {
 		return nil
 	}
 	return &vm.Backend{
 		Lima: vm.Exec{}, CPUs: 4, MemoryGiB: 6, DiskGiB: 30, MinFreeGiB: 15,
 		FreeGiB: vm.FreeGiBAt(vm.Home(home)),
 	}
+}
+
+// kvmAvailable reports whether this host can give Lima a KVM accelerator:
+// /dev/kvm exists and this user can open it read-write. It is false on a Mac,
+// where Lima uses vz instead, and on Linux or WSL2 without nested
+// virtualisation.
+func kvmAvailable() bool { return kvmAt("/dev/kvm") }
+
+func kvmAt(path string) bool {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return false
+	}
+	_ = f.Close()
+	return true
 }
 
 // findCoreslot is the installed coreslot, "" when there is none: the first

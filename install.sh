@@ -58,6 +58,10 @@ die() {
 
 # The OS's paths and words; the macOS values are the ones set above.
 WSL=0
+# The optional docker class (docs/docker-class.md) needs /dev/kvm, limactl and
+# QEMU on Linux and WSL2. QEMU names the emulator for this architecture.
+QEMU=""
+QEMU_INSTALL=""
 GH_INSTALL="run: brew install gh"
 DOCKER_DOWN="Docker is not answering; start Docker"
 ROOT_REFUSAL="do not run this as root: the pool is a per-user launchd agent (gui/<uid>) and uses your gh login"
@@ -217,6 +221,28 @@ unit_path() {
   printf '%s' "$out"
 }
 
+# check_docker_class reports what the optional docker class still needs here:
+# /dev/kvm, limactl and QEMU. It only warns: without them the pool installs and
+# serves its container jobs as before, and reports the class as not served.
+check_docker_class() {
+  local missing=0
+  if [ ! -e "$ROOT/dev/kvm" ] || [ ! -r "$ROOT/dev/kvm" ] || [ ! -w "$ROOT/dev/kvm" ]; then
+    warn "docker class not served here: /dev/kvm is missing (enable virtualisation, and for WSL2 nested virtualisation)"
+    missing=1
+  fi
+  if ! command -v limactl > /dev/null 2>&1; then
+    warn "docker class not served here: limactl is missing; install Lima (https://lima-vm.io)"
+    missing=1
+  fi
+  if ! command -v "$QEMU" > /dev/null 2>&1; then
+    warn "docker class not served here: $QEMU is missing; install QEMU ($QEMU_INSTALL)"
+    missing=1
+  fi
+  if [ "$missing" = 0 ]; then
+    say "docker class: /dev/kvm, limactl and $QEMU found"
+  fi
+}
+
 # check_prerequisites refuses early, before anything is downloaded.
 check_prerequisites() {
   if [ "$OS" = Linux ]; then
@@ -246,11 +272,12 @@ check_prerequisites() {
   fi
   if [ "$OS" = Linux ]; then
     case "$(uname -m)" in
-      x86_64) ARCH=amd64 HOSTED=ubuntu-24.04 ;;
-      aarch64 | arm64) ARCH=arm64 HOSTED=ubuntu-24.04-arm ;;
+      x86_64) ARCH=amd64 HOSTED=ubuntu-24.04 QEMU=qemu-system-x86_64 QEMU_INSTALL="qemu-system-x86" ;;
+      aarch64 | arm64) ARCH=arm64 HOSTED=ubuntu-24.04-arm QEMU=qemu-system-aarch64 QEMU_INSTALL="qemu-system-arm" ;;
       *) die "unsupported architecture '$(uname -m)'; releases exist for x86_64 and aarch64" ;;
     esac
     say "jobs run here as linux/$ARCH; the hosted label that matches them is $HOSTED"
+    check_docker_class
     return
   fi
   # uname -m says x86_64 in a shell running under Rosetta on Apple Silicon;
