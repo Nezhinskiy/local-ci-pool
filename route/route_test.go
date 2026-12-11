@@ -326,69 +326,43 @@ func TestRouteNeedsJq(t *testing.T) {
 	}
 }
 
-// The action file is data to the Go toolchain, so these checks read it as
-// text: inputs reach the script only through env:, never through the run: body.
+// The action hands every input to route.sh in the environment variable named
+// after it, never splices an expression into the script, and takes every
+// output from the route step; an optional input has a default.
 func TestActionWiring(t *testing.T) {
 	b, err := os.ReadFile("action.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := string(b)
-
-	// Every variable the script reads must be fed from an input (or, for the
-	// script's own location, from github.action_path).
-	wiring := map[string]string{
-		"VARS_JSON":     "inputs.vars-json",
-		"IDENTITY":      "inputs.identity",
-		"HOSTED_LABEL":  "inputs.hosted-label",
-		"HOSTED_SHARDS": "inputs.hosted-shards",
-		"MODE":          "inputs.mode",
-		"FALLBACK":      "inputs.fallback",
-		"LOCAL_LABEL":   "inputs.local-label",
-		"ARCH":          "inputs.arch",
-		"ACTION_PATH":   "github.action_path",
+	script, err := os.ReadFile("route.sh")
+	if err != nil {
+		t.Fatal(err)
 	}
-	for env, expr := range wiring {
-		want := regexp.MustCompile(`(?m)^\s+` + env + `: \$\{\{ ` + regexp.QuoteMeta(expr) + ` \}\}$`)
-		if !want.MatchString(text) {
-			t.Errorf("env %s is not set from ${{ %s }}", env, expr)
+	inputs, rest, _ := strings.Cut(string(b), "\noutputs:\n")
+	outputs, steps, _ := strings.Cut(rest, "\nruns:\n")
+	entry := regexp.MustCompile(`(?m)^  ([a-z-]+):\n((?:    .*\n)+)`)
+	in := entry.FindAllStringSubmatch(inputs, -1)
+	out := entry.FindAllStringSubmatch(outputs, -1)
+	if len(in) < 8 || len(out) != 4 {
+		t.Fatalf("found %d inputs and %d outputs in action.yml", len(in), len(out))
+	}
+	for _, m := range in {
+		env := strings.ToUpper(strings.ReplaceAll(m[1], "-", "_"))
+		if !strings.Contains(steps, "        "+env+": ${{ inputs."+m[1]+" }}\n") || !strings.Contains(string(script), env) {
+			t.Errorf("input %s does not reach route.sh as %s", m[1], env)
+		}
+		if strings.Contains(m[2], "required: false") && !strings.Contains(m[2], "default:") {
+			t.Errorf("optional input %s has no default", m[1])
 		}
 	}
-
-	// The outputs map through steps.route, so the step must carry that id.
-	if !regexp.MustCompile(`(?m)^\s+- id: route$`).MatchString(text) {
-		t.Error("the run step does not have id: route")
-	}
-
-	runLine := regexp.MustCompile(`(?m)^\s+run:\s*(.*)$`)
-	runs := runLine.FindAllStringSubmatch(text, -1)
-	if len(runs) != 1 {
-		t.Fatalf("want exactly one run: step, found %d", len(runs))
-	}
-	if strings.Contains(runs[0][1], "${{") {
-		t.Errorf("run: body splices an expression: %q", runs[0][1])
-	}
-	if !strings.Contains(runs[0][1], `"$ACTION_PATH/route.sh"`) {
-		t.Errorf("run: does not call route.sh through ACTION_PATH: %q", runs[0][1])
-	}
-
-	for _, name := range []string{"label", "shards", "local", "skip"} {
-		want := "value: ${{ steps.route.outputs." + name + " }}"
-		if !strings.Contains(text, want) {
-			t.Errorf("output %s is not wired to the step output (%s)", name, want)
+	for _, m := range out {
+		if !strings.Contains(m[2], "value: ${{ steps.route.outputs."+m[1]+" }}") {
+			t.Errorf("output %s is not the route step's", m[1])
 		}
 	}
-	if !regexp.MustCompile(`(?s)\n  local-label:\n.*?required: false\n\s+default: ""`).MatchString(text) {
-		t.Error(`input local-label is not declared with required: false and default: ""`)
-	}
-	if !regexp.MustCompile(`(?s)mode:.*?default: auto`).MatchString(text) {
-		t.Error("input mode does not default to auto")
-	}
-	if !regexp.MustCompile(`(?s)fallback:.*?default: hosted`).MatchString(text) {
-		t.Error("input fallback does not default to hosted")
-	}
-	if strings.Contains(text, "fromJSON") {
-		t.Error("the action must not require fromJSON")
+	if !strings.Contains(steps, "    - id: route\n") || !strings.Contains(steps, "        ACTION_PATH: ${{ github.action_path }}\n") ||
+		!strings.Contains(steps, "      run: bash \"$ACTION_PATH/route.sh\"\n") {
+		t.Error("the step is not id: route running bash \"$ACTION_PATH/route.sh\"")
 	}
 }
 

@@ -5,40 +5,30 @@
 #   heartbeat.sh --repo OWNER/NAME --machine NAME --slots N --arch ARCH [--check CMD]
 #
 # It sets the repository variable SHUNTMAN_HB_<MACHINE> to
-# "<unix epoch> <slots> 0 <arch>", the value route.sh accepts as a fresh
-# heartbeat for five minutes. The third field, the free slots, is always 0: the
-# script does not know what is in use, so it never holds a pool back in
-# `machines`. Run it every two minutes; when the machine goes quiet the routing
-# falls back to the hosted label by itself. Pair it with the route action's `local-label` input, set to
-# the label your runner registers with.
+# "<unix epoch> <slots> 0 <arch>", which route.sh takes as a fresh heartbeat for
+# five minutes. The free slots are always 0: the script does not know what is
+# in use, so it never holds a pool back in `machines`. Run it every two
+# minutes, and pass the route action the label your runner registers with as
+# `local-label`; when the machine goes quiet the routing falls back by itself.
 #
-# Public repositories are refused, as they are by the pool itself: a fork PR
-# would run on your machine. The check is the repository's visibility, not its
-# owner, so a private repository owned by an organization is served. There is
-# no override flag.
+# A public repository is refused, as the pool refuses one: a fork PR would run
+# on your machine. Only the visibility is checked, so a private repository of
+# an organization is served. There is no override.
 #
 #   --machine NAME  the machine's name; upper-cased, [A-Z0-9]{1,12}
 #   --slots N       how many jobs the machine takes at once, 1-8
-#   --arch ARCH     the architecture its jobs run on: arm64 or amd64 (not
-#                   GitHub's ARM64 or X64); a route step with arch counts it
-#                   only for that architecture
-#   --check CMD     run with `bash -c` first; if it fails nothing is written
-#                   (and the exit status is 0), so a machine whose Docker is
-#                   down or whose runner app has quit stops advertising itself.
-#                   The check runs without the token (GH_TOKEN, GITHUB_TOKEN
-#                   and the two ENTERPRISE variants are unset for it), so a
-#                   command of yours cannot read or leak it
+#   --arch ARCH     arm64 or amd64 (not GitHub's ARM64 or X64); a route step
+#                   with arch counts the machine only for that architecture
+#   --check CMD     run with `bash -c` first, without GH_TOKEN, GITHUB_TOKEN and
+#                   their ENTERPRISE variants; if it fails nothing is written
+#                   (exit 0), so a machine whose Docker or runner is down stops
+#                   advertising itself
 #
-# Authenticate with GH_TOKEN set to a fine-grained personal access token limited
-# to that one repository, with "Variables: read and write" (Metadata: read is
-# implied). Do not rely on the ambient `gh` login: it is usually a broad
-# `repo`-scoped OAuth token, and this script runs unattended.
-#
-# launchd and cron start with a minimal PATH (/usr/bin:/bin[:/usr/sbin:/sbin]), so
-# gh (Homebrew: /opt/homebrew/bin) and docker (/usr/local/bin) are not found
-# unless PATH is set below; the script then stops with "gh is required" on every
-# run. The token sits in the job's definition, so keep that file private
-# (chmod 600) and never put the token in the command's arguments.
+# Set GH_TOKEN to a fine-grained personal access token limited to that one
+# repository, with "Variables: read and write", not the ambient `gh` login,
+# which is usually a broad `repo` token. launchd and cron start with a minimal
+# PATH, so set PATH for gh too. Keep the job's definition, which holds the
+# token, private (chmod 600), and never put the token in its arguments.
 #
 # launchd, every 120 seconds (/Users/YOU/Library/LaunchAgents/dev.example.heartbeat.plist,
 # chmod 600):
