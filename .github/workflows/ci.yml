@@ -134,9 +134,12 @@ jobs:
         run: bash scripts/real-docker-tests.sh
 
   deny-list:
-    # Secrets are not exposed to fork pull requests, so a fork PR skips this
-    # job and the push run after the merge covers it.
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    # Secrets are not exposed to fork pull requests or to Dependabot's, so those
+    # PRs skip this job and the push run after the merge covers it.
+    if: >-
+      github.event_name == 'push' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.user.login != 'dependabot[bot]')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
