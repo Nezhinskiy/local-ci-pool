@@ -30,8 +30,9 @@ If it disagrees with this file, follow the README and tell the user.
   `SHUNTMAN_HB_*` variables, unless the user asks for exactly that.
 - Never put a token or secret in the repository. The setup does not need one.
 - Do not change Docker's or the system's settings yourself. Tell the user what to change.
-- Do not promise more than the README does. In particular, do not say it is faster than
-  GitHub-hosted runners, and do not say CI keeps running once the account's hosted jobs are blocked.
+- Do not promise more than the README does. In particular, do not say it is faster or slower than
+  GitHub-hosted runners: say that it depends on the machine and the jobs, as the README's FAQ does.
+  Do not say CI keeps running once the account's hosted jobs are blocked.
 
 ## 0. Check that shuntman fits
 
@@ -42,7 +43,7 @@ Ask the user, or check, and stop if any answer is no:
    `gh api repos/OWNER/NAME --jq '"\(.private) \(.owner.type)"'` prints `true User`.
 2. **The machine is supported:**
    - a Mac with Apple silicon and Docker Desktop (tested on macOS 27), awake and logged in;
-     OrbStack and Colima are untested;
+     the pool finds OrbStack's and Colima's sockets, but no job has run on either;
    - Ubuntu 24.04 with systemd, on x86_64 or arm64, with rootful Docker Engine 28 or newer;
    - a Windows PC on x86_64 through WSL2: Ubuntu 24.04 with `systemd=true`, and Docker Engine in
      the distro or Docker Desktop's WSL integration turned on for it.
