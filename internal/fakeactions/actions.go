@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"strconv"
 	"strings"
@@ -15,9 +16,9 @@ import (
 	"github.com/google/uuid"
 )
 
-// The responses below follow what github.com answered in the Wave A probes:
-// the session conflict is a 409 carrying RunnerScaleSetSessionConflictException,
-// the same for a stale session of the same owner and for another live owner.
+// The responses below follow what github.com answers: the session conflict is
+// a 409 carrying RunnerScaleSetSessionConflictException, the same for a stale
+// session of the same owner and for another live owner.
 const (
 	conflictException     = "RunnerScaleSetSessionConflictException"
 	stillRunningException = "JobStillRunningException"
@@ -31,7 +32,7 @@ const (
 // sessions and message queues, and the runners registered to them. Tests
 // script it with the methods below; every request is logged.
 type Actions struct {
-	*actionsServer
+	*httptest.Server
 	t testing.TB
 	// Now is the time Assign records as each job's QueueTime; nil is time.Now.
 	Now func() time.Time
@@ -52,6 +53,7 @@ type Actions struct {
 	conflicts    int // the next n session creates answer 409; < 0 always
 	sessionGate  chan struct{}
 	failGets     int
+	throttle     string      // while set, message requests answer 429 with this Retry-After
 	failAcquires int         // the next n acquirejobs requests answer 500
 	polls        map[int]int // scale set -> message requests answered
 	stillRunning int         // the next n scale set deletes answer JobStillRunning; < 0 always
@@ -96,12 +98,9 @@ func New(t testing.TB) *Actions {
 		polls:       map[int]int{},
 		anyCapacity: map[int]bool{},
 	}
-	a.actionsServer = newServer(t, http.HandlerFunc(a.serve), WithRunnerRegistrationTokenHandler(a.registrationToken))
+	a.Server = newServer(t, http.HandlerFunc(a.serve), a.registrationToken)
 	return a
 }
-
-// ConfigURL is the GitHub configuration URL of a repository (owner/name).
-func (a *Actions) ConfigURL(repo string) string { return a.URL + "/" + repo }
 
 // ---- scripting ----
 
@@ -202,6 +201,14 @@ func (a *Actions) StaleOnOpen() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.staleOnOpen = true
+}
+
+// ThrottlePolls makes every message request answer 429 Too Many Requests with
+// the Retry-After retryAfter, until it is called with "".
+func (a *Actions) ThrottlePolls(retryAfter string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.throttle = retryAfter
 }
 
 // FailNextGets makes the next n message requests answer 400.
@@ -372,20 +379,6 @@ func (a *Actions) Pending(name string) int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return len(a.queues[a.idLocked(name)])
-}
-
-// Runners lists the runner names registered to the scale set.
-func (a *Actions) Runners(name string) []string {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	id := a.idLocked(name)
-	var out []string
-	for n, r := range a.runners {
-		if r.scaleSet == id {
-			out = append(out, n)
-		}
-	}
-	return out
 }
 
 // Log returns the requests served, one line each, such as
@@ -691,6 +684,12 @@ func (a *Actions) getMessage(w http.ResponseWriter, r *http.Request, id int) {
 			a.failGets--
 			a.mu.Unlock()
 			writeJSON(w, http.StatusBadRequest, map[string]string{"message": "scripted failure"})
+			return
+		}
+		if ra := a.throttle; ra != "" {
+			a.mu.Unlock()
+			w.Header().Set("Retry-After", ra)
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{"message": "scripted throttle"})
 			return
 		}
 		if a.scaleSets[id] == nil {

@@ -139,3 +139,44 @@ func TestFailedRefreshKeepsTheOldImageAndIsUnhealthy(t *testing.T) {
 		return a.Healthy && a.Image == next
 	})
 }
+
+// A runner-tree image removed under the pool (docker image prune) fails every
+// start and the preflight. The next image refresh of the project, now stuck,
+// ensures the runner mount again, which rebuilds the image, without waiting
+// for the hourly release check; a failed rebuild is logged and tried again on
+// a later refresh. Mutation: a refresh that never ensures the mount leaves the
+// project unhealthy until the release check.
+func TestRemovedRunnerTreeIsRebuiltOnTheNextRefresh(t *testing.T) {
+	h := newHarness(t, 4, 100, "alpha") // a refresh every 0.5 s, the release check every 36 s
+	h.cfg.Drain = time.Minute
+	h.start()
+	h.eventually("alpha healthy", func() bool { return h.healthy(alphaRepo) })
+	gone := errors.New("No such image: " + runnermount.Ref("2.338.0"))
+	h.docker.set(func(f *fakeDocker) { f.createErr = gone })
+	h.setRunnerErr("2.338.0", gone)
+	h.mu.Lock()
+	h.mountErr = errors.New("pulling the runner tree: connection reset")
+	h.onMount = func() {
+		h.mu.Lock()
+		failing := h.mountErr != nil
+		h.mu.Unlock()
+		if !failing {
+			h.docker.set(func(f *fakeDocker) { f.createErr = nil })
+			h.setRunnerErr("2.338.0", nil)
+		}
+	}
+	h.mu.Unlock()
+
+	h.actions.Assign(alphaSet, 3)
+	h.eventually("alpha unhealthy", func() bool {
+		a, _ := h.health(alphaRepo)
+		return !a.Healthy && a.Class != ""
+	})
+	h.eventually("the failed rebuild logged", func() bool { return h.logged("connection reset") })
+	h.mu.Lock()
+	h.mountErr = nil
+	h.mu.Unlock()
+	h.eventually("alpha healthy after the rebuild", func() bool { return h.healthy(alphaRepo) })
+	img := h.imageOf("alpha")
+	h.eventually("runners start again", func() bool { return len(h.docker.runners(img)) >= 1 })
+}

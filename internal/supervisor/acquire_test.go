@@ -20,8 +20,8 @@ func (h *harness) logIndex(parts ...string) int {
 	return -1
 }
 
-// The pool acquires the job GitHub offers its scale set (under
-// actions/scaleset's Scaler the listener no longer does), and its log records
+// The pool acquires the job GitHub offers its scale set (actions/scaleset's
+// listener leaves that to its Scaler), and its log records
 // the hand-off before the runner starts: the only evidence of what GitHub
 // assigned when a job goes missing.
 func TestPoolLogsTheAcquisitionBeforeTheRunner(t *testing.T) {
@@ -81,4 +81,23 @@ func TestAcquireFailureIsLoggedAndTheListenerKeepsRunning(t *testing.T) {
 	if !h.healthy(alphaRepo) {
 		t.Fatal("alpha is unhealthy after an acquire failure")
 	}
+}
+
+// A message poll GitHub throttles with a long Retry-After fails at once under
+// the pool's request budget: the listener stops, the project is unhealthy, so
+// its heartbeat stops, and the session is opened again. Without the budget the
+// listener waits out the Retry-After in silence while the project reads
+// healthy (issue #30).
+func TestThrottledPollStopsTheListener(t *testing.T) {
+	h := newHarness(t, 2, 1000, "alpha")
+	h.clientOpts = nil // the pool's own retry policy
+	h.start()
+	h.eventually("alpha healthy", func() bool { return h.healthy(alphaRepo) })
+	h.actions.ThrottlePolls("3600")
+	h.eventually("alpha unhealthy", func() bool {
+		a, _ := h.health(alphaRepo)
+		return !a.Healthy && h.logged("the listener stopped") && h.logged("429")
+	})
+	h.actions.ThrottlePolls("")
+	h.eventually("alpha healthy again", func() bool { return h.healthy(alphaRepo) })
 }

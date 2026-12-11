@@ -672,11 +672,14 @@ func (pr *project) refresh(p discovery.Project) {
 		pr.refreshBase(p)
 		return
 	}
-	newest := pr.s.currentMount()
 	pr.mu.Lock()
 	cur, kept, sc := pr.img, pr.mount, pr.scaler
 	pr.mu.Unlock()
 	stuck := sc != nil && sc.NoJobExits() >= noJobLimit
+	if stuck {
+		pr.s.remount(pr.ctx)
+	}
+	newest := pr.s.currentMount()
 
 	ref, err := pr.s.deps.Ensure(pr.ctx, p)
 	var user string
@@ -892,11 +895,7 @@ func (pr *project) unregister(ctx context.Context, name string) error {
 	if c, _ := pr.currentClient(); c == nil {
 		return nil
 	}
-	ref, err := clientRef{pr}.GetRunnerByName(ctx, name)
-	if err != nil || ref == nil {
-		return err
-	}
-	return clientRef{pr}.RemoveRunner(ctx, int64(ref.ID))
+	return runner.Unregister(ctx, clientRef{pr}, name)
 }
 
 func (pr *project) deleteScaleSet(life, post context.Context, deadline time.Time) {

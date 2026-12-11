@@ -72,6 +72,11 @@ const (
 
 	restartMin = 5 * time.Second
 	restartMax = 5 * time.Minute
+	// requestBudget bounds one scale set request with its retries, and the
+	// Retry-After waits between them, which the client otherwise waits out
+	// in full: a throttled message poll fails, its listener restarts, and the
+	// project is unhealthy meanwhile, instead of silent and healthy.
+	requestBudget = 5 * time.Minute
 
 	watchdogEvery   = 30 * time.Second
 	maxPingFailures = 3
@@ -188,6 +193,9 @@ func NewClientFactory(baseURL string, opts ...scaleset.HTTPOption) ClientFactory
 		baseURL = "https://github.com"
 	}
 	baseURL = strings.TrimRight(baseURL, "/")
+	retry := scaleset.DefaultRetryConfig()
+	retry.MaxElapsed = requestBudget
+	opts = append([]scaleset.HTTPOption{scaleset.WithRetry(retry)}, opts...)
 	return func(repo, token string) (ScaleSets, error) {
 		c, err := scaleset.NewClientWithPersonalAccessToken(scaleset.NewClientWithPersonalAccessTokenConfig{
 			GitHubConfigURL:     baseURL + "/" + repo,
@@ -212,15 +220,7 @@ func (c scaleSetClient) OpenSession(ctx context.Context, id int, owner string) (
 }
 
 // Clock is time as the supervisor sees it; tests run it faster.
-type Clock interface {
-	Now() time.Time
-	After(d time.Duration) <-chan time.Time
-}
-
-type realClock struct{}
-
-func (realClock) Now() time.Time                         { return time.Now() }
-func (realClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
+type Clock = runner.Clock
 
 // Image is a project's job image and the user its jobs run as.
 type Image struct{ Ref, User string }
@@ -275,7 +275,7 @@ type Deps struct {
 	// Coreslot is the installed coreslot's path, "" when none was found;
 	// Self is the pool's executable, which a request runs as `<Self> hold`.
 	// Each docker VM waits for coreslot to admit its room before it starts
-	// (internal/admit); without coreslot it starts at once, as before.
+	// (internal/admit); without coreslot it starts at once.
 	Coreslot, Self string
 	// AdmitStart starts one coreslot request (admit.StartProc, the default).
 	AdmitStart func(path string, args []string) (admit.Proc, error)
@@ -387,8 +387,11 @@ type Supervisor struct {
 	admitsAt  time.Time
 	// vmLeak is set when a docker VM may still run (a delete, or the start-up
 	// sweep, failed): no docker VM starts until a restart.
-	vmLeak   string
-	mount    runnermount.Mount
+	vmLeak string
+	mount  runnermount.Mount
+	// mounting is held by each Deps.Mount after the start, so at most one
+	// runs at a time (releases, remount).
+	mounting sync.Mutex
 	dockerOK bool
 	projects map[string]*project // by project key: owner/name, plus dockerKey for the docker class
 	// public lists, by project key, the projects drained because their
@@ -420,7 +423,7 @@ func New(cfg Config, deps Deps) *Supervisor {
 		cfg.Instance = defaultInstance
 	}
 	if deps.Clock == nil {
-		deps.Clock = realClock{}
+		deps.Clock = runner.WallClock{}
 	}
 	if deps.Log == nil {
 		deps.Log = slog.New(slog.DiscardHandler)
@@ -587,13 +590,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	s.life = life
 	s.mu.Unlock()
 	var bg sync.WaitGroup
-	start := func(f func()) {
-		bg.Add(1)
-		go func() {
-			defer bg.Done()
-			f()
-		}()
-	}
+	start := bg.Go
 	exits := subscribeHook{Docker: s.deps.Docker, onSubscribe: s.requestReconcile}
 	start(func() { runner.WatchExits(life, exits, instance, s.exited) })
 	start(func() { s.watchdog(life) })
@@ -763,7 +760,7 @@ func (s *Supervisor) memoryPerJob() int64 {
 
 // moreVMsGiBLocked is the Mac's memory that the docker VMs beyond the first
 // take, which no container job's share may count on ([docker] vms). The first
-// VM's is not counted, as before the VMs were configurable.
+// VM's is not counted.
 func (s *Supervisor) moreVMsGiBLocked() int64 {
 	if s.deps.VM == nil {
 		return 0
@@ -953,14 +950,9 @@ func (s *Supervisor) requestDrain(pr *project) {
 
 // goLocked runs f as a project goroutine if ok.
 func (s *Supervisor) goLocked(f func(), ok bool) {
-	if !ok {
-		return
+	if ok {
+		s.wg.Go(f)
 	}
-	s.wg.Add(1)
-	go func() {
-		defer s.wg.Done()
-		f()
-	}()
 }
 
 // closeSessions closes every session still open, after the projects stopped
@@ -1248,7 +1240,7 @@ func (s *Supervisor) prune(ctx context.Context) {
 
 // checkImage is the default Deps.Check.
 func (s *Supervisor) checkImage(ctx context.Context, ref string, m runnermount.Mount) (string, error) {
-	user, err := image.Preflight(ctx, s.deps.Docker, ref, m)
+	user, _, err := image.Preflight(ctx, s.deps.Docker, ref, m)
 	if err != nil {
 		return "", fmt.Errorf("preflight failed: %w", err)
 	}

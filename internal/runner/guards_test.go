@@ -91,8 +91,7 @@ func desiredWithin(t *testing.T, s *Scaler, count int, limit time.Duration) int 
 	t.Helper()
 	done := make(chan int, 1)
 	go func() {
-		n, _ := s.Desired(context.WithoutCancel(context.Background()), count)
-		done <- n
+		done <- s.Desired(context.WithoutCancel(context.Background()), count)
 	}()
 	select {
 	case n := <-done:

@@ -57,11 +57,11 @@ func build(t *testing.T, ctx context.Context, cli *client.Client, tag string, fi
 }
 
 // TestRealPreflightNeverRunsAJobAsRoot checks against the real daemon that an
-// image whose USER is root in any spelling Docker accepts gets DefaultUser (L2
-// of the security review), and that a non-root user is kept. The runner tree is
-// a stand-in built from the real entrypoint and a Runner.Listener that prints
-// a version, so the test needs no runner download; the job images set the
-// entrypoint's test hooks only to accept /etc/passwd as their CA bundle.
+// image whose USER is root in any spelling Docker accepts gets DefaultUser,
+// and that a non-root user is kept. The runner tree is a stand-in built from
+// the real entrypoint and a Runner.Listener that prints a version, so the test
+// needs no runner download; the job images set the entrypoint's test hooks
+// only to accept /etc/passwd as their CA bundle.
 func TestRealPreflightNeverRunsAJobAsRoot(t *testing.T) {
 	cli, err := client.New(client.FromEnv)
 	if err != nil {
@@ -103,7 +103,7 @@ func TestRealPreflightNeverRunsAJobAsRoot(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			tag := "shuntman-test/job:uid-" + stamp
 			build(t, ctx, cli, tag, map[string]string{"Dockerfile": c.dockerfile}, nil)
-			user, version, err := image.PreflightVersion(ctx, cli, tag, m)
+			user, version, err := image.Preflight(ctx, cli, tag, m)
 			if err != nil {
 				t.Fatal(err)
 			}

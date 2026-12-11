@@ -1286,21 +1286,8 @@ func TestFreeWithCoreslot(t *testing.T) {
 	h.eventually("no room", func() bool { return h.sup.Snapshot().Free == 0 })
 }
 
-// A coreslot whose status lacks admits_mib latches the gate, and the free
-// slots are the standalone ones again.
-func TestAdmitsAbsentLatchesTooOld(t *testing.T) {
-	h, set := containerGated(t, 10)
-	set(`{"mem":{"admits_mib":0}}`)
-	h.eventually("no room", func() bool { return h.sup.Snapshot().Free == 0 })
-	set(`{"mem":{"room_mib":9000}}`)
-	h.eventually("latched, standalone", func() bool {
-		p, _ := h.health(alphaRepo)
-		return p.Coreslot.State == "unbudgeted" && p.Coreslot.Reason == admit.ReasonTooOld && h.sup.Snapshot().Free == 2
-	})
-}
-
 // A failed read keeps the last value for 60 s, then the standalone free
-// slots; the gate stays budgeted. Mutation: every error too old latches it.
+// slots; the gate stays budgeted. Mutation: a failed read that latches it.
 func TestAdmitsReadFailureDoesNotLatch(t *testing.T) {
 	h, set := containerGated(t, 100)
 	set(`{"mem":{"admits_mib":0}}`)
@@ -1332,9 +1319,9 @@ func TestStandaloneHasNoContainerGate(t *testing.T) {
 	}
 }
 
-// A Mac without coreslot runs the docker class as before: the VM is launched
-// within the message's handling, with no request, and the health says why.
-func TestNoCoreslotRunsAsToday(t *testing.T) {
+// A Mac without coreslot launches the docker class's VM within the message's
+// handling, with no request, and the health says why.
+func TestNoCoreslotLaunchesAtOnce(t *testing.T) {
 	h := newHarness(t, 2, 10, "alpha")
 	h.withDocker("alpha")
 	h.start()

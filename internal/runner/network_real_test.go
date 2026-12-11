@@ -18,11 +18,11 @@ import (
 const pythonAlpine = "python:3.12-alpine@sha256:1b668429b3511ab407d8e00648891631b0b1a4d7e15e3ca70f38ab5b91ad4ab4"
 
 // TestRealNetworkKeepsJobsApart checks, against the real daemon, the property
-// the runners' network exists for (L1 of the security review): a job cannot
-// reach a port another job on the network has open, nor a container on
-// Docker's default bridge, and it still reaches the internet. A server and a
-// client on the default bridge show that the probe itself works. Every
-// container and the network are the test's own, under a test instance.
+// the runners' network exists for: a job cannot reach a port another job on
+// the network has open, nor a container on Docker's default bridge, and it
+// still reaches the internet. A server and a client on the default bridge show
+// that the probe itself works. Every container and the network are the test's
+// own, under a test instance.
 func TestRealNetworkKeepsJobsApart(t *testing.T) {
 	cli, err := client.New(client.FromEnv)
 	if err != nil {

@@ -351,9 +351,9 @@ func TestScaleRedeliveredMessageRepeatsOnlyTheAcquire(t *testing.T) {
 	}
 }
 
-// Real messages are handled without cancellation, as v0.4.0's listener did;
-// the initial message and idle polls run under the listener's ctx. Under a
-// cancelled ctx, Desired starts nothing.
+// Real messages are handled without cancellation; the initial message and
+// idle polls run under the listener's ctx. Under a cancelled ctx, Desired
+// starts nothing.
 func TestScaleContextPerMessageKind(t *testing.T) {
 	h := newHarness(NewSlots(4))
 	a := NewAdapter(h.scaler, &fakeAcquirer{})
@@ -380,9 +380,9 @@ func TestScaleContextPerMessageKind(t *testing.T) {
 	}
 }
 
-// Acquiring while draining is deliberate, as in v0.4.0: the job is assigned to
-// this scale set and nothing starts for it, so GitHub reissues it after about
-// 5 minutes, or the drain deletes the scale set first.
+// Acquiring while draining is deliberate: the job is assigned to this scale
+// set and nothing starts for it, so GitHub reissues it after about 5 minutes,
+// or the drain deletes the scale set first.
 func TestScaleAcquiresWhileDraining(t *testing.T) {
 	h := newHarness(NewSlots(4))
 	jobs := &fakeAcquirer{}

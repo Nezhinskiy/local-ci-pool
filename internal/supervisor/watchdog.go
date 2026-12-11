@@ -169,7 +169,9 @@ func (s *Supervisor) releases(ctx context.Context, arch string) {
 			return
 		case <-s.deps.Clock.After(releaseEvery):
 		}
+		s.mounting.Lock()
 		m, err := s.deps.Mount(ctx, arch)
+		s.mounting.Unlock()
 		if t := loginRejected(err); t != nil {
 			s.fail(t)
 			return
@@ -196,4 +198,32 @@ func (s *Supervisor) releases(ctx context.Context, arch string) {
 		}
 		s.prune(ctx)
 	}
+}
+
+// remount ensures the runner mount again for a project whose runners keep
+// going away without a job: the runner-tree image may be gone (docker image
+// prune), and Deps.Mount rebuilds it. It returns at once while another Mount
+// runs; a failed one is logged, and the next refresh tries again.
+func (s *Supervisor) remount(ctx context.Context) {
+	if !s.mounting.TryLock() {
+		return
+	}
+	defer s.mounting.Unlock()
+	s.mu.Lock()
+	arch, _ := machine.RunnerArch(s.arch)
+	s.mu.Unlock()
+	m, err := s.deps.Mount(ctx, arch)
+	if t := loginRejected(err); t != nil {
+		s.fail(t)
+		return
+	}
+	if err != nil {
+		if ctx.Err() == nil {
+			s.log.Warn("ensuring the runner mount again", "error", err.Error())
+		}
+		return
+	}
+	s.mu.Lock()
+	s.mount = m
+	s.mu.Unlock()
 }

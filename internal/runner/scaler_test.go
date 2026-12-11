@@ -18,11 +18,7 @@ import (
 
 func desired(t *testing.T, s *Scaler, count int) int {
 	t.Helper()
-	n, err := s.Desired(context.Background(), count)
-	if err != nil {
-		t.Fatalf("Desired(%d): %v", count, err)
-	}
-	return n
+	return s.Desired(context.Background(), count)
 }
 
 func TestDesiredStartsRunnersWithMintedJIT(t *testing.T) {
@@ -628,9 +624,7 @@ func TestCountDipLeavesAParkedBind(t *testing.T) {
 	a, w := newFakeAdmit(), &fakeWaker{}
 	h := parkHarness(t, a, w)
 	ctx, cancel := context.WithCancel(context.Background())
-	if _, err := h.scaler.Desired(ctx, 1); err != nil {
-		t.Fatal(err)
-	}
+	h.scaler.Desired(ctx, 1)
 	cancel() // the message that reserved it is handled
 	name := a.nextBind(t)
 	h.scaler.Started(name)
@@ -786,18 +780,5 @@ func TestScalerWaitJoins(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("Wait did not return within 1s of Abort")
-	}
-}
-
-func TestNilAdmitUnchanged(t *testing.T) {
-	h := newHarness(NewSlots(2))
-	desired(t, h.scaler, 1)
-	if s := h.starter.started(); len(s) != 1 {
-		t.Fatalf("started %v, want one runner inline", s)
-	}
-	h.scaler.Exited(h.starter.started()[0])
-	h.scaler.Wait()
-	if n := h.scaler.slots.InUse(); n != 0 {
-		t.Fatalf("%d slots in use, want 0", n)
 	}
 }

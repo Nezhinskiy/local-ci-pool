@@ -297,14 +297,6 @@ func (g *Gate) watch(runner string, h *held) {
 	}
 }
 
-// TooOld latches the gate, unless it is latched: coreslot's status lacks
-// mem.admits_mib (ErrTooOld).
-func (g *Gate) TooOld(err error) {
-	if g.Budgeted() {
-		g.latch(ReasonTooOld, err)
-	}
-}
-
 // latch sets the unbudgeted latch with the binary's stat as it is now.
 func (g *Gate) latch(reason string, err error) {
 	fi, _ := os.Stat(g.cfg.Coreslot)
