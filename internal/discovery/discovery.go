@@ -50,7 +50,8 @@ func (m Marker) Admits(arch string) bool { return m.Arch == nil || slices.Contai
 // DockerVM is the marker's "docker" block. The pool builds the docker class's
 // base VM from the default branch only, running Provision (a script inside
 // Inputs) as root in it, and builds it again when Inputs or Provision change
-// there.
+// there, or Lima's template or version, the runner tree's image or the VM's
+// size change.
 type DockerVM struct {
 	Provision string
 	Inputs    []string
@@ -73,13 +74,13 @@ type rawDockerVM struct {
 var imageRE = regexp.MustCompile(`^[^\s@]+@sha256:[0-9a-f]{64}$`)
 
 // parseList validates the optional list under the marker's key: at least one
-// value, each one valid accepts (want says which), none twice.
-func parseList(key string, raw *[]string, valid func(string) bool, want string) ([]string, error) {
+// value (a noun), each one valid accepts (want says which), none twice.
+func parseList(key, noun string, raw *[]string, valid func(string) bool, want string) ([]string, error) {
 	if raw == nil {
 		return nil, nil
 	}
 	if len(*raw) == 0 {
-		return nil, fmt.Errorf("marker %s must name at least one", key)
+		return nil, fmt.Errorf("marker %s must name at least one %s", key, noun)
 	}
 	for i, v := range *raw {
 		if !valid(v) {
@@ -111,11 +112,11 @@ func ParseMarker(b []byte) (Marker, error) {
 	if err != nil {
 		return Marker{}, err
 	}
-	machines, err := parseList("machines", raw.Machines, machine.ValidVarMachine, "1 to 12 of A-Z and 0-9")
+	machines, err := parseList("machines", "machine", raw.Machines, machine.ValidVarMachine, "1 to 12 of A-Z and 0-9")
 	if err != nil {
 		return Marker{}, err
 	}
-	arch, err := parseList("arch", raw.Arch, machine.ValidArch, "arm64 or amd64")
+	arch, err := parseList("arch", "architecture", raw.Arch, machine.ValidArch, "arm64 or amd64")
 	if err != nil {
 		return Marker{}, err
 	}
