@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        This issue is public. `shuntman status` names your Mac (`on <machine>`) and the private
+        This issue is public. `shuntman status` names your machine (`on <machine>`) and the private
         repositories your pool serves, and the reason under an unhealthy one can quote image names
         and build or preflight output. `shuntman status --json` adds every project's image reference.
         Before you paste anything, replace the machine name with `mac-1` and each repository name
