@@ -523,7 +523,7 @@ bootstrap_agent() {
 read_defaults() {
   local out err reason slots machine
   say "checking this machine with the new pool"
-  if ! out="$(env -u DOCKER_HOST "$1" print-defaults 2> "$TMP/defaults.err")"; then
+  if ! out="$(unset DOCKER_HOST && "$1" print-defaults 2> "$TMP/defaults.err")"; then
     err="$(cat "$TMP/defaults.err")"
     die "the new pool cannot check this machine: ${err#shuntman: }"
   fi
